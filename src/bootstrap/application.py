@@ -55,6 +55,13 @@ from src.modules.research.api import (
 from src.modules.strategy.api import factors
 from src.web.response import ResponseWrapperMiddleware
 
+# fork: 股票清单里剔掉东财仍返回的「已迁移」旧代码（北交所 43x/83x/87x 换 92xxxx 之后
+# 那批死标的）。上游 stock_list.py 零改动，过滤器只在本进程启动时套一层 —— 见
+# src/modules/market/fork_catalog.py。必须在任何清单读取之前执行。
+from src.modules.market import fork_catalog  # noqa: E402
+
+fork_catalog.install()
+
 app = FastAPI(
     title="PanWatch API",
     version="0.1.0",
