@@ -30,6 +30,79 @@ def _clean_store():
     yield
 
 
+# ---------------------------------------------------------------- 指数结构
+
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, *args, **kwargs):
+        return None
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeConn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def cursor(self):
+        return _FakeCursor(self._rows)
+
+
+def test_indices_carry_open_amplitude_and_amount_in_yi():
+    """「二、指数结构」要开盘/振幅/成交额(亿)。
+
+    成交额单位是坑：``index_daily.amount`` 存的是**元**（实测 sh000001
+    2026-11-27 = 9.297772e11），除以 1e8 才是 DSA 那种「9298 亿」；
+    振幅按（最高-最低）/昨收算，两者都由后端算好，前端不再自己推。
+    """
+    rows = [
+        {
+            "index_code": "sh000001",
+            "name_cn": "上证指数",
+            "open": 3482.38,
+            "close": 3606.49,
+            "pre_close": 3476.88,
+            "change_pct": 3.7278,
+            "high": 3610.72,
+            "low": 3467.41,
+            "amount": 929777242100.0,
+        }
+    ]
+    out = review_data._indices(_FakeConn(rows), dt.date(2026, 11, 27))
+    assert out[0]["open"] == 3482.38
+    assert out[0]["amplitude"] == 4.12
+    assert out[0]["amount_yi"] == 9297.77
+
+
+def test_index_amplitude_is_null_without_pre_close():
+    rows = [
+        {
+            "index_code": "sh000001",
+            "name_cn": "上证指数",
+            "open": None,
+            "close": 3606.49,
+            "pre_close": None,
+            "change_pct": 3.7278,
+            "high": 3610.72,
+            "low": 3467.41,
+            "amount": 0,
+        }
+    ]
+    out = review_data._indices(_FakeConn(rows), dt.date(2026, 11, 27))
+    assert out[0]["amplitude"] is None
+    assert out[0]["amount_yi"] is None
+
+
 # ---------------------------------------------------------------- 涨停判定
 
 

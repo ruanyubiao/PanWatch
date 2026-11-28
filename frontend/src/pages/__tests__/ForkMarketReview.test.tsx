@@ -13,10 +13,14 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import ForkMarketReviewPage, { REVIEW_TEXTS_ZH } from '../ForkMarketReview'
+import ForkMarketReviewPage, { REVIEW_TEXTS_ZH, signalBand, signalBasis } from '../ForkMarketReview'
 // ?raw：源码当字符串读，钉住工具条里按钮的先后顺序（用户反复要求的位置）
 import analysisSource from '../ForkAnalysis.tsx?raw'
 import reviewApiSource from '@/lib/review-api.ts?raw'
+
+// 全量并行跑（100+ 文件抢 CPU）时，waitFor 默认 1s 超时会偶发打在「已经 mock 秒回」的
+// 断言上——2026-11-28 就在这条上假红过一次。统一给 5s：只拉长失败时的等待，行为不变。
+const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 5000 })
 
 const getList = vi.fn()
 const getDetail = vi.fn()
@@ -77,6 +81,7 @@ function detailPayload(overrides: Record<string, unknown> = {}) {
           up: 5025,
           down: 181,
           flat: 13,
+          up_ratio: 96.27,
           limit_up: 32,
           limit_down: 15,
           broken: 18,
@@ -123,16 +128,16 @@ beforeEach(() => {
 describe('大盘复盘页', () => {
   it('左列每天一条，默认打开最新那份', async () => {
     renderPage()
-    await waitFor(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
+    await waitForReady(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
     expect(getDetail).toHaveBeenCalledWith(12)
-    await waitFor(() => expect(screen.getByText('普涨放量，情绪进入极热区')).toBeTruthy())
+    await waitForReady(() => expect(screen.getByText('普涨放量，情绪进入极热区')).toBeTruthy())
     expect(screen.getByText('全市场上涨 5025 只，成交额 19994.85 亿元。')).toBeTruthy()
   })
 
   it('点另一天会换右侧内容', async () => {
     const user = userEvent.setup()
     renderPage()
-    await waitFor(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
+    await waitForReady(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
     getDetail.mockResolvedValue(
       detailPayload({
         id: 11,
@@ -142,13 +147,13 @@ describe('大盘复盘页', () => {
       })
     )
     await user.click(screen.getAllByTestId('review-day-item')[1])
-    await waitFor(() => expect(getDetail).toHaveBeenLastCalledWith(11))
-    await waitFor(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
+    await waitForReady(() => expect(getDetail).toHaveBeenLastCalledWith(11))
+    await waitForReady(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
   })
 
   it('结构化数据按库里口径显示，不自算', async () => {
     renderPage()
-    await waitFor(() => expect(screen.getByText('5025')).toBeTruthy())
+    await waitForReady(() => expect(screen.getByText('5025')).toBeTruthy())
     expect(screen.getByText('181')).toBeTruthy()
     expect(screen.getByText('32 / 15')).toBeTruthy()
     expect(screen.getByText('19994.85 亿')).toBeTruthy()
@@ -161,16 +166,16 @@ describe('大盘复盘页', () => {
       detailPayload({ id: 12, status: 'failed', error: '行情库连不上', payload: { structured: null } })
     )
     renderPage()
-    await waitFor(() => expect(screen.getByText(/行情库连不上/)).toBeTruthy())
+    await waitForReady(() => expect(screen.getByText(/行情库连不上/)).toBeTruthy())
     expect(screen.getByTestId('review-rerun')).toBeTruthy()
   })
 
   it('重跑按钮按当前日期发起，不并发点两次', async () => {
     const user = userEvent.setup()
     renderPage()
-    await waitFor(() => expect(screen.getByTestId('review-rerun')).toBeTruthy())
+    await waitForReady(() => expect(screen.getByTestId('review-rerun')).toBeTruthy())
     await user.click(screen.getByTestId('review-rerun'))
-    await waitFor(() => expect(runReview).toHaveBeenCalledWith('2026-11-27'))
+    await waitForReady(() => expect(runReview).toHaveBeenCalledWith('2026-11-27'))
   })
 
   it('某段数字对不上被丢弃时要写出来，不能留空', async () => {
@@ -184,7 +189,7 @@ describe('大盘复盘页', () => {
       })
     )
     renderPage()
-    await waitFor(() =>
+    await waitForReady(() =>
       expect(screen.getAllByText(REVIEW_TEXTS_ZH.droppedSection).length).toBeGreaterThan(0)
     )
   })
@@ -202,7 +207,7 @@ describe('大盘复盘页', () => {
       })
     )
     renderPage()
-    await waitFor(() => expect(screen.getByText(/历史日期无法复原/)).toBeTruthy())
+    await waitForReady(() => expect(screen.getByText(/历史日期无法复原/)).toBeTruthy())
   })
 
   it('数字骨架那份要标出来，并说明没有 AI 叙述', async () => {
@@ -213,14 +218,14 @@ describe('大盘复盘页', () => {
       })
     )
     renderPage()
-    await waitFor(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
+    await waitForReady(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
     expect(screen.getAllByText(REVIEW_TEXTS_ZH.noNarrative).length).toBeGreaterThan(0)
   })
 
   it('列表为空时给一句人话，不是报错', async () => {
     getList.mockResolvedValue({ items: [], count: 0 })
     renderPage()
-    await waitFor(() => expect(screen.getByText(REVIEW_TEXTS_ZH.empty)).toBeTruthy())
+    await waitForReady(() => expect(screen.getByText(REVIEW_TEXTS_ZH.empty)).toBeTruthy())
   })
 })
 
@@ -237,5 +242,92 @@ describe('分析页工具条顺序', () => {
   it('按钮只开新窗口，地址固定 /review', () => {
     expect(reviewApiSource).toContain('window.open(REVIEW_PATH')
     expect(reviewApiSource).toContain("export const REVIEW_PATH = '/review'")
+  })
+})
+
+describe('页面滚动（整页不滚，左右各自滚）', () => {
+  it('外层锁高且不出滚动条，两列各是自己的滚动区', async () => {
+    renderPage()
+    await waitForReady(() => expect(screen.getAllByTestId('review-day-item').length).toBeGreaterThan(0))
+
+    const root = screen.getByTestId('review-root')
+    expect(root.className).toContain('h-screen')
+    expect(root.className).toContain('overflow-hidden')
+    // 整页不能自己滚（否则右栏滚到底还会带着页面一起动）
+    expect(root.className).not.toContain('overflow-y-auto')
+
+    expect(screen.getByTestId('review-day-list').className).toContain('overflow-y-auto')
+    expect(screen.getByTestId('review-day-list').className).toContain('min-h-0')
+    expect(screen.getByTestId('review-detail-scroll').className).toContain('overflow-y-auto')
+    expect(screen.getByTestId('review-detail-scroll').className).toContain('min-h-0')
+  })
+})
+
+describe('右栏按 DSA 的排版分节', () => {
+  it('一~七 分节齐全且顺序固定', async () => {
+    renderPage()
+    await waitForReady(() => expect(screen.getAllByTestId('review-day-item').length).toBeGreaterThan(0))
+    const headings = Array.from(document.querySelectorAll('h2')).map(node => node.textContent || '')
+    expect(headings).toEqual([
+      '一、盘面总览',
+      '二、指数结构',
+      '三、板块主线',
+      '四、资金与情绪',
+      '五、消息催化',
+      '六、策略框架',
+      '七、风险提示',
+    ])
+  })
+
+  it('盘面信号按情绪分给档位，且档位边界写死可复算', () => {
+    expect(signalBand(98)).toBe('强势，可进攻')
+    expect(signalBand(75)).toBe('强势，可进攻')
+    expect(signalBand(74)).toBe('偏多，不追高')
+    expect(signalBand(60)).toBe('偏多，不追高')
+    expect(signalBand(59)).toBe('中性，等确认')
+    expect(signalBand(25)).toBe('偏弱，防守')
+    expect(signalBand(24)).toBe('弱势，空仓等待')
+    expect(signalBand(null)).toBe('—')
+  })
+
+  it('信号依据只用库里的数拼，不经过模型', () => {
+    const structured = detailPayload().payload.structured
+    const text = signalBasis(structured as never)
+    expect(text).toContain('上涨 5025 家')
+    expect(text).toContain('涨跌停差 +17')
+    expect(text).toContain('主要指数平均')
+    // 数据缺失时给破折号，不编
+    expect(signalBasis(null)).toBe('—')
+  })
+
+  it('指数结构表带上开盘、振幅、成交额（成交额按亿取整，DSA 同款）', async () => {
+    const payload = detailPayload()
+    payload.payload.structured.indices = [
+      {
+        code: 'sh000001',
+        name: '上证指数',
+        open: 3482.38,
+        close: 3606.49,
+        change_pct: 3.7278,
+        high: 3610.72,
+        low: 3467.41,
+        amplitude: 4.12,
+        amount_yi: 9297.77,
+      },
+    ] as never
+    getDetail.mockResolvedValue(payload)
+    renderPage()
+    await waitForReady(() => expect(screen.getByText('3482.38')).toBeTruthy())
+    expect(screen.getByText('4.12%')).toBeTruthy()
+    expect(screen.getByText('9298')).toBeTruthy()
+  })
+
+  it('板块主线是四张 1-5 名的小表，缺板块时写原因不留空', async () => {
+    renderPage()
+    await waitForReady(() => expect(screen.getByText('半导体设备')).toBeTruthy())
+    expect(screen.getByText('行业板块 · 领涨')).toBeTruthy()
+    expect(screen.getByText('行业板块 · 领跌')).toBeTruthy()
+    expect(screen.getByText('概念板块 · 领涨')).toBeTruthy()
+    expect(screen.getByText('概念板块 · 领跌')).toBeTruthy()
   })
 })

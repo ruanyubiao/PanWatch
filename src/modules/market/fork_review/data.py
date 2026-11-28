@@ -127,7 +127,7 @@ def _day_rows(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
 def _indices(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT d.index_code, i.name_cn, d.close, d.pre_close, d.change_pct, d.high, d.low, d.amount "
+            "SELECT d.index_code, i.name_cn, d.open, d.close, d.pre_close, d.change_pct, d.high, d.low, d.amount "
             "FROM index_daily d JOIN index_info i ON i.index_code = d.index_code "
             "WHERE d.trade_date = %s AND i.market = 'CN' AND i.enable = 1 "
             "ORDER BY i.sort_order",
@@ -136,14 +136,27 @@ def _indices(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
         rows = list(cur.fetchall())
     out = []
     for row in rows:
+        high = _f(row.get("high"))
+        low = _f(row.get("low"))
+        pre_close = _f(row.get("pre_close"))
+        amount = _f(row.get("amount"))
         out.append(
             {
                 "code": str(row.get("index_code")),
                 "name": row.get("name_cn"),
+                "open": _f(row.get("open")),
                 "close": _f(row.get("close")),
                 "change_pct": _f(row.get("change_pct")),
-                "high": _f(row.get("high")),
-                "low": _f(row.get("low")),
+                "high": high,
+                "low": low,
+                # 振幅 =（最高-最低）/ 昨收，DSA 的「指数结构」表有这一列
+                "amplitude": (
+                    round((high - low) / pre_close * 100, 2)
+                    if high is not None and low is not None and pre_close
+                    else None
+                ),
+                # index_daily.amount 单位是元（实测 sh000001 2026-11-27 = 9.2977e11 → 9297.77 亿）
+                "amount_yi": round(amount / 1e8, 2) if amount else None,
             }
         )
     return out
