@@ -1,0 +1,241 @@
+/**
+ * 「大盘复盘」页（/review）+ 分析页那颗入口按钮。
+ *
+ * 接口全 mock：真实取数在服务端测过（``tests/test_fork_review.py``，含涨停判定、
+ * 情绪分、数字校验、落库）。这里钉的是页面会坏的地方：
+ * - 左列每天一条、默认选中最新一条，点另一天要换右侧内容；
+ * - 生成失败 → 显示原因 + 「重跑这一天」，不能显示成「今天行情平淡」；
+ * - 回补的数字骨架 → 明写「仅数字骨架」，不能让人以为是当时的 AI 判断；
+ * - AI 某段数字对不上被后端丢掉 → 那一段要写「已丢弃」，不能留空或编；
+ * - 板块未取到 → 显示原因（历史日无法复原），不是静默空白。
+ */
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import ForkMarketReviewPage, { REVIEW_TEXTS_ZH } from '../ForkMarketReview'
+// ?raw：源码当字符串读，钉住工具条里按钮的先后顺序（用户反复要求的位置）
+import analysisSource from '../ForkAnalysis.tsx?raw'
+import reviewApiSource from '@/lib/review-api.ts?raw'
+
+const getList = vi.fn()
+const getDetail = vi.fn()
+const runReview = vi.fn()
+
+vi.mock('@/lib/review-api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/review-api')>('@/lib/review-api')
+  return {
+    ...actual,
+    getReviewList: (...args: unknown[]) => getList(...args),
+    getReviewDetail: (...args: unknown[]) => getDetail(...args),
+    runReview: (...args: unknown[]) => runReview(...args),
+  }
+})
+
+const listItems = [
+  {
+    id: 12,
+    trade_date: '2026-11-27',
+    status: 'done',
+    kind: 'ai',
+    sentiment: 98,
+    sentiment_label: '极度贪婪',
+    headline: '普涨放量，情绪进入极热区',
+    has_narrative: true,
+    model_used: '腾讯/hy4',
+    finished_at: '2026-11-27 19:01:12',
+  },
+  {
+    id: 11,
+    trade_date: '2026-11-26',
+    status: 'done',
+    kind: 'skeleton',
+    sentiment: 40,
+    sentiment_label: '中性',
+    headline: null,
+    has_narrative: false,
+  },
+]
+
+function detailPayload(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 12,
+    trade_date: '2026-11-27',
+    status: 'done',
+    kind: 'ai',
+    model_used: '腾讯/hy4',
+    finished_at: '2026-11-27 19:01:12',
+    payload: {
+      structured: {
+        trade_date: '2026-11-27',
+        indices: [
+          { code: 'sh000001', name: '上证指数', close: 3606.49, change_pct: 3.7278, high: 3606.49, low: 3500.0 },
+          { code: 'sh000016', name: '上证50', close: 2834.68, change_pct: 2.9404, high: 2834.68, low: 2760.0 },
+        ],
+        breadth: {
+          total: 5219,
+          up: 5025,
+          down: 181,
+          flat: 13,
+          limit_up: 32,
+          limit_down: 15,
+          broken: 18,
+          broken_rate: 36.0,
+        },
+        turnover: { amount_yi: 19994.85, prev_amount_yi: 13172.17, change_pct: 51.8 },
+        sentiment: { score: 98, label: '极度贪婪', parts: { breadth: 96.5, index: 100, limit: 99.2 } },
+        sectors: {
+          available: true,
+          industry: { top: [{ name: '半导体设备', change_pct: 17.6 }], bottom: [{ name: '其他化学制品', change_pct: 8.13 }] },
+          concept: { top: [{ name: '高带宽内存', change_pct: 15.44 }], bottom: [{ name: '机器人执行器', change_pct: 9.87 }] },
+        },
+      },
+      narrative: {
+        headline: '普涨放量，情绪进入极热区',
+        summary: '全市场上涨 5025 只，成交额 19994.85 亿元。',
+        rotation: '主线在半导体。',
+        risk: '防次日分化。',
+        plan: ['若缩量则不追高'],
+        invalidators: ['上涨家数少于下跌家数'],
+      },
+      numbers_dropped: {},
+      ai_error: null,
+    },
+    ...overrides,
+  }
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/review']}>
+      <ForkMarketReviewPage />
+    </MemoryRouter>
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  getList.mockResolvedValue({ items: listItems, count: listItems.length })
+  getDetail.mockResolvedValue(detailPayload())
+  runReview.mockResolvedValue({ id: 13, trade_date: '2026-11-27', status: 'running' })
+})
+
+describe('大盘复盘页', () => {
+  it('左列每天一条，默认打开最新那份', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
+    expect(getDetail).toHaveBeenCalledWith(12)
+    await waitFor(() => expect(screen.getByText('普涨放量，情绪进入极热区')).toBeTruthy())
+    expect(screen.getByText('全市场上涨 5025 只，成交额 19994.85 亿元。')).toBeTruthy()
+  })
+
+  it('点另一天会换右侧内容', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitFor(() => expect(screen.getAllByTestId('review-day-item')).toHaveLength(2))
+    getDetail.mockResolvedValue(
+      detailPayload({
+        id: 11,
+        trade_date: '2026-11-26',
+        kind: 'skeleton',
+        payload: { ...detailPayload().payload, narrative: null, ai_error: '回补只含数字骨架，不含模型叙述' },
+      })
+    )
+    await user.click(screen.getAllByTestId('review-day-item')[1])
+    await waitFor(() => expect(getDetail).toHaveBeenLastCalledWith(11))
+    await waitFor(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
+  })
+
+  it('结构化数据按库里口径显示，不自算', async () => {
+    renderPage()
+    await waitFor(() => expect(screen.getByText('5025')).toBeTruthy())
+    expect(screen.getByText('181')).toBeTruthy()
+    expect(screen.getByText('32 / 15')).toBeTruthy()
+    expect(screen.getByText('19994.85 亿')).toBeTruthy()
+    expect(screen.getByText('半导体设备')).toBeTruthy()
+    expect(screen.getByText('上证50')).toBeTruthy()
+  })
+
+  it('生成失败时显示原因和重跑按钮', async () => {
+    getDetail.mockResolvedValue(
+      detailPayload({ id: 12, status: 'failed', error: '行情库连不上', payload: { structured: null } })
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/行情库连不上/)).toBeTruthy())
+    expect(screen.getByTestId('review-rerun')).toBeTruthy()
+  })
+
+  it('重跑按钮按当前日期发起，不并发点两次', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitFor(() => expect(screen.getByTestId('review-rerun')).toBeTruthy())
+    await user.click(screen.getByTestId('review-rerun'))
+    await waitFor(() => expect(runReview).toHaveBeenCalledWith('2026-11-27'))
+  })
+
+  it('某段数字对不上被丢弃时要写出来，不能留空', async () => {
+    getDetail.mockResolvedValue(
+      detailPayload({
+        payload: {
+          ...detailPayload().payload,
+          narrative: { ...detailPayload().payload.narrative, rotation: null },
+          numbers_dropped: { rotation: ['3449.29'] },
+        },
+      })
+    )
+    renderPage()
+    await waitFor(() =>
+      expect(screen.getAllByText(REVIEW_TEXTS_ZH.droppedSection).length).toBeGreaterThan(0)
+    )
+  })
+
+  it('板块未取到时显示原因', async () => {
+    getDetail.mockResolvedValue(
+      detailPayload({
+        payload: {
+          ...detailPayload().payload,
+          structured: {
+            ...detailPayload().payload.structured,
+            sectors: { available: false, reason: '板块排行只提供最近一个交易日的收盘快照，历史日期无法复原' },
+          },
+        },
+      })
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/历史日期无法复原/)).toBeTruthy())
+  })
+
+  it('数字骨架那份要标出来，并说明没有 AI 叙述', async () => {
+    getDetail.mockResolvedValue(
+      detailPayload({
+        kind: 'skeleton',
+        payload: { ...detailPayload().payload, narrative: null, ai_error: '回补只含数字骨架，不含模型叙述' },
+      })
+    )
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText(REVIEW_TEXTS_ZH.skeleton).length).toBeGreaterThan(0))
+    expect(screen.getAllByText(REVIEW_TEXTS_ZH.noNarrative).length).toBeGreaterThan(0)
+  })
+
+  it('列表为空时给一句人话，不是报错', async () => {
+    getList.mockResolvedValue({ items: [], count: 0 })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(REVIEW_TEXTS_ZH.empty)).toBeTruthy())
+  })
+})
+
+describe('分析页工具条顺序', () => {
+  it('「大盘复盘」在「模型预测」之后', () => {
+    const addStock = analysisSource.indexOf('data-tour="add-stock"')
+    const predict = analysisSource.indexOf('data-fork-predict-button')
+    const review = analysisSource.indexOf('data-fork-review-button')
+    expect(addStock).toBeGreaterThan(-1)
+    expect(predict).toBeGreaterThan(addStock)
+    expect(review).toBeGreaterThan(predict)
+  })
+
+  it('按钮只开新窗口，地址固定 /review', () => {
+    expect(reviewApiSource).toContain('window.open(REVIEW_PATH')
+    expect(reviewApiSource).toContain("export const REVIEW_PATH = '/review'")
+  })
+})

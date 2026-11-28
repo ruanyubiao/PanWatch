@@ -16,6 +16,8 @@ describe('route page loaders', () => {
       // fork: 模型预测（/predict 列表 + /predict/:code 详情）
       'forkPredict',
       'forkPredictDetail',
+      // fork: 大盘复盘（/review，新窗口的独立页）
+      'forkReview',
       'dashboard',
       'gettingStarted',
       'stocks',
@@ -49,6 +51,11 @@ describe('route page loaders', () => {
     expect(resolveRouteKey('/predict')).toBe('forkPredict')
     // 详情要排在列表前面：/predict/000975 也满足 /predict 前缀
     expect(resolveRouteKey('/predict/000975')).toBe('forkPredictDetail')
+  })
+
+  it('resolves the fork review route', () => {
+    expect(resolveRouteKey('/review')).toBe('forkReview')
+    expect(resolveRouteKey('/review/')).toBe('forkReview')
   })
 
   it('resolves the fork analysis route to the fork page', () => {
