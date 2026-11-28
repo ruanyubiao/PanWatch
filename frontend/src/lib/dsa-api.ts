@@ -195,6 +195,27 @@ export interface DsaQueueSnapshot {
   pending: number
 }
 
+/**
+ * 分析页「指标」列那颗「观望 42」徽章的数据（每只票最新一份完成报告）。
+ *
+ * 用户口径（2026-11-28）：指标列里只要有深度分析2 的结果，就在所有徽章后面再加一颗，
+ * 文案是**操作建议 + 分数**；``score`` 取报告里的 ``sentiment_score`` —— 与深度分析2
+ * 页面那个恐慌贪婪指数是同一个数（DSA 原版列表里的「观望 42」也是这么来的）。
+ */
+export interface DsaBadge {
+  symbol: string
+  id: number
+  advice: string
+  score?: number | null
+  trend?: string | null
+  created_at?: string | null
+  asof?: string | null
+}
+
+export interface DsaBadgesResponse {
+  items: DsaBadge[]
+}
+
 export const DSA_POLL_MS = 2500
 export const DSA_QUEUE_POLL_MS = 3000
 
@@ -233,6 +254,30 @@ export function getDsaTechnical(symbol: string, asof?: string | null) {
 /** 队列快照（页面「队列」按钮读这个）。 */
 export function getDsaQueue() {
   return fetchAPI<DsaQueueSnapshot>('/stocks/dsa/queue')
+}
+
+/**
+ * 指标列批量徽章：每只票最新一份完成报告的「建议 + 分数」。
+ *
+ * 只取一次（挂载时）。为什么不逐行问 ``/dsa/latest``：一屏 50 行就是 50 个请求，
+ * 那不是加一颗按钮，那是把表格打挂。
+ */
+export function getDsaBadges() {
+  return fetchAPI<DsaBadgesResponse>('/stocks/dsa/badges')
+}
+
+/**
+ * 徽章文案：``操作建议 分数``（空格连接）。
+ *
+ * 分数缺失时只写建议 —— 写成「观望 」带个空格、或者「观望 0」都会读成真实读数。
+ */
+export function dsaBadgeLabel(badge: Pick<DsaBadge, 'advice' | 'score'>): string {
+  const advice = (badge.advice || '').trim()
+  const score = typeof badge.score === 'number' && Number.isFinite(badge.score)
+    ? Math.round(badge.score)
+    : null
+  if (!advice) return score == null ? '' : String(score)
+  return score == null ? advice : `${advice} ${score}`
 }
 
 /** 删除队列项：排队中直接删；运行中标 cancelled（结果丢弃，让位给下一个）。 */

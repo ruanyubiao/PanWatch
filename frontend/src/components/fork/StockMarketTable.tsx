@@ -41,7 +41,7 @@ import {
  *
  * 列宽（用户逐列指定）：市场 60 / 代码 80 / 名称 140 / 成交量 96 / 成交额 104 /
  * 换手率 84（这三列排在**总市值前面**）/ 总市值之后紧跟**状态 68**
- * （停牌 / 正常 / ST 这类 2–3 字标签）/ 指标 160 → 120（本页最新要求再减 40）/
+ * （停牌 / 正常 / ST 这类 2–3 字标签）/ 指标 160 → 120 → 240（第三颗徽章要地方）/
  * 模型预测（原「来源」）200 → 220 → 104，并从「指标」后面挪到前面、可排序（按名次）/
  * 操作 180 → 220 → 252（Agent 配置图标搬进操作列，fork 的「深度分析2」再占一颗）；
  * 其余数值列只给最小列宽，宽屏时摊开剩余空间。
@@ -335,8 +335,11 @@ const COLUMNS: ColumnDef[] = [
   // 之后还剩富余（名次最大 4 位数、分位最长 6 个字符「100.00」也装得下）。
   // 挪到「指标」前：紧跟在「状态」后面，先看名次再看结论，读数动线先生后后判断。
   { key: 'source', label: MARKET_TABLE_TEXTS_ZH.colSource, sortKey: 'predict_rank', firstDir: 'asc', width: 104, padLeft: 18 },
-  // 指标列：列宽 140（本轮不动），左内边距 20 → 12（前一颗「模型预测」已经撑开了距离）
-  { key: 'indicator', label: MARKET_TABLE_TEXTS_ZH.colIndicator, sortKey: 'score', width: 140, padLeft: 12 },
+  // 指标列：140 → 240（2026-11-28 用户要求「指标列加宽」）。
+  // 原来只放两颗徽章（技术面 + AI）；现在可能有三颗（技术面 + AI + 深度分析2 的
+  // 「观望 42」），每颗前面还要留 AI 角标溢出的 10px。三颗实测占 196px，
+  // 加左内边距 12 与右内边距 8 后留 24px 余量，不会把第三颗截掉。
+  { key: 'indicator', label: MARKET_TABLE_TEXTS_ZH.colIndicator, sortKey: 'score', width: 240, padLeft: 12 },
   // 操作列 252：Agent 状态列整列删掉，改成操作列里一颗「A」图标；
   // fork 的「深度分析2」再占一颗（7 颗图标 = 7×28 + 6×2 间距 + 16 内边距 ≈ 224，留余量）
   { key: 'actions', label: MARKET_TABLE_TEXTS_ZH.colActions, width: 252 },
@@ -739,7 +742,7 @@ export function StockMarketTable({
               保留 w-full：容器比 1442 窄时表格正好按 colgroup 的 px 排（列宽=设定值），
               窄到不够就横向滚动；只有容器比 1442 还宽时 table-fixed 才会把余量按比例摊给各列——
               这是原来就有的行为（宽屏铺满），本次不动 */}
-          <table className="w-full min-w-[1378px] table-fixed text-[12px]">
+          <table className="w-full min-w-[1478px] table-fixed text-[12px]">
             <colgroup>
               {COLUMNS.map(column => (
                 <col

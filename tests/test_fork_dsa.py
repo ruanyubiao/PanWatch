@@ -256,6 +256,54 @@ def test_store_lifecycle():
     assert store.latest_done("600001") is None
 
 
+def test_badges_return_latest_done_only():
+    """指标列徽章：每只票只回**最新一份** done，且带建议与分数。
+
+    用户 2026-11-28 口径：指标列要在所有徽章后面加一颗「观望 42」——
+    文案是操作建议 + 分数（分数取 ``sentiment_score``，与深度分析2 页面的
+    恐慌贪婪指数同一个数）。这份数据必须一次批量取回，表格逐行不会有请求。
+    """
+    first = store.create("600002", "A")
+    store.mark_running(first)
+    store.finish(first, {"summary": {"action_label": "观望", "sentiment_score": 42}}, "m1")
+    second = store.create("600002", "A")
+    store.mark_running(second)
+    store.finish(second, {"summary": {"action_label": "持有", "sentiment_score": 61}}, "m2")
+
+    items = store.latest_done_badges()
+    mine = [item for item in items if item["symbol"] == "600002"]
+    assert len(mine) == 1, "同一只票只回最新一份，不能把历史也塞进徽章"
+    assert mine[0]["id"] == second
+    assert mine[0]["advice"] == "持有"
+    assert mine[0]["score"] == 61
+
+    # 接口层：结构与页面一致（没有 symbol 参数，一次给全量）
+    payload = fork_dsa.get_badges()
+    assert "items" in payload
+    assert any(item["symbol"] == "600002" for item in payload["items"])
+
+
+def test_badges_skip_report_without_advice():
+    """没有操作建议的报告不画徽章 —— 徽章上只剩一个「 42」比不画更糟。"""
+    row_id = store.create("600003", "B")
+    store.mark_running(row_id)
+    store.finish(row_id, {"summary": {"sentiment_score": 77}}, "m")
+
+    items = store.latest_done_badges()
+    assert all(item["symbol"] != "600003" for item in items)
+
+
+def test_badges_fall_back_to_operation_advice():
+    """老报告只有 ``operation_advice``（没有 action_label）时也要画出来。"""
+    row_id = store.create("600004", "C")
+    store.mark_running(row_id)
+    store.finish(row_id, {"summary": {"operation_advice": "减仓", "sentiment_score": 30}}, "m")
+
+    items = store.latest_done_badges()
+    mine = [item for item in items if item["symbol"] == "600004"]
+    assert mine and mine[0]["advice"] == "减仓" and mine[0]["score"] == 30
+
+
 def test_worker_failure_marks_failed_not_running(monkeypatch):
     """线程里取数失败 → failed，页面不会永远转圈"""
 

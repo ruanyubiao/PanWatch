@@ -242,6 +242,49 @@ def latest_done(symbol: str) -> Optional[dict[str, Any]]:
     return _row_to_dict(row) if row else None
 
 
+def latest_done_badges(limit: int = 3000) -> list[dict[str, Any]]:
+    """每只票**最新一份** done 报告（只回列表徽章要用的几个字段）。
+
+    为什么要一个批量口子：分析页表格一屏是 50 行，逐行去问 ``/dsa/latest`` 就是
+    50 个请求 × 每次 2.5 秒轮询 —— 那不是「多一个按钮」，那是把表格打挂。
+    这里一次把全库「每只票最新一份」捞出来，前端只在挂载时取一次。
+
+    ``payload`` 是整份报告（几十 KB），所以**只解析 summary**，其余不往外传：
+    徽章只要「操作建议 + 分数 + 时间」三样。
+    """
+    init()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM dsa_reports WHERE status='done'"
+            " AND id IN (SELECT MAX(id) FROM dsa_reports WHERE status='done' GROUP BY symbol)"
+            " ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        data = _row_to_dict(row)
+        report = data.get("report") or {}
+        meta = report.get("meta") or {}
+        summary = report.get("summary") or {}
+        advice = summary.get("action_label") or summary.get("operation_advice")
+        score = summary.get("sentiment_score")
+        if not advice:
+            # 没有操作建议的报告（老口径 / 极端降级）不画徽章：徽章上写「 42」比不写更糟。
+            continue
+        items.append(
+            {
+                "symbol": data["symbol"],
+                "id": data["id"],
+                "advice": advice,
+                "score": score,
+                "trend": summary.get("trend_prediction"),
+                "created_at": data.get("created_at"),
+                "asof": meta.get("asof"),
+            }
+        )
+    return items
+
+
 def history(symbol: str, limit: int = 20) -> list[dict[str, Any]]:
     init()
     with _connect() as conn:

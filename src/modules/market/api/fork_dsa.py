@@ -149,6 +149,20 @@ def get_technical(symbol: str = Query(...), asof: Optional[str] = Query(None)):
     return block
 
 
+@router.get("/dsa/badges")
+def get_badges():
+    """分析页「指标」列用的批量徽章数据：每只票最新一份完成报告的建议与分数。
+
+    用户口径（2026-11-28）：指标列里只要有「深度分析2」的结果，就在所有徽章后面
+    再加一颗「观望 42」——文案是**操作建议 + 分数**（分数取报告里的
+    ``sentiment_score``，与深度分析2 页面那个恐慌贪婪指数是同一个数）。
+
+    一次返回全表、前端只在挂载时取一次：表格一屏 50 行，逐行取会把表格打挂。
+    没有做过深度分析2 的票不会出现在 ``items`` 里 —— 前端据此决定画不画那颗按钮。
+    """
+    return {"items": store.latest_done_badges()}
+
+
 @router.get("/dsa/history")
 def get_history(symbol: str = Query(...), limit: int = Query(20, ge=1, le=100)):
     """这只票的历史报告（只列 ``done``，最新的在前）。

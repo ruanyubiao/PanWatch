@@ -21,11 +21,17 @@ import {
   type SuggestionInfo,
 } from '@panwatch/biz-ui/components/suggestion-badge'
 import { ForkSuggestionBadge } from '@/components/fork/ForkSuggestionBadge'
+import { Dsa2Badge } from '@/components/fork/Dsa2Badge'
 import {
   TechnicalBadge,
   technicalToneFromSuggestionAction,
 } from '@panwatch/biz-ui/components/technical-badge'
 import { buildKlineSuggestion } from '@/lib/kline-scorer'
+
+/** fork：深度分析2 徽章的原提示（悬停提示第二行；第一行是来源，与 AI 徽章同一写法）。 */
+const DSA2_BADGE_TEXTS_ZH = {
+  title: '点击查看深度分析2 的报告',
+}
 
 export interface IndicatorBadgesProps {
   suggestion: SuggestionInfo | null
@@ -50,6 +56,17 @@ export interface IndicatorBadgesProps {
    */
   technicalHint?: string | null
   aiHint?: string | null
+  /**
+   * 深度分析2 的结论（2026-11-28 用户口径）：有就画第三颗「观望 42」，
+   * 位置在**所有徽章后面**，颜色与 AI 按钮同一张色表、同样带 AI 角标，
+   * 点击与「深度分析2」按钮完全一样（新窗口打开 ``/dsa2/代码``）。
+   * 没有做过深度分析2 的票传 null，就只画前两颗。
+   */
+  dsa2?: { advice: string; score?: number | null } | null
+  /** 深度分析2 徽章的悬停提示（来源那行在前、原提示在后）。 */
+  dsa2Hint?: string | null
+  /** 点深度分析2 徽章 —— 与操作列那颗按钮同一个动作。 */
+  onOpenDsa2?: () => void
 }
 
 export function IndicatorBadges({
@@ -63,6 +80,9 @@ export function IndicatorBadges({
   onOpenKline,
   technicalHint,
   aiHint,
+  dsa2,
+  dsa2Hint,
+  onOpenDsa2,
 }: IndicatorBadgesProps) {
   const { t } = useTranslation('bizUi')
   const tr = (key: string) =>
@@ -71,23 +91,66 @@ export function IndicatorBadges({
   const withHint = (base: string, hint?: string | null) =>
     hint ? `${hint}\n${base}` : base
 
+  /**
+   * 深度分析2 那颗徽章（有数据才画）。
+   *
+   * 外面那层 ``pl-2.5`` 与 AI 徽章同理：AI 角标是绝对定位 + 左移半颗（约 11px），
+   * ``gap-1`` 只有 4px，不留白就会压到前一颗徽章的字上（用户 2026-11-25 报过的 UI 问题）。
+   */
+  const dsa2Node = dsa2 ? (
+    <span className="inline-flex pl-2.5" data-fork-dsa2-badge-gap="">
+      <Dsa2Badge
+        advice={dsa2.advice}
+        score={dsa2.score}
+        title={withHint(DSA2_BADGE_TEXTS_ZH.title, dsa2Hint)}
+        onClick={
+          onOpenDsa2
+            ? () => {
+                onOpenDsa2()
+              }
+            : undefined
+        }
+      />
+    </span>
+  ) : null
+
   // 上游的判定：技术面兜底建议本身就是「技术面徽章」，不会再配一颗技术面徽章。
   // 那种情况（以及完全没有 AI 建议、只有技术面数据）只需要一颗，不存在排序问题。
   const isTechnical =
     suggestion?.agent_name === 'technical_fallback' || suggestion?.agent_label === '技术指标'
   if (!suggestion || isTechnical) {
+    // 只有一颗徽章的情况：仍然要给深度分析2 那颗留位置（有数据才画），
+    // 顺序同样是「已有徽章在前、深度分析2 在后」。
+    if (!dsa2Node) {
+      return (
+        <ForkSuggestionBadge
+          suggestion={suggestion}
+          stockName={stockName}
+          stockSymbol={stockSymbol}
+          kline={kline}
+          market={market}
+          hasPosition={hasPosition}
+          hideSourceLine
+          hideTechnicalPrefix
+          titleHint={technicalHint ?? aiHint ?? undefined}
+        />
+      )
+    }
     return (
-      <ForkSuggestionBadge
-        suggestion={suggestion}
-        stockName={stockName}
-        stockSymbol={stockSymbol}
-        kline={kline}
-        market={market}
-        hasPosition={hasPosition}
-        hideSourceLine
-        hideTechnicalPrefix
-        titleHint={technicalHint ?? aiHint ?? undefined}
-      />
+      <div className="inline-flex items-center gap-1" data-fork-indicator-single="dsa2">
+        <ForkSuggestionBadge
+          suggestion={suggestion}
+          stockName={stockName}
+          stockSymbol={stockSymbol}
+          kline={kline}
+          market={market}
+          hasPosition={hasPosition}
+          hideSourceLine
+          hideTechnicalPrefix
+          titleHint={technicalHint ?? aiHint ?? undefined}
+        />
+        {dsa2Node}
+      </div>
     )
   }
 
@@ -129,6 +192,7 @@ export function IndicatorBadges({
             titleHint={aiHint ?? undefined}
           />
         </span>
+        {dsa2Node}
       </div>
     </div>
   )

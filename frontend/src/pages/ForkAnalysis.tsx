@@ -5,7 +5,7 @@ import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wall
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
-import { openDsa2Window } from '@/lib/dsa-api'
+import { openDsa2Window, getDsaBadges, isBeijingCode, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
 import {
   getPredictScores,
@@ -283,6 +283,10 @@ const MARKET_ROW_TEXTS_ZH = {
     }`,
   /** 当日还没跑推理时的悬停说明（17:00 同步完才有，不是取数失败） */
   predictMissingHint: '当日模型预测还没生成（每天 17:00 行情同步后跑一次推理）',
+  /** 指标列第三颗徽章的来源行（深度分析2 的结论） */
+  dsa2: '深度分析2',
+  /** 报告不是今天跑的 —— 明写出来，别让人把三天前的结论当成今天的 */
+  dsa2Stale: '（非当日）',
 }
 
 /**
@@ -523,6 +527,36 @@ export default function StocksPage() {
     for (const [code, item] of Object.entries(scores)) map[code] = item.rank_no
     return map
   }, [predictScores])
+  /* fork：深度分析2 的指标列徽章（2026-11-28 用户口径）—— 有结果的票才画「观望 42」。
+     与模型预测同一个做法：一次取回「代码 → 建议+分数」，表格逐行只查这张 map。
+     深度分析2 是在**另一个窗口**里跑的，所以除了「刷新」还跟着窗口重新获得焦点
+     重取一次：跑完一个、回到这一页，那颗徽章应当自己出现，不需要手点刷新。 */
+  const [dsa2Badges, setDsa2Badges] = useState<Record<string, DsaBadge>>({})
+  const [dsa2ReloadToken, setDsa2ReloadToken] = useState(0)
+  useEffect(() => {
+    let alive = true
+    getDsaBadges()
+      .then(res => {
+        if (!alive) return
+        const map: Record<string, DsaBadge> = {}
+        for (const item of res.items || []) {
+          if (item?.symbol && item.advice) map[item.symbol] = item
+        }
+        setDsa2Badges(map)
+      })
+      .catch(() => {
+        // 取不到就当作「还没有深度分析2 的结果」—— 不画那颗徽章，不弹错误。
+        if (alive) setDsa2Badges({})
+      })
+    return () => {
+      alive = false
+    }
+  }, [marketReloadToken, dsa2ReloadToken])
+  useEffect(() => {
+    const onFocus = () => setDsa2ReloadToken(token => token + 1)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
   const [tableLoading, setTableLoading] = useState(false)
   // fork：批量添加弹窗
   const [showBatchAdd, setShowBatchAdd] = useState(false)
@@ -1920,6 +1954,34 @@ export default function StocksPage() {
   }
 
   /**
+   * 指标列第三颗徽章的数据：深度分析2 那份报告（2026-11-28 用户口径）。
+   *
+   * 只给**做过深度分析2**的票；没做过的返回 null，那颗徽章就不画（不做占位）。
+   * 北交所一律不画 —— 深度分析2 本来就不收北交所标的（后端 400），画一颗点了
+   * 只会弹出「不在股票池内」的窗口。
+   */
+  const dsa2Of = (row: MarketRow): DsaBadge | null => {
+    const code = String(row.code || '')
+    if (!code || isBeijingCode(code)) return null
+    return dsa2Badges[code] || null
+  }
+
+  /** 徽章悬停提示的第一行：``深度分析2 · 11-25 16:39``（不是今天跑的再标「（非当日）」）。 */
+  const dsa2HintOf = (badge: DsaBadge): string => {
+    const raw = badge.created_at
+    const when = raw ? new Date(raw) : null
+    if (!when || Number.isNaN(when.getTime())) return MARKET_ROW_TEXTS_ZH.dsa2
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`
+    const today = new Date()
+    const isToday =
+      when.getFullYear() === today.getFullYear() &&
+      when.getMonth() === today.getMonth() &&
+      when.getDate() === today.getDate()
+    return `${MARKET_ROW_TEXTS_ZH.dsa2} · ${stamp}${isToday ? '' : MARKET_ROW_TEXTS_ZH.dsa2Stale}`
+  }
+
+  /**
    * 指标列：AI 建议徽章（建议池里有才有）+ 技术面徽章（库里 tech_*，零外网）。
    *
    *  ``hideSourceLine``：表格里原先「来源」是独立一列，徽章再自带一行来源就是同一份
@@ -1935,7 +1997,8 @@ export default function StocksPage() {
     const { suggestion } = getSuggestionForStock(row.code, 'CN')
     const kline = rowSummary(row)
     const hint = rowSourceHints(row)
-    if (!suggestion && !kline) {
+    const dsa2 = dsa2Of(row)
+    if (!suggestion && !kline && !dsa2) {
       return (
         <span
           className="text-[11px] text-muted-foreground/70"
@@ -1961,6 +2024,9 @@ export default function StocksPage() {
         klineTr={klineTr}
         technicalHint={hint.techText}
         aiHint={hint.aiText}
+        dsa2={dsa2}
+        dsa2Hint={dsa2 ? dsa2HintOf(dsa2) : null}
+        onOpenDsa2={() => openDsa2Window(row.code)}
         onOpenKline={() => openMarketKline(row)}
       />
     )
