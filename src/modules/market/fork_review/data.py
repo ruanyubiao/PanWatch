@@ -462,7 +462,10 @@ def build(trade_date: _dt.date, *, today: Optional[_dt.date] = None, with_sector
         "breadth": breadth,
         "turnover": turnover,
         "ladder": streaks,
-        "sectors": load_sectors(trade_date, today=today) if with_sectors else {"available": False, "reason": "已跳过"},
+        "sectors": load_sectors(trade_date, today=today) if with_sectors else {
+            "available": False,
+            "reason": "回补的历史日只算数字骨架，不取板块（东财只提供最近一个交易日的快照）",
+        },
     }
     structured["sentiment"] = sentiment_score(indices, breadth)
     return structured

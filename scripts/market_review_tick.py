@@ -38,7 +38,10 @@ def _setup_path() -> None:
 
 
 def _load_env() -> None:
-    """手工运行不会继承 systemd 的 EnvironmentFile，这里补上（不覆盖已有值）。"""
+    """手工运行 / cron 运行都不会继承 systemd 的环境，这里补上（不覆盖已有值）。"""
+    # DATA_DIR：不设就会落到 <app>/data（paths.py 按包位置推算），而真实数据在 ROOT/data
+    if not os.environ.get("DATA_DIR") and os.path.isdir(os.path.join(ROOT, "data")):
+        os.environ["DATA_DIR"] = os.path.join(ROOT, "data")
     path = "/opt/stock/.env"
     if not os.path.exists(path):
         return
