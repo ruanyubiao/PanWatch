@@ -79,6 +79,7 @@ export const REVIEW_TEXTS_ZH = {
     `宽度 ${breadth} · 指数 ${index} · 涨跌停 ${limit}（权重 45 / 35 / 20）`,
   sectorsMissingWith: (reason: string) => `板块数据未取到：${reason}`,
   sectorNotFetched: (name: string) => `${name}：未取到`,
+  skeletonSectorReason: '回补的历史日只算数字骨架，不取板块（东财只提供最近一个交易日的快照）',
   dash: '—',
   headSentiment: (score: number | null | undefined, label: string | null | undefined) =>
     `情绪 ${score ?? '—'} · ${label ?? ''}`,
@@ -448,9 +449,11 @@ export function ForkMarketReviewPage() {
                   </div>
                 ) : (
                   <div className="mt-3 rounded border border-white/5 bg-white/[0.02] px-3 py-2 text-[11px] text-slate-500">
-                    {structured?.sectors?.reason
-                      ? REVIEW_TEXTS_ZH.sectorsMissingWith(structured.sectors.reason)
-                      : REVIEW_TEXTS_ZH.sectorsMissing}
+                    {detail.kind === 'skeleton'
+                      ? REVIEW_TEXTS_ZH.sectorsMissingWith(REVIEW_TEXTS_ZH.skeletonSectorReason)
+                      : structured?.sectors?.reason
+                        ? REVIEW_TEXTS_ZH.sectorsMissingWith(structured.sectors.reason)
+                        : REVIEW_TEXTS_ZH.sectorsMissing}
                   </div>
                 )}
               </section>
