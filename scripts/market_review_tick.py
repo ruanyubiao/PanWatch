@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""19:00 大盘复盘 tick：交易日当晚生成一份，失败靠 cron 每 10 分钟重试。
+
+为什么用 cron 重试而不是脚本里 sleep
+------------------------------------
+用户口径（Q6=A）：19:00 起最多重试到 19:30。cron 写 ``0,10,20,30 19 * * 1-5`` 就是
+4 次机会、零驻留进程；脚本自己只需要**幂等**：今天已经有 done 就退出，正在跑也退出，
+不是交易日直接退出（长假不算失败）。这样重试不会重复烧 token，也不会在节假日刷失败记录。
+
+为什么先查日历再生成
+--------------------
+``trade_calendar`` 里出现过的日期才是真实开过市的日子。长假用「工作日近似」会在 19:00
+凭空生成一份「今天没开市」的复盘，这种记录比没有更糟。
+
+用法：
+    market_review_tick.py            # 19:00 cron 用（幂等）
+    market_review_tick.py --force    # 忽略「今天已有」，强制新增一份
+    market_review_tick.py --date 2026-11-27
+    market_review_tick.py --backfill 60   # 回补数字骨架（不调模型）
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+
+ROOT = "/opt/PanWatch"
+
+
+def _setup_path() -> None:
+    # 线上是 /opt/PanWatch/app/src（10-publish 会清 app/ 再铺），本地是 /opt/PanWatch/src。
+    for base in (ROOT, os.path.join(ROOT, "app")):
+        if os.path.isdir(os.path.join(base, "src")) and base not in sys.path:
+            sys.path.insert(0, base)
+
+
+def _load_env() -> None:
+    """手工运行不会继承 systemd 的 EnvironmentFile，这里补上（不覆盖已有值）。"""
+    path = "/opt/stock/.env"
+    if not os.path.exists(path):
+        return
+    with open(path, encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, value = line.partition("=")
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="大盘复盘 tick")
+    parser.add_argument("--date", help="YYYY-MM-DD，默认今天")
+    parser.add_argument("--force", action="store_true", help="今天已有也再生成一份")
+    parser.add_argument("--backfill", type=int, default=0, help="回补最近 N 个交易日的数字骨架")
+    parser.add_argument("--model-id", type=int, default=None, help="指定 AI 模型 id（默认库里的默认模型）")
+    args = parser.parse_args(argv)
+
+    _setup_path()
+    _load_env()
+
+    from src.modules.market.fork_review import data as review_data
+    from src.modules.market.fork_review import service, store
+
+    if args.backfill:
+        result = service.backfill(args.backfill)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if not result["failed"] else 1
+
+    day = dt.date.fromisoformat(args.date) if args.date else dt.date.today()
+
+    if not review_data.is_trading_day(day):
+        print(f"[skip] {day} 不是交易日（trade_calendar 无记录）")
+        return 0
+
+    store.init()
+    if not args.force:
+        if store.running():
+            print(f"[skip] {day} 有一份正在生成")
+            return 0
+        if store.has_done(day.isoformat()):
+            print(f"[skip] {day} 已有复盘")
+            return 0
+
+    result = service.run_sync(day, model_id=args.model_id)
+    row = store.get(int(result["id"])) or {}
+    payload = row.get("payload") or {}
+    sentiment = (payload.get("structured") or {}).get("sentiment") or {}
+    print(
+        json.dumps(
+            {
+                "id": result["id"],
+                "trade_date": result["trade_date"],
+                "status": result["status"],
+                "sentiment": sentiment.get("score"),
+                "model": row.get("model_used"),
+                "ai_error": payload.get("ai_error"),
+                "numbers_dropped": payload.get("numbers_dropped") or {},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

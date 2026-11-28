@@ -36,6 +36,7 @@ from src.modules.market.api import (
     fork_infer,
     fork_market,
     fork_predict,
+    fork_review,
     fork_screen,
     klines,
     market,
@@ -119,15 +120,24 @@ app.include_router(
 app.include_router(
     fork_predict.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
+# fork: 大盘复盘（分析页「大盘复盘」按钮 → /review 新窗口）。数据=本机 MySQL + 东财
+# 板块公开接口，叙述=库里已配置的 AI service；路径 /api/stocks/review/*。
+# 业务逻辑在 src/modules/market/fork_review/。
+app.include_router(
+    fork_review.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
 # fork（深度分析2）：队列消费线程随服务启动拉起 —— 否则重启前排队的任务要等到
 # 下一次有人点「分析」才会被认领。ensure_started 幂等，重复注册无副作用。
 # 用 on_event 而不是 add_event_handler：FastAPI 0.143 已移除后者；告警已在本地屏蔽，
 # 免得每次启动往 stderr 打一条 DeprecationWarning。
 from src.modules.market.fork_dsa import queue as _fork_dsa2_queue  # noqa: E402
+from src.modules.market.fork_review import service as _fork_review_service  # noqa: E402
 
 with _warnings.catch_warnings():
     _warnings.simplefilter("ignore", DeprecationWarning)
     app.on_event("startup")(_fork_dsa2_queue.ensure_started)
+    # fork（大盘复盘）：把上个进程遗留的 running 标为中断，否则它会一直挡住新的生成
+    app.on_event("startup")(_fork_review_service.ensure_started)
 app.include_router(
     quotes.router, prefix="/api/quotes", tags=["quotes"], dependencies=protected
 )

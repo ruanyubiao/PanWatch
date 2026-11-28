@@ -1,0 +1,535 @@
+"""大盘复盘的取数与指标计算（「大盘复盘」新窗口的后端）。
+
+口径（用户 2026-11-28 拍板）
+----------------------------
+- 数字全部来自本机行情库（T 日收盘）：指数、涨跌家数、涨跌停/炸板、连板梯队、成交额。
+  理由：库里的数可复算、可对账，历史任意一天都能重跑；实时接口给不出「三个月前的当天」。
+- 板块（行业 / 概念）走东财公开接口（免费无 key）。**只有「复盘日 == 生成当天」时才可信**：
+  那接口给的是「此刻」的涨跌幅，回补历史日期无法复原，所以历史日一律标「未取到」，
+  绝不拿今天的板块涨幅冒充某一天 —— 这正是用户反复强调的「打开旧报告不能变成今天的数据」。
+- 情绪分是**确定性公式**（宽度 45% + 指数 35% + 涨跌停 20%），代码算，不由模型给，
+  与 DSA 的口径一致。模型只负责写解释，且正文里的数字必须能对上结构化字段。
+- 北交所（4/8/92 开头）不在池内：参与统计会让「全市场」变成另一个口径。
+
+涨停判定按「昨收 × (1+涨跌幅上限) 四舍五入到分」算，不用 ``change_pct >= 9.8`` 近似：
+主板 10%、创业板/科创板 20%、风险警示（ST）主板 5%，ST 的创业板/科创板仍 20%。
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import logging
+import socket
+from decimal import ROUND_HALF_UP, Decimal
+from statistics import fmean
+from typing import Any, Iterable, Optional
+
+logger = logging.getLogger(__name__)
+
+#: 沪深 A 股代码前缀（北交所 4/8/92 一律排除）
+_A_PREFIXES = ("60", "68", "00", "30")
+
+#: 连板梯队回溯的交易日天数上限
+_STREAK_WINDOW = 12
+
+
+class ReviewDataUnavailable(RuntimeError):
+    """行情库不可用（未配置 / 连不上）。"""
+
+
+def _connect() -> Any:
+    from ..fork_dsa import data as dsa_data
+
+    return dsa_data._connect()
+
+
+def _f(value: Any) -> Optional[float]:
+    return None if value is None else float(value)
+
+
+def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
+    return max(low, min(high, value))
+
+
+def limit_pct(code: str, *, is_st: bool) -> float:
+    """涨跌幅上限：主板 10%、创业板/科创板 20%、ST 主板 5%。"""
+    if code[:2] in ("30", "68"):
+        return 0.20
+    return 0.05 if is_st else 0.10
+
+
+def limit_price(pre_close: float, pct: float) -> float:
+    """涨停价：昨收 × (1+pct) 四舍五入到分（交易所口径）。"""
+    raw = Decimal(str(pre_close)) * (Decimal(1) + Decimal(str(pct)))
+    return float(raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def limit_down_price(pre_close: float, pct: float) -> float:
+    raw = Decimal(str(pre_close)) * (Decimal(1) - Decimal(str(pct)))
+    return float(raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def board_state(row: dict[str, Any], *, is_st: bool) -> str:
+    """``up`` 收盘涨停 / ``down`` 收盘跌停 / ``broken`` 盘中触板但收盘未封 / ``""`` 普通。"""
+    close = _f(row.get("close"))
+    high = _f(row.get("high"))
+    pre_close = _f(row.get("pre_close"))
+    if close is None or pre_close is None or pre_close <= 0:
+        return ""
+    pct = limit_pct(str(row.get("code", "")), is_st=is_st)
+    up = limit_price(pre_close, pct)
+    down = limit_down_price(pre_close, pct)
+    if close >= up - 0.005:
+        return "up"
+    if high is not None and high >= up - 0.005:
+        return "broken"
+    if close <= down + 0.005:
+        return "down"
+    return ""
+
+
+def _trading_days_before(conn: Any, day: _dt.date, count: int) -> list[_dt.date]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date FROM trade_calendar WHERE is_trading = 1 AND trade_date < %s "
+            "ORDER BY trade_date DESC LIMIT %s",
+            (day, count),
+        )
+        rows = cur.fetchall()
+    out: list[_dt.date] = []
+    for row in rows:
+        value = row.get("trade_date")
+        out.append(value.date() if isinstance(value, _dt.datetime) else value)
+    out.sort()
+    return out
+
+
+def _st_codes(conn: Any, day: _dt.date) -> set[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT code FROM stock_status_daily WHERE trade_date = %s AND status_group = 'risk_warning'",
+            (day,),
+        )
+        return {str(r.get("code")) for r in cur.fetchall()}
+
+
+def _day_rows(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
+    prefixes = ",".join(f"'{p}'" for p in _A_PREFIXES)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT code, open, high, low, close, pre_close, change_pct, amount, turnover_rate "
+            f"FROM stock_daily WHERE trade_date = %s AND traded = 1 AND LEFT(code, 2) IN ({prefixes})",
+            (day,),
+        )
+        return list(cur.fetchall())
+
+
+def _indices(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT d.index_code, i.name_cn, d.close, d.pre_close, d.change_pct, d.high, d.low, d.amount "
+            "FROM index_daily d JOIN index_info i ON i.index_code = d.index_code "
+            "WHERE d.trade_date = %s AND i.market = 'CN' AND i.enable = 1 "
+            "ORDER BY i.sort_order",
+            (day,),
+        )
+        rows = list(cur.fetchall())
+    out = []
+    for row in rows:
+        out.append(
+            {
+                "code": str(row.get("index_code")),
+                "name": row.get("name_cn"),
+                "close": _f(row.get("close")),
+                "change_pct": _f(row.get("change_pct")),
+                "high": _f(row.get("high")),
+                "low": _f(row.get("low")),
+            }
+        )
+    return out
+
+
+def _streaks(
+    conn: Any, day: _dt.date, today_rows: list[dict[str, Any]], st_today: set[str]
+) -> dict[str, Any]:
+    """连板梯队：只对当日涨停的票回溯，避免全市场扫 12 天。"""
+    ups = [str(r["code"]) for r in today_rows if board_state(r, is_st=str(r["code"]) in st_today) == "up"]
+    if not ups:
+        return {"max_streak": 0, "buckets": [], "sample": []}
+    days = _trading_days_before(conn, day, _STREAK_WINDOW)
+    if not days:
+        return {"max_streak": 0, "buckets": [], "sample": []}
+    placeholders = ",".join(["%s"] * len(ups))
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, code, high, close, pre_close FROM stock_daily "
+            "WHERE trade_date BETWEEN %s AND %s AND traded = 1 AND code IN (" + placeholders + ")",
+            (days[0], day, *ups),
+        )
+        rows = list(cur.fetchall())
+        st_hist: dict[_dt.date, set[str]] = {}
+        cur.execute(
+            "SELECT trade_date, code FROM stock_status_daily "
+            "WHERE trade_date BETWEEN %s AND %s AND status_group = 'risk_warning' "
+            "AND code IN (" + placeholders + ")",
+            (days[0], day, *ups),
+        )
+        for row in cur.fetchall():
+            value = row.get("trade_date")
+            key = value.date() if isinstance(value, _dt.datetime) else value
+            st_hist.setdefault(key, set()).add(str(row.get("code")))
+
+    # 按「日期 → 涨停代码集合」重组，再逐票往回走
+    by_day: dict[_dt.date, set[str]] = {}
+    for row in rows:
+        value = row.get("trade_date")
+        key = value.date() if isinstance(value, _dt.datetime) else value
+        code = str(row.get("code"))
+        if board_state(row, is_st=code in st_hist.get(key, set())) == "up":
+            by_day.setdefault(key, set()).add(code)
+
+    ordered = sorted(by_day)
+    bucket: dict[int, int] = {}
+    sample: list[dict[str, Any]] = []
+    for code in ups:
+        streak = 0
+        for key in reversed(ordered):
+            if code in by_day[key]:
+                streak += 1
+            else:
+                break
+        bucket[streak] = bucket.get(streak, 0) + 1
+        if streak >= 2 and len(sample) < 6:
+            sample.append({"code": code, "streak": streak})
+    buckets = [{"streak": k, "count": v} for k, v in sorted(bucket.items(), reverse=True)]
+    return {
+        "max_streak": max(bucket) if bucket else 0,
+        "buckets": buckets,
+        "sample": sorted(sample, key=lambda item: item["streak"], reverse=True),
+    }
+
+
+def _prefer_ipv4():
+    """东财 clist 走 IPv6 会被对端断开（实测 Server disconnected），这段强制 IPv4 优先。"""
+
+    original = socket.getaddrinfo
+
+    def patched(*args: Any, **kwargs: Any):
+        return sorted(original(*args, **kwargs), key=lambda item: 0 if item[0] == socket.AF_INET else 1)
+
+    socket.getaddrinfo = patched  # type: ignore[assignment]
+
+    class _Ctx:
+        def __enter__(self):
+            return None
+
+        def __exit__(self, *exc: Any) -> None:
+            socket.getaddrinfo = original  # type: ignore[assignment]
+
+    return _Ctx()
+
+
+def _board_rank(kind: str) -> dict[str, Any]:
+    """行业（t:2）/ 概念（t:3）板块涨跌幅排行。"""
+    import httpx
+
+    fs = "m:90+t:2" if kind == "industry" else "m:90+t:3"
+    params = {
+        "pn": 1,
+        "pz": 700,
+        "po": 1,
+        "np": 1,
+        "fltt": 2,
+        "invt": 2,
+        "fid": "f3",
+        "fs": fs,
+        "fields": "f12,f14,f3,f104,f105",
+    }
+    with _prefer_ipv4():
+        response = httpx.get(
+            "https://push2.eastmoney.com/api/qt/clist/get",
+            params=params,
+            timeout=10,
+            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"},
+        )
+    data = (response.json() or {}).get("data") or {}
+    items = []
+    for row in data.get("diff") or []:
+        pct = row.get("f3")
+        if not isinstance(pct, (int, float)):
+            continue
+        items.append(
+            {
+                "code": row.get("f12"),
+                "name": row.get("f14"),
+                "change_pct": float(pct),
+                "up": row.get("f104"),
+                "down": row.get("f105"),
+            }
+        )
+    items.sort(key=lambda item: item["change_pct"], reverse=True)
+    return {
+        "total": len(items),
+        "top": items[:5],
+        "bottom": list(reversed(items[-5:])),
+    }
+
+
+def load_sectors(
+    trade_date: _dt.date,
+    *,
+    today: Optional[_dt.date] = None,
+    last_session: Optional[_dt.date] = None,
+    now: Optional[_dt.datetime] = None,
+) -> dict[str, Any]:
+    """板块排行（东财 clist）。
+
+    接口只给「最近一个交易日收盘」的板块涨跌幅，所以只有两种情形可信：
+
+    * ``trade_date`` 就是最近一个已收盘交易日 —— 收盘后重跑当天、或周末补跑上周五，
+      拿到的正是那一天的数；
+    * 更早的历史日期 —— 无法复原，明确返回不可用，**绝不拿今天的数冒充那一天**。
+
+    另外，当日盘中（15:00 前）不取：那时 clist 给的是未收盘的瞬时值，
+    写进复盘会变成「半天的涨跌幅当全天」。
+    """
+    today = today or _dt.date.today()
+    now = now or _dt.datetime.now()
+    if last_session is None:
+        try:
+            last_session = last_trading_day(end=today)
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "available": False,
+                "reason": f"无法确认最近交易日：{exc}",
+                "trade_date": trade_date.isoformat(),
+            }
+    if trade_date != last_session:
+        return {
+            "available": False,
+            "reason": "板块排行只提供最近一个交易日的收盘快照，历史日期无法复原",
+            "trade_date": trade_date.isoformat(),
+            "last_session": last_session.isoformat() if last_session else None,
+        }
+    if trade_date == today and now.hour < 15:
+        return {
+            "available": False,
+            "reason": "当日尚未收盘，板块涨幅是盘中瞬时值，不能当全天",
+            "trade_date": trade_date.isoformat(),
+        }
+    out: dict[str, Any] = {
+        "available": True,
+        "asof": trade_date.isoformat(),
+        "trade_date": trade_date.isoformat(),
+    }
+    for kind, key in (("industry", "industry"), ("concept", "concept")):
+        try:
+            out[key] = _board_rank(kind)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("板块排行取数失败（%s）：%s", kind, exc)
+            out[key] = None
+            out.setdefault("errors", []).append(f"{kind}: {exc}")
+    if out.get("industry") is None and out.get("concept") is None:
+        return {
+            "available": False,
+            "reason": "东财板块接口本次不可用",
+            "trade_date": trade_date.isoformat(),
+        }
+    return out
+
+
+def sentiment_score(indices: list[dict[str, Any]], breadth: dict[str, Any]) -> dict[str, Any]:
+    """情绪分：宽度 45% + 指数 35% + 涨跌停 20%（DSA 口径），确定性可复算。"""
+    up = int(breadth.get("up") or 0)
+    down = int(breadth.get("down") or 0)
+    breadth_component = 100.0 * up / (up + down) if (up + down) else 50.0
+    changes = [i["change_pct"] for i in indices if i.get("change_pct") is not None]
+    index_component = _clamp(50 + (fmean(changes) / 3.0) * 50) if changes else 50.0
+    limit_up = int(breadth.get("limit_up") or 0)
+    limit_down = int(breadth.get("limit_down") or 0)
+    limit_component = (
+        100.0 * limit_up / (limit_up + limit_down) if (limit_up + limit_down) else 50.0
+    )
+    score = round(0.45 * breadth_component + 0.35 * index_component + 0.20 * limit_component)
+    score = int(_clamp(score))
+    return {
+        "score": score,
+        "label": sentiment_label(score),
+        "parts": {
+            "breadth": round(breadth_component, 1),
+            "index": round(index_component, 1),
+            "limit": round(limit_component, 1),
+        },
+        "weights": {"breadth": 0.45, "index": 0.35, "limit": 0.20},
+    }
+
+
+_SENTIMENT_BANDS = ((25, "极度恐惧"), (40, "恐惧"), (60, "中性"), (75, "贪婪"), (101, "极度贪婪"))
+
+
+def sentiment_label(score: Optional[float]) -> Optional[str]:
+    if score is None:
+        return None
+    for bound, label in _SENTIMENT_BANDS:
+        if score < bound:
+            return label
+    return "极度贪婪"
+
+
+def build(trade_date: _dt.date, *, today: Optional[_dt.date] = None, with_sectors: bool = True) -> dict[str, Any]:
+    """组装一天的结构化大盘数据（不调模型）。"""
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 AS x FROM trade_calendar WHERE trade_date = %s AND is_trading = 1",
+                (trade_date,),
+            )
+            if not cur.fetchone():
+                raise ReviewDataUnavailable(f"{trade_date} 不是交易日（trade_calendar 无记录）")
+        indices = _indices(conn, trade_date)
+        if not indices:
+            raise ReviewDataUnavailable(f"{trade_date} 的指数数据还没入库")
+        rows = _day_rows(conn, trade_date)
+        if not rows:
+            raise ReviewDataUnavailable(f"{trade_date} 的个股日线还没入库")
+        st_today = _st_codes(conn, trade_date)
+        prev_days = _trading_days_before(conn, trade_date, 1)
+        prev_amount = None
+        if prev_days:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT SUM(amount) AS amt FROM stock_daily WHERE trade_date = %s AND traded = 1 "
+                    f"AND LEFT(code, 2) IN ({','.join(repr(p) for p in _A_PREFIXES)})",
+                    (prev_days[-1],),
+                )
+                prev_amount = _f((cur.fetchone() or {}).get("amt"))
+        streaks = _streaks(conn, trade_date, rows, st_today)
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    up = down = flat = 0
+    limit_up = limit_down = broken = 0
+    amount = 0.0
+    for row in rows:
+        pct = _f(row.get("change_pct"))
+        if pct is not None:
+            if pct > 0:
+                up += 1
+            elif pct < 0:
+                down += 1
+            else:
+                flat += 1
+        amount += _f(row.get("amount")) or 0.0
+        state = board_state(row, is_st=str(row["code"]) in st_today)
+        if state == "up":
+            limit_up += 1
+        elif state == "down":
+            limit_down += 1
+        elif state == "broken":
+            broken += 1
+
+    total = len(rows)
+    touched = limit_up + broken
+    breadth = {
+        "total": total,
+        "up": up,
+        "down": down,
+        "flat": flat,
+        "up_ratio": round(100.0 * up / total, 2) if total else None,
+        "limit_up": limit_up,
+        "limit_down": limit_down,
+        "broken": broken,
+        "broken_rate": round(100.0 * broken / touched, 2) if touched else None,
+        "st_count": len(st_today),
+    }
+    amount_yi = round(amount / 1e8, 2)
+    turnover = {
+        "amount_yi": amount_yi,
+        "prev_amount_yi": round(prev_amount / 1e8, 2) if prev_amount else None,
+        "change_pct": (
+            round((amount - prev_amount) / prev_amount * 100, 2)
+            if prev_amount and prev_amount > 0
+            else None
+        ),
+    }
+    structured: dict[str, Any] = {
+        "trade_date": trade_date.isoformat(),
+        "indices": indices,
+        "breadth": breadth,
+        "turnover": turnover,
+        "ladder": streaks,
+        "sectors": load_sectors(trade_date, today=today) if with_sectors else {"available": False, "reason": "已跳过"},
+    }
+    structured["sentiment"] = sentiment_score(indices, breadth)
+    return structured
+
+
+def trading_days(limit: int = 60, *, end: Optional[_dt.date] = None) -> list[_dt.date]:
+    """最近 N 个交易日（升序），用于回补。"""
+    end = end or _dt.date.today()
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT trade_date FROM trade_calendar WHERE is_trading = 1 AND trade_date <= %s "
+                "ORDER BY trade_date DESC LIMIT %s",
+                (end, limit),
+            )
+            rows = cur.fetchall()
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    days = []
+    for row in rows:
+        value = row.get("trade_date")
+        days.append(value.date() if isinstance(value, _dt.datetime) else value)
+    return sorted(days)
+
+
+def is_trading_day(day: _dt.date) -> bool:
+    """``trade_calendar`` 里出现过的日期就是真实开过市的日子。"""
+    conn = _connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 AS x FROM trade_calendar WHERE trade_date = %s AND is_trading = 1",
+                (day,),
+            )
+            return cur.fetchone() is not None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def last_trading_day(*, end: Optional[_dt.date] = None) -> Optional[_dt.date]:
+    days = trading_days(1, end=end)
+    return days[-1] if days else None
+
+
+def flatten_numbers(value: Any, out: Optional[set[float]] = None) -> set[float]:
+    """把结构化数据里所有数字摊平（供叙事的数字校验用）。"""
+    out = out if out is not None else set()
+    if isinstance(value, bool):
+        return out
+    if isinstance(value, (int, float)):
+        out.add(float(value))
+        out.add(round(float(value), 2))
+        out.add(round(float(value), 1))
+    elif isinstance(value, dict):
+        for item in value.values():
+            flatten_numbers(item, out)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            flatten_numbers(item, out)
+    return out
+
+
+

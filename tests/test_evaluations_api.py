@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as _dt
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -16,12 +18,17 @@ def _mem_db():
     return sessionmaker(bind=engine)()
 
 
+#: 用例里的「预测日」不能写死：这些用例查的是「最近 N 天」，写死 2026-08-28 会随真实日期
+#: 推移某天突然落到窗口外（2026-11-26 起就真的红了）。用相对今天算，永远在窗口内。
+_PREDICTION_DATE = (_dt.date.today() - _dt.timedelta(days=3)).isoformat()
+
+
 def _row(horizon: int) -> AgentPredictionOutcome:
     return AgentPredictionOutcome(
         agent_name="daily_report",
         stock_symbol="600000",
         stock_market="CN",
-        prediction_date="2026-08-28",
+        prediction_date=_PREDICTION_DATE,
         prediction_group_id="group-api-1",
         horizon_days=horizon,
         horizon_unit="trading_days",
@@ -83,7 +90,7 @@ def test_summary_only_counts_trading_day_records():
                 agent_name="daily_report",
                 stock_symbol="000001",
                 stock_market="CN",
-                prediction_date="2026-08-28",
+                prediction_date=_PREDICTION_DATE,
                 horizon_days=5,
                 horizon_unit="calendar_days_legacy",
                 action="buy",

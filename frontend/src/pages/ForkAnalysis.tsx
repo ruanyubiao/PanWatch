@@ -6,6 +6,7 @@ import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwat
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window } from '@/lib/dsa-api'
+import { openReviewWindow } from '@/lib/review-api'
 import {
   getPredictScores,
   openPredictWindow,
@@ -321,6 +322,8 @@ const FORK_ANALYSIS_TEXTS_ZH = {
   addStock: '添加股票',
   /** 「添加股票」后面那颗按钮：新窗口打开每日模型预测列表（无返回导航） */
   predict: '模型预测',
+  /** 「模型预测」后面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
+  review: '大盘复盘',
   searchPlaceholder: '搜索代码或名称',
   noMatch: '没有匹配的股票',
   prevPage: '上一页',
@@ -2299,6 +2302,20 @@ export default function StocksPage() {
       >
         <TrendingUp className="h-3.5 w-3.5" />
         {FORK_ANALYSIS_TEXTS_ZH.predict}
+      </Button>
+      {/* fork：「大盘复盘」（2026-11-28）。位置在「模型预测」后面（用户指定）。
+          点它只开新窗口（/review，无返回导航），不发请求 —— 页面自己去读
+          /api/stocks/review/*。 */}
+      <Button
+        data-tour="review"
+        size="sm"
+        variant="secondary"
+        className="h-7 px-2 text-[12px]"
+        onClick={() => openReviewWindow()}
+        data-fork-review-button="1"
+      >
+        <BarChart3 className="h-3.5 w-3.5" />
+        {FORK_ANALYSIS_TEXTS_ZH.review}
       </Button>
     </div>
   )

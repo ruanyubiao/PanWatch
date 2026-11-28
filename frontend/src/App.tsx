@@ -30,6 +30,8 @@ const {
   ForkDsa2Page,
   ForkPredictPage,
   ForkPredictDetailPage,
+  // fork：大盘复盘（每日列表 + 当日详情，新窗口）
+  ForkReviewPage,
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
@@ -165,7 +167,10 @@ function App() {
     location.pathname.startsWith('/dsa2/') ||
     // fork：模型预测（列表 / 详情）同样是新窗口的独立页，没有返回导航
     location.pathname === '/predict' ||
-    location.pathname.startsWith('/predict/')
+    location.pathname.startsWith('/predict/') ||
+    // fork：大盘复盘是新窗口里的独立页（左列列表 + 右侧详情，无导航）
+    location.pathname === '/review' ||
+    location.pathname === '/review/'
 
   // 登录页面不显示导航
   if (location.pathname === '/login') {
@@ -362,6 +367,8 @@ function App() {
               {/* fork：模型预测（每日个股预测列表 / 个股详情，新窗口打开；无导航） */}
               <Route path="/predict" element={<ForkPredictPage />} />
               <Route path="/predict/:code" element={<ForkPredictDetailPage />} />
+              {/* fork：大盘复盘（每日列表 + 当日详情，新窗口打开；无导航） */}
+              <Route path="/review" element={<ForkReviewPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />

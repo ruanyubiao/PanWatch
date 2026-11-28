@@ -13,6 +13,8 @@ export const pageLoaders = {
   // fork：模型预测（/predict 列表 + /predict/:code 详情，都是新窗口的独立页）
   forkPredict: () => import('@/pages/ForkPredict'),
   forkPredictDetail: () => import('@/pages/ForkPredictDetail'),
+  // fork：大盘复盘（/review，左列每日列表 + 右侧详情，新窗口打开）
+  forkReview: () => import('@/pages/ForkMarketReview'),
   dashboard: () => import('@/pages/Dashboard'),
   gettingStarted: () => import('@/pages/GettingStarted'),
   stocks: () => import('@/pages/Stocks'),
@@ -41,6 +43,8 @@ export const routePages = {
   // fork：模型预测（列表 / 详情）
   ForkPredictPage: lazy(pageLoaders.forkPredict),
   ForkPredictDetailPage: lazy(pageLoaders.forkPredictDetail),
+  // fork：大盘复盘
+  ForkReviewPage: lazy(pageLoaders.forkReview),
   DashboardPage: lazy(pageLoaders.dashboard),
   GettingStartedPage: lazy(pageLoaders.gettingStarted),
   StocksPage: lazy(pageLoaders.stocks),
@@ -80,6 +84,8 @@ const routeMatchers: Array<{ key: RouteKey; matches: (pathname: string) => boole
   // fork：模型预测（先详情后列表 —— /predict/000975 也满足 /predict）
   { key: 'forkPredictDetail', matches: pathname => pathname.startsWith('/predict/') },
   { key: 'forkPredict', matches: pathname => pathname === '/predict' || pathname === '/predict/' },
+  // fork：大盘复盘（新窗口的独立页，不吃主布局）
+  { key: 'forkReview', matches: pathname => pathname === '/review' || pathname === '/review/' },
   { key: 'analysisDetail', matches: pathname => pathname.startsWith('/analysis/') },
 ]
 
