@@ -33,10 +33,15 @@ export interface ReviewBreadth {
 export interface ReviewIndex {
   code: string
   name: string
+  open?: number | null
   close?: number | null
   change_pct?: number | null
   high?: number | null
   low?: number | null
+  /** 振幅 =（最高-最低）/ 昨收，后端算好（「二、指数结构」表用） */
+  amplitude?: number | null
+  /** 该指数当日成交额，单位亿元（index_daily.amount 是元，后端除以 1e8） */
+  amount_yi?: number | null
 }
 
 export interface ReviewSectorItem {

@@ -87,12 +87,12 @@ def build_user_prompt(structured: dict[str, Any]) -> str:
     )
 
     lines.append("\n## 指数")
-    lines.append("| 指数 | 收盘 | 涨跌幅% | 最高 | 最低 |")
-    lines.append("| --- | --- | --- | --- | --- |")
+    lines.append("| 指数 | 开盘 | 收盘 | 涨跌幅% | 最高 | 最低 | 振幅% | 成交额(亿) |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
     for item in structured.get("indices") or []:
         lines.append(
-            f"| {item.get('name')} | {item.get('close')} | {item.get('change_pct')} | "
-            f"{item.get('high')} | {item.get('low')} |"
+            f"| {item.get('name')} | {item.get('open')} | {item.get('close')} | {item.get('change_pct')} | "
+            f"{item.get('high')} | {item.get('low')} | {item.get('amplitude')} | {item.get('amount_yi')} |"
         )
 
     ladder = structured.get("ladder") or {}
