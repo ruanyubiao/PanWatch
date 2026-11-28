@@ -305,16 +305,16 @@ describe('fork: 分析页全市场表格', () => {
     expect(widthOf('换手率')).toBe('68px')
     expect(widthOf('总市值')).toBe('88px')
     expect(widthOf('状态')).toBe('48px')
-    // 指标列 140；模型预测 220 → 104（自己收窄并挪到指标前面）；操作列 252
-    expect(widthOf('指标')).toBe('140px')
+    // 指标列 140 → 240（2026-11-28：三颗徽章要地方）；模型预测 220 → 104（自己收窄并挪到指标前面）；操作列 252
+    expect(widthOf('指标')).toBe('240px')
     expect(widthOf('模型预测')).toBe('104px')
     expect(widthOf('操作')).toBe('252px')
     expect(headers).not.toContain('Agent 状态')
     // 顺序：模型预测紧跟在数据之后、指标前面（用户 2026-11-25 要求挪到指标列前）
     expect(headers.indexOf('模型预测')).toBe(headers.indexOf('指标') - 1)
 
-    // 表宽 = 各列之和 1378（1494 − 模型预测 220 + 104）
-    expect(table.className).toContain('min-w-[1378px]')
+    // 表宽 = 各列之和 1478（1378 + 指标列加宽的 100）
+    expect(table.className).toContain('min-w-[1478px]')
 
     // 市场～总市值不再留 minWidth（否则浏览器会按内容撑开，固定宽失效）
     const cols = table.querySelectorAll('colgroup col')
