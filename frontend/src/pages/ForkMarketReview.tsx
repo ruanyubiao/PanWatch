@@ -275,8 +275,14 @@ export function ForkMarketReviewPage() {
   const ladder = structured?.ladder
 
   return (
-    // 整页不滚：外层锁高，滚动条只出现在左右两列内部
-    <div className="flex h-screen flex-col overflow-hidden bg-[#080c16] text-slate-200" data-testid="review-root">
+    // 整页不滚：外层锁高，滚动条只出现在左右两列内部。
+    // 用 fixed inset-0 而不是 h-screen：复盘页挂在上游 <main class="pt-6 pb-6 …"> 里，
+    // 那层上下内边距会把「100vh 的子元素」撑出 48px，整页就又能滚了（实测 848 > 800）。
+    // fixed 让本页脱离上游布局流，高度恒等于视口，且不用改上游那一行。
+    <div
+      className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200"
+      data-testid="review-root"
+    >
       <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 gap-4 p-4">
         {/* 左：每日列表（自己的滚动区） */}
         <aside className="flex min-h-0 w-[236px] shrink-0 flex-col">

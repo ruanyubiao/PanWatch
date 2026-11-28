@@ -251,7 +251,9 @@ describe('页面滚动（整页不滚，左右各自滚）', () => {
     await waitForReady(() => expect(screen.getAllByTestId('review-day-item').length).toBeGreaterThan(0))
 
     const root = screen.getByTestId('review-root')
-    expect(root.className).toContain('h-screen')
+    // fixed inset-0：脱离上游 <main> 的上下内边距，高度恒等于视口
+    expect(root.className).toContain('fixed')
+    expect(root.className).toContain('inset-0')
     expect(root.className).toContain('overflow-hidden')
     // 整页不能自己滚（否则右栏滚到底还会带着页面一起动）
     expect(root.className).not.toContain('overflow-y-auto')
