@@ -97,10 +97,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--names", default="", help="逗号分隔；留空配合 --all")
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("--from-json", default="", help="额外的条件来源（备份文件，库里的同名优先）")
     ap.add_argument("--start", default="2021-01-04")
     ap.add_argument("--end", default="")
     ap.add_argument("--every", type=int, default=1, help="抽样：每 N 个交易日取一天（1=全量）")
     ap.add_argument("--write", action="store_true", help="算完把分数写进库里（score 列）")
+    ap.add_argument(
+        "--baseline", choices=("auto", "skip", "build"), default="auto",
+        help="绝对分不需要基准；auto=有缓存就用来算 excess/t，skip=完全不算，"
+             "build=强制重算（约 40 分钟）")
     ap.add_argument("--out", default="/opt/PanWatch/data/preset_scores.jsonl")
     ap.add_argument("--baseline-cache", default="/opt/PanWatch/data/preset_baseline.json")
     args = ap.parse_args()
@@ -108,6 +113,16 @@ def main() -> int:
     wanted = [item.strip() for item in args.names.split(",") if item.strip()]
     rows = preset_api.list_all()
     by_name = {str(row["name"]): row for row in rows}
+    db_names = set(by_name)
+    # --from-json：从备份/候选文件里取条件（例如已被删除的条件），库里的同名优先
+    if args.from_json:
+        extra = json.load(open(args.from_json, encoding="utf-8"))
+        if isinstance(extra, dict):
+            extra = extra.get("presets") or extra.get("rows") or []
+        for row in extra:
+            name = str(row.get("name", "")).strip()
+            if name and name not in by_name:
+                by_name[name] = row
     if args.all or not wanted:
         wanted = sorted(by_name)
     missing = [name for name in wanted if name not in by_name]
@@ -120,7 +135,7 @@ def main() -> int:
 
     requests: dict[str, ScreenRequest] = {}
     for name in wanted:
-        record = preset_api.load(name)
+        record = by_name[name] if name in by_name and "request" in by_name[name] else preset_api.load(name)
         payload = record["request"]
         if isinstance(payload, bytes):
             payload = payload.decode()
@@ -160,8 +175,10 @@ def main() -> int:
     results: list[dict] = []
     for (markets_key, include_st), names in keys.items():
         cache_key = f"{baseline_cache_key_base}|{','.join(markets_key)}|st{int(include_st)}"
-        base = _load_baseline_cache(args.baseline_cache, cache_key)
-        if base is None:
+        base = None
+        if args.baseline != "skip":
+            base = _load_baseline_cache(args.baseline_cache, cache_key)
+        if base is None and args.baseline == "build":
             started = time.time()
             print(f"基准：{','.join(markets_key)} st={include_st} …", flush=True)
             base = scoring.build_baseline(
@@ -171,8 +188,10 @@ def main() -> int:
             )
             _save_baseline_cache(args.baseline_cache, cache_key, base)
             print(f"基准完成 {time.time() - started:.1f}s（样本日 {len(base.trimmed)}）", flush=True)
-        else:
+        elif base is not None:
             print(f"基准从缓存读入（{len(base.trimmed)} 天）", flush=True)
+        else:
+            print("没有基准缓存：本次只出绝对分，excess / t 留空", flush=True)
 
         for name in names:
             started = time.perf_counter()
@@ -186,7 +205,7 @@ def main() -> int:
             results.append(result)
             out.write(json.dumps(result, ensure_ascii=False) + "\n")
             out.flush()
-            if args.write and result["score"] is not None:
+            if args.write and result["score"] is not None and name in db_names:
                 preset_api.set_score(name, result["score"])
     out.close()
 

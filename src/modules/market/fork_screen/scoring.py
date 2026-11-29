@@ -1,20 +1,25 @@
-"""条件评分（新口径）：20 日内盘中最高价的**超额分**。
+"""条件评分（2026-11-30 口径）：20 日内盘中最高价的**绝对分**。
 
 口径的唯一出处就在这个 docstring，改口径先改这里
 --------------------------------------------------
 * 信号：条件在 d0 收盘后成立（求值器逐字复用 :mod:`evaluator`，不另写一套）。
 * 入场：d1 开盘（后复权）。次日开盘是实盘唯一可成交的价；用 d0 收盘价入场
   会偷偷吃掉一根阳线，用最高价入场则是自欺。
-* 涨幅：``max(high_adj[d1 .. d0+20]) / 入场 - 1``，再扣 0.3% 往返成本。
+* 涨幅：``max(high_adj[d1 .. d0+20]) / 入场 - 1``，**不扣成本**。
   用**盘中最高价**而不是最高收盘价，是用户 2026-11-29 明确要的口径；
-  它的代价必须写在报告里：这个口径隐含「卖在 20 天里最漂亮的那一刻」，
-  97% 的样本都是正的，绝对分没有区分度（见下）。
-* 分数：``(命中截尾均值 - 同日全池截尾均值) × 1000``，0.1% = 1 分。
-  0 分 = 和同日随机买一样；负分 = 跑不过随机。只有超额分能拿来划线 ——
-  全池 20 日最高价均值约 12%，任何条件都落在 140 分附近。
+  它的代价必须写在报告里：隐含「卖在 20 天里最漂亮的那一刻」。
+* 分数：``命中截尾均值 × 1000``，0.1% = 1 分，**绝对分**。
+  用户 2026-11-30 明确要求：不减去同日平均、不扣 0.3% 成本。
 
-基准怎么取（踩过的坑）
+绝对分的后果必须一起说
 ----------------------
+全池 20 日最高价均值实测约 10%，也就是**随机买入本身就有 100 分上下**。
+所以 30 分的门槛在绝对分下形同虚设（会全过），30 分也不再等于「跑赢随机 3 个点」。
+要判断一条条件好不好，必须同时看 ``excess``（减同日平均的超额）和 ``t``；
+这两个字段保留在返回值里作为参考，但**不参与打分**。
+
+基准怎么取（踩过的坑，仍然影响 excess / t）
+------------------------------------------
 * **必须和命中集用同一个估计量、同一批样本**：命中集用截尾均值、基准用未截尾，
   会系统性少给约 1.9pp（19 分）。
 * **不能把命中股从池子里剔掉再算基准**：信号量大的条件（例如无条件种子）会把
@@ -26,7 +31,7 @@
 ------
 ``t`` 按逐日超额序列算（当日命中均值 − 当日全池均值，未截尾），自由度 = 命中天数 − 1。
 **分数高不等于站得住**：实测有 40~70 分但 t 不到 0.1 的条件，那是噪声；
-门槛用「分数 + t + 信号数」三个一起看。
+判断条件好坏要看「分数 + excess + t + 信号数」四个一起。
 """
 
 from __future__ import annotations
@@ -41,8 +46,9 @@ from .models import ScreenRequest
 
 #: 前瞻窗口（交易日）
 H = 20
-#: 往返成本（佣金 + 印花税 + 滑点）。同时作用于命中组与基准，改它只动绝对分。
-COST = 0.003
+#: 往返成本。2026-11-30 用户要求不扣成本，所以这里是 0。
+#: 要恢复扣成本，把它改回 0.003 即可，其余代码不用动。
+COST = 0.0
 #: 两侧各截掉多少（截尾均值）
 TRIM = 0.05
 #: 停牌容忍：d0 到 d1、或窗口末端到 d0+20 的日历天数超过它就判「算不了」
@@ -181,9 +187,13 @@ def build_baseline(dataset: Any, days: Sequence[int], *, markets: Sequence[str],
 # --------------------------------------------------------------------------- #
 # 给一条条件打分
 # --------------------------------------------------------------------------- #
-def score_request(request: ScreenRequest, dataset: Any, baseline: Baseline,
+def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Baseline],
                   days: Sequence[int]) -> dict[str, Any]:
-    """回放一条条件，算出分数与显著性。返回的字典就是落库/上报的形状。"""
+    """回放一条条件，算出分数与显著性。返回的字典就是落库/上报的形状。
+
+    ``baseline`` 只用来算 ``excess`` 与 ``t``（参考值，不进分数）；传 ``None``
+    时这两个字段为 ``None``，分数照算 —— 绝对分不依赖基准。
+    """
     from ..fork_infer.engine import Engine  # 延迟导入：评分脚本要能单独 import
 
     compiled = compile_rule(request)
@@ -220,20 +230,21 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Baseline,
             day_n += 1
         if day_n:
             hit_days.append(day)
-            pool_raw = baseline.raw.get(day)
+            pool_raw = baseline.raw.get(day) if baseline is not None else None
             if pool_raw is not None:
                 per_day.append(day_sum / day_n - pool_raw)
 
     hit_mean = trimmed_mean(hits)
-    pool_mean = baseline.mean_trimmed(hit_days)
+    pool_mean = baseline.mean_trimmed(hit_days) if baseline is not None else None
     excess = None
     if hit_mean is not None and pool_mean is not None:
         excess = hit_mean - pool_mean
-    score = None if excess is None else round(excess * SCALE, 1)
+    # 绝对分：命中截尾均值 × 1000，不减基准、不扣成本（2026-11-30 口径）
+    score = None if hit_mean is None else round(hit_mean * SCALE, 1)
     t_value = t_stat(per_day)
     return {
         "score": score,
-        "score_abs": None if hit_mean is None else round(hit_mean * SCALE, 1),
+        "score_abs": score,
         "excess": None if excess is None else round(excess, 5),
         "mean_hit": None if hit_mean is None else round(hit_mean, 5),
         "mean_pool": None if pool_mean is None else round(pool_mean, 5),
@@ -241,20 +252,25 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Baseline,
         "signals": len(hits),
         "days_hit": len(hit_days),
         "days": len(days),
-        "days_with_baseline": sum(1 for day in hit_days if day in baseline.trimmed),
+        "days_with_baseline": 0 if baseline is None else sum(
+            1 for day in hit_days if day in baseline.trimmed),
         "horizon": H,
         "cost": COST,
+        "mode": "absolute",
     }
 
 
 def describe(result: dict[str, Any]) -> str:
-    """一行摘要，给 CLI 与日志用。"""
+    """一行摘要，给 CLI 与日志用。绝对分 + 参考用的超额与 t。"""
     score = result.get("score")
-    score_text = "—" if score is None else f"{score:+.1f}"
+    score_text = "—" if score is None else f"{score:.1f}"
+    excess = result.get("excess")
+    excess_text = "—" if excess is None else f"{excess * 100:+.2f}pp"
     t_value = result.get("t")
     t_text = "—" if t_value is None else f"{t_value:.2f}"
-    return (f"分数 {score_text}（t {t_text}，信号 {result.get('signals', 0)}，"
-            f"命中 {result.get('days_hit', 0)}/{result.get('days', 0)} 天）")
+    return (f"分数 {score_text}（参考：超额 {excess_text}、t {t_text}；"
+            f"信号 {result.get('signals', 0)}，命中 {result.get('days_hit', 0)}"
+            f"/{result.get('days', 0)} 天）")
 
 
 __all__ = [

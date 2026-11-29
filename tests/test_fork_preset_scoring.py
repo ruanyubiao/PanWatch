@@ -108,14 +108,17 @@ def test_涨幅取窗口内盘中最高价而不是收盘():
     assert gain > (max(stock.c_adj[pos + 1: 31]) / entry - 1.0) + 0.05
 
 
-def test_扣掉往返成本():
+def test_不扣往返成本():
+    # 2026-11-30 用户要求不扣成本：COST 恒为 0，涨幅就是纯涨幅
+    assert scoring.COST == 0.0
     stock = make_stock("sh600003", step=0.01)
-    day, pos = 10, None
+    day = 10
     pos = stock.position(day)
-    raw = scoring.forward_gain(stock, pos, day, DAYS, cost=0.0)
-    net = scoring.forward_gain(stock, pos, day, DAYS, cost=scoring.COST)
-    assert raw is not None and net is not None
-    assert abs((raw - net) - scoring.COST) < 1e-9
+    assert pos is not None
+    gain = scoring.forward_gain(stock, pos, day, DAYS)
+    entry = stock.open_adj[pos + 1]
+    assert gain is not None
+    assert abs(gain - (stock.high_adj[30] / entry - 1.0)) < 1e-9
 
 
 def test_窗口留不下完整20日时返回None():
@@ -152,19 +155,35 @@ def test_t值样本不足返回None():
 # --------------------------------------------------------------------------- #
 # 基准与分数
 # --------------------------------------------------------------------------- #
-def test_命中等于全池时分数为零():
+def test_分数是绝对涨幅而不是超额():
+    # 无条件（全池）时命中就等于全池：超额为 0，但绝对分是池子本身的涨幅
     stocks = [make_stock(f"sh6001{index:02d}", step=0.01) for index in range(6)]
     dataset = make_dataset(stocks)
     days = scoring.usable_days(dataset)
     base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=True)
     result = scoring.score_request(make_request(wide_rule()), dataset, base, days)
     assert result["signals"] > 0
-    assert result["score"] is not None and abs(result["score"]) < 1.0
-    # 命中均值与基准同口径（都扣了成本），所以绝对分不等于 0
-    assert result["score_abs"] is not None and result["score_abs"] > 0
+    # 超额被抹平
+    assert abs(result["excess"]) < 1e-3
+    # 但分数不是 0：它等于池子平均涨幅 × 1000
+    assert result["score"] is not None and result["score"] > 50
+    assert result["score"] == result["score_abs"]
+    assert abs(result["score"] - result["mean_pool"] * scoring.SCALE) < 1.0
 
 
-def test_强于全池的条件分数为正且有显著性():
+def test_没有基准也能出分():
+    stocks = [make_stock(f"sh6007{index:02d}", step=0.01) for index in range(4)]
+    dataset = make_dataset(stocks)
+    days = scoring.usable_days(dataset)
+    result = scoring.score_request(make_request(wide_rule()), dataset, None, days)
+    assert result["signals"] > 0
+    assert result["score"] is not None and result["score"] > 0
+    # 参考字段在没基准时留空，不编造
+    assert result["excess"] is None
+    assert result["t"] is None
+
+
+def test_强于全池的条件超额为正且有显著性():
     strong = [make_stock(f"sh6002{index:02d}", step=0.03) for index in range(3)]
     weak = [make_stock(f"sz0002{index:02d}", step=-0.01, board="sz") for index in range(3)]
     dataset = make_dataset(strong + weak)
@@ -174,6 +193,7 @@ def test_强于全池的条件分数为正且有显著性():
     assert result["signals"] > 0
     assert result["score"] is not None and result["score"] > 0
     assert result["mean_hit"] > result["mean_pool"]
+    assert result["excess"] > 0
     assert result["t"] is not None and result["t"] > 2
 
 
