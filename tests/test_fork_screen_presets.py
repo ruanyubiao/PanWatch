@@ -134,29 +134,51 @@ def test_P7_空库返回空列表():
     assert presets.list_all() == []
 
 
-def test_P8_名字后缀里的评分会解析出来():
-    """列表页要显示分数 —— 分数只有名字后缀这一个来源（用户 2026-11-06 第 2 条）。"""
-    presets.save("xg_999_778", request_payload())
-    presets.save("base_716", request_payload())
+def test_P8_分数只来自分数列_名字不参与():
+    """单分数（2026-11-29）：分数存在 score 列，名字里不再带分数。"""
+    presets.save("xg", request_payload(), score=99.9)
     presets.save("无条件", request_payload())
 
-    by_name = {item["name"]: item["scores"] for item in presets.list_all()}
-    assert by_name["xg_999_778"] == (99.9, 77.8)
-    assert by_name["base_716"] == (71.6,)
-    assert by_name["无条件"] == ()
+    by_name = {item["name"]: item["score"] for item in presets.list_all()}
+    assert by_name["xg"] == 99.9
+    assert by_name["无条件"] is None  # 未评分是 None，不是 0 分
+    # 名字不再是分数来源：老式后缀名不会被解析成分数
+    presets.save("legacy_999_778", request_payload())
+    legacy = {item["name"]: item["score"] for item in presets.list_all()}
+    assert legacy["legacy_999_778"] is None
 
 
-def test_P9_改名保留请求内容_同名目标被拒():
-    presets.save("r11050610", request_payload())
+def test_P8b_覆盖保存清掉旧分_单独写分不改条件():
+    presets.save("四连阳", request_payload(), score=41.5)
+    assert presets.load("四连阳")["score"] == 41.5
+
+    # 规则换了：不带分数覆盖 → 旧分必须作废，不能挂在一条已经变了的条件上
+    presets.save("四连阳", request_payload(trading_days=20), overwrite=True)
+    assert presets.load("四连阳")["score"] is None
+    assert presets.load("四连阳")["request"]["trading_days"] == 20
+
+    # 只写分数：条件内容一个字不动
+    before = presets.load("四连阳")["request"]
+    updated = presets.set_score("四连阳", 32.8)
+    assert updated["score"] == 32.8
+    assert updated["score_at"] is not None
+    assert presets.load("四连阳")["request"] == before
+
+    with pytest.raises(presets.PresetNotFound):
+        presets.set_score("不存在", 10.0)
+
+
+def test_P9_改名保留请求内容_分数不跟着动_同名目标被拒():
+    presets.save("r11050610", request_payload(), score=61.4)
     presets.save("占位", request_payload())
 
-    renamed = presets.rename("r11050610", "r11050610_716_491")
-    assert renamed["name"] == "r11050610_716_491"
+    renamed = presets.rename("r11050610", "r11050610_clean")
+    assert renamed["name"] == "r11050610_clean"
     assert renamed["request"]["trading_days"] == 30
-    assert renamed["scores"] == (71.6, 49.1)
+    assert renamed["score"] == 61.4  # 改名不动分数
 
     with pytest.raises(presets.PresetExists):
-        presets.rename("r11050610_716_491", "占位")
+        presets.rename("r11050610_clean", "占位")
     with pytest.raises(presets.PresetNotFound):
         presets.rename("不存在", "随便")
 
@@ -175,7 +197,7 @@ def test_P10_条件库连不上时抛存储错误而不是崩栈(_memory_preset_
 def test_A20_保存与列出走端点():
     saved = fork_screen.save_screen_preset(body())
     assert saved["item"]["name"] == "四连阳"
-    assert saved["item"]["scores"] == ()
+    assert saved["item"]["score"] is None
 
     listed = fork_screen.list_screen_presets()
     assert [item["name"] for item in listed["items"]] == ["四连阳"]

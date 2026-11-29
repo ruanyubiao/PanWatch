@@ -110,21 +110,41 @@ def _wrap(action: str):
     return translate
 
 
-def scores_of(name: str) -> tuple[float, ...]:
-    """名字后缀里的评分（``xg_999_778`` → ``(99.9, 77.8)``）。"""
-    return preset_store.scores_from_name(name)
+def strip_score_suffix(name: str) -> str:
+    """去掉老名字里的评分后缀（``xg_999_778`` → ``xg``）。迁移用。"""
+    return preset_store.strip_score_suffix(name)
 
 
 def save(
-    name: str, request: Any, *, overwrite: bool = False, note: str | None = None
+    name: str,
+    request: Any,
+    *,
+    overwrite: bool = False,
+    note: str | None = None,
+    score: float | None = None,
 ) -> dict[str, Any]:
-    """保存一个条件。同名已存在时，``overwrite=False`` 抛 :class:`PresetExists`。"""
+    """保存一个条件。同名已存在时，``overwrite=False`` 抛 :class:`PresetExists`。
+
+    ``score`` 是**单分数**（新口径，0 = 与随机买相同）。覆盖保存且不带分数时，
+    旧分会被清成 NULL —— 规则变了，旧分就不再属于这条条件。
+    """
     safe = normalize_name(name)
     try:
-        record = get_store().save(safe, request, overwrite=overwrite, note=note)
+        record = get_store().save(safe, request, overwrite=overwrite, note=note, score=score)
     except preset_store.StoreError as exc:
         raise _wrap("保存条件")(exc) from exc
     logger.info("保存选股条件：%s", safe)
+    return record
+
+
+def set_score(name: str, score: float | None) -> dict[str, Any]:
+    """只写分数，不改条件内容、不改名字（评分脚本和每日重打分走这里）。"""
+    safe = normalize_name(name)
+    try:
+        record = get_store().set_score(safe, score)
+    except preset_store.StoreError as exc:
+        raise _wrap("写入分数")(exc) from exc
+    logger.info("条件评分：%s = %s", safe, score)
     return record
 
 
@@ -153,7 +173,7 @@ def delete(name: str) -> None:
 
 
 def rename(old: str, new: str) -> dict[str, Any]:
-    """改名（补评分后缀用它）。同名目标已存在时抛 :class:`PresetExists`。"""
+    """改名（分数不跟着动 —— 名字与分数已经解耦）。同名目标已存在时抛 :class:`PresetExists`。"""
     safe_old = normalize_name(old)
     safe_new = normalize_name(new)
     if safe_old == safe_new:

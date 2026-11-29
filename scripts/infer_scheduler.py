@@ -764,29 +764,27 @@ def auto_save(token: str, runs: list[dict[str, Any]], state: dict[str, Any]) -> 
 
 
 #: 名字末尾的评分后缀：``_999_778`` / ``_716``（和 fork_infer.search 保持一致）。
-SCORE_SUFFIX_RE = re.compile(r"(?:_\d{2,4}){1,2}$")
+def _single_score_value(item: dict[str, Any]) -> float | None:
+    """这一轮的单分数（新口径）：优先验证段 ``score_test``，没有就训练段。
 
-
-def _score_suffix_text(item: dict[str, Any]) -> str:
-    """这一轮的两个评分 ×10 取整数部分（``_716_491``）。没有分就没后缀。"""
-    parts: list[str] = []
-    for key in ("score_train", "score_test"):
+    两个都在时取验证段 —— 训练段是搜索看过的样本，拿它当分数等于自己给自己打分。
+    """
+    for key in ("score_test", "score_train"):
         value = item.get(key)
         if value is None:
             continue
         try:
-            parts.append(str(int(float(value) * 10)))
+            return round(float(value), 1)
         except (TypeError, ValueError):
             continue
-    return "_" + "_".join(parts) if parts else ""
+    return None
 
 
 def rename_preset_with_scores(runs: list[dict[str, Any]], state: dict[str, Any]) -> None:
-    """轮次跑完后，把这一轮用的基础条件名补上评分（用户 2026-11-05 第 1/2 条）。
+    """轮次跑完后，把这一轮用的条件写上**单分数**（2026-11-29 起不再改名）。
 
-    调度器开轮前写下的 ``r11050610`` 这类条件名本身没有分数 —— 分数只有跑完才有。
-    这里在轮次结束后把文件改名成 ``r11050610_716_491``，并回写文件内的 name，
-    这样「新推理出来的条件」在已保存条件里也带着两个评分。
+    名字是人的标识，分数是条件的强度 —— 以前每算一次分就改一次名，历史引用全断；
+    现在只写 ``screen_preset.score`` 列。函数名保留，调用方与状态文件不用改。
     """
     by_run = {str(entry.get("run_id")): str(entry.get("preset") or "")
               for entry in (state.get("starts") or [])}
@@ -797,23 +795,21 @@ def rename_preset_with_scores(runs: list[dict[str, Any]], state: dict[str, Any])
         preset = by_run.get(run_id) or ""
         if not preset or run_id in renamed:
             continue
-        suffix = _score_suffix_text(item)
-        if not suffix:
+        score = _single_score_value(item)
+        if score is None:
             continue
-        old_name = preset
-        new_name = preset + suffix
         try:
-            if SCORE_SUFFIX_RE.search(preset) or not _presets().exists(old_name):
+            if not _presets().exists(preset):
                 renamed[run_id] = preset
                 changed = True
                 continue
-            _presets().rename(old_name, new_name)
-        except Exception as exc:  # 存储错误 / 同名冲突：下一轮再试
-            _log(f"preset rename FAILED {preset} -> {new_name}: {exc}")
+            _presets().set_score(preset, score)
+        except Exception as exc:  # 存储错误：下一轮再试
+            _log(f"preset score FAILED {preset} = {score}: {exc}")
             continue
-        renamed[run_id] = new_name
+        renamed[run_id] = preset
         changed = True
-        _log(f"preset rename {preset} -> {new_name}（run={run_id}）")
+        _log(f"preset score {preset} = {score}（run={run_id}）")
     if changed:
         state["renamed"] = renamed
 

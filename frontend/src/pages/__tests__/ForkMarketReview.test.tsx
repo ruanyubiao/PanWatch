@@ -19,8 +19,9 @@ import analysisSource from '../ForkAnalysis.tsx?raw'
 import reviewApiSource from '@/lib/review-api.ts?raw'
 
 // 全量并行跑（100+ 文件抢 CPU）时，waitFor 默认 1s 超时会偶发打在「已经 mock 秒回」的
-// 断言上——2026-11-28 就在这条上假红过一次。统一给 5s：只拉长失败时的等待，行为不变。
-const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 5000 })
+// 断言上——2026-11-28 就在这条上假红过一次。统一给 15s：只拉长失败时的等待，行为不变。
+// 2026-11-29 全量跑又在 5s 上假红过一次（同一条 L1 断言，单跑 17 条全绿），故再放宽。
+const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 15000 })
 
 const getList = vi.fn()
 const getDetail = vi.fn()

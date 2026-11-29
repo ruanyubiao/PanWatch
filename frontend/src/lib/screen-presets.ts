@@ -66,16 +66,18 @@ export const SCREEN_PRESET_TEXTS_ZH = {
 }
 
 export interface ScreenPreset {
-  /** 条件名（条件库里的唯一键） */
+  /** 条件名（条件库里的唯一键，不含分数） */
   name: string
   /** 保存时间（ISO）；老数据可能没有 */
   saved_at: string | null
   request: ScreenRequest
   /**
-   * 名字后缀里的评分（``_716_491`` → ``[71.6, 49.1]``），列表页「分数」列直接显示。
-   * 没带后缀就是空数组（老条件、或还没跑出分）。
+   * 单分数（新口径：0 = 与随机买相同，负分 = 跑不过随机）。
+   * `null` = 还没评分 —— 不是 0 分，列表里显示「—」，不当合格也不当不合格。
    */
-  scores?: number[]
+  score?: number | null
+  /** 这个分数算出来的时间（ISO）；未评分时为空 */
+  score_at?: string | null
 }
 
 /** 名字的校验结果：``null`` 表示可用，否则是给人看的错误文案。 */

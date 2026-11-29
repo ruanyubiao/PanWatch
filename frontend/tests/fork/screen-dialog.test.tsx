@@ -395,13 +395,14 @@ describe('条件选股弹窗', () => {
         {
           name: 'xg_716_491',
           saved_at: '2026-11-06T10:00:05',
-          scores: [71.6, 49.1],
+          score: 41.5,
+          score_at: '2026-11-29T10:00:00',
           request: { trading_days: 30, markets: ['sh', 'sz', 'cyb', 'kcb'], include_st: false, rule: { type: 'group', id: 'g', operator: 'AND', children: [] } },
         },
         {
           name: '无条件',
           saved_at: null,
-          scores: [],
+          score: null,
           request: { trading_days: 30, markets: ['sh', 'sz', 'cyb', 'kcb'], include_st: false, rule: { type: 'group', id: 'g', operator: 'AND', children: [] } },
         },
       ],
@@ -417,7 +418,7 @@ describe('条件选股弹窗', () => {
     const rows = table.querySelectorAll('[data-fork-preset-row]')
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('xg_716_491')
-    expect(rows[0].textContent).toContain('71.6 / 49.1')
+    expect(rows[0].textContent).toContain('41.5')
     expect(rows[0].textContent).toContain('2026-11-06 10:00')
     expect(rows[0].textContent).toContain('编辑')
     expect(rows[0].textContent).toContain('复制')

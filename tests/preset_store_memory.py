@@ -4,7 +4,7 @@
 单测永远不会去连 MySQL —— 也避免「本机没配库」把一批用例搞成 skipped。
 
 行为要和 :class:`preset_store.MysqlPresetStore` 对齐：同名冲突、改名冲突、
-按保存时间倒序、评分后缀解析，都照同一套规则。
+按保存时间倒序、单分数（``score``/``score_at``），都照同一套规则。
 """
 
 from __future__ import annotations
@@ -44,16 +44,21 @@ class MemoryPresetStore:
         *,
         overwrite: bool,
         note: str | None = None,
+        score: float | None = None,
         saved_at: datetime | None = None,
     ) -> dict[str, Any]:
         self._check()
         if name in self.rows and not overwrite:
             raise preset_store.StoreExists(name)
+        stamp = saved_at.isoformat(timespec="seconds") if saved_at else self._stamp()
         record = {
             "name": name,
-            "saved_at": saved_at.isoformat(timespec="seconds") if saved_at else self._stamp(),
+            "saved_at": stamp,
             "request": copy.deepcopy(request),
             "note": note,
+            # 覆盖保存且不带分数 = 规则换了，旧分作废（与 MySQL 实现同语义）
+            "score": None if score is None else round(float(score), 1),
+            "score_at": stamp if score is not None else None,
         }
         self.rows[name] = record
         return self._public(record)
@@ -88,6 +93,16 @@ class MemoryPresetStore:
         self.rows[new] = record
         return self._public(record)
 
+    def set_score(self, name: str, score: float | None, *, scored_at: datetime | None = None) -> dict[str, Any]:
+        self._check()
+        if name not in self.rows:
+            raise preset_store.StoreNotFound(name)
+        record = self.rows[name]
+        stamp = scored_at.isoformat(timespec="seconds") if scored_at else self._stamp()
+        record["score"] = None if score is None else round(float(score), 1)
+        record["score_at"] = stamp if score is not None else None
+        return self._public(record)
+
     def exists(self, name: str) -> bool:
         self._check()
         return name in self.rows
@@ -99,5 +114,6 @@ class MemoryPresetStore:
             "name": record["name"],
             "saved_at": record["saved_at"],
             "request": copy.deepcopy(record["request"]),
-            "scores": preset_store.scores_from_name(record["name"]),
+            "score": record.get("score"),
+            "score_at": record.get("score_at"),
         }
