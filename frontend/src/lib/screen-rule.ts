@@ -334,6 +334,7 @@ export const SCREEN_TEXTS_ZH = {
   listCount: (n: number) => `共 ${n} 条`,
   listColName: '名字',
   listColScore: '分数',
+  listColProb: '胜率',
   listColSavedAt: '创建时间',
   listColActions: '操作',
   listEdit: '编辑',
