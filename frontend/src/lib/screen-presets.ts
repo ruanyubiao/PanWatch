@@ -79,6 +79,11 @@ export interface ScreenPreset {
   score?: number | null
   /** 这个分数算出来的时间（ISO）；未评分时为空 */
   score_at?: string | null
+  /**
+   * 胜率百分数（``60`` = 命中里 60% 持有到期为正）。
+   * 与「分数」是两个维度：分数说「冲得多高」，胜率说「拿不拿得到」。
+   */
+  prob?: number | null
 }
 
 /** 名字的校验结果：``null`` 表示可用，否则是给人看的错误文案。 */

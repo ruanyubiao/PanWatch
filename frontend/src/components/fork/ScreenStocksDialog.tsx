@@ -288,6 +288,12 @@ function scoreText(score?: number | null): string {
   return score.toFixed(1)
 }
 
+/** 胜率：百分数一位小数；没评过就是「—」（不是 0%）。 */
+function probText(prob?: number | null): string {
+  if (prob === null || prob === undefined) return SCREEN_PRESET_TEXTS_ZH.scoreNone
+  return `${prob.toFixed(1)}%`
+}
+
 /** `2026-11-06T10:00:05` → `2026-11-06 10:00`；认不出来就原样显示。 */
 function savedAtText(raw?: string | null): string {
   if (!raw) return SCREEN_PRESET_TEXTS_ZH.scoreNone
@@ -881,7 +887,8 @@ export function ScreenStocksDialog({
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-normal">{T.listColName}</th>
-                    <th className="w-36 px-2 py-1.5 text-left font-normal">{T.listColScore}</th>
+                    <th className="w-24 px-2 py-1.5 text-left font-normal">{T.listColScore}</th>
+                    <th className="w-20 px-2 py-1.5 text-left font-normal">{T.listColProb}</th>
                     <th className="w-40 px-2 py-1.5 text-left font-normal">{T.listColSavedAt}</th>
                     <th className="w-32 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
                   </tr>
@@ -901,6 +908,9 @@ export function ScreenStocksDialog({
                       </td>
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-score>
                         {scoreText(preset.score)}
+                      </td>
+                      <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-prob>
+                        {probText(preset.prob)}
                       </td>
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-savedat>
                         {savedAtText(preset.saved_at)}
