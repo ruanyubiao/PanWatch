@@ -1,0 +1,213 @@
+"""条件评分（新口径）的回归：20 日最高价、次日开盘入场、同日基准、超额分。
+
+全部不碰 MySQL —— ``Dataset`` 手工构造，规则用真的 ``fork_screen`` 求值器跑。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+from src.modules.market.fork_infer.data import Dataset, StockData
+from src.modules.market.fork_screen import scoring
+from src.modules.market.fork_screen.models import ScreenRequest
+
+ALL_MARKETS = ["sh", "sz", "cyb", "kcb"]
+DAYS = 60
+
+
+def make_dataset(stocks: list[StockData], days: int = DAYS) -> Dataset:
+    calendar = [dt.date(2024, 1, 1) + dt.timedelta(days=index) for index in range(days)]
+    return Dataset(calendar=calendar,
+                   cal_index={day: index for index, day in enumerate(calendar)},
+                   stocks={stock.symbol: stock for stock in stocks})
+
+
+def make_stock(symbol: str, *, step: float = 0.01, start: float = 10.0,
+               board: str = "sh", is_st: bool = False, days: int = DAYS,
+               high_factor: float = 1.02, spike: tuple[int, float] | None = None,
+               suspend: range | None = None) -> StockData:
+    """每天按 ``step`` 复利走；``spike`` = (全局日, 最高价倍数) 造一根异常上影。"""
+    stock = StockData(symbol=symbol, code=symbol[-6:], name=("ST" if is_st else "") + f"测试{symbol}",
+                      board=board, is_st=is_st)
+    price = start
+    prev = start
+    for index in range(days):
+        if suspend is not None and index in suspend:
+            continue
+        price = price * (1.0 + step)
+        high = price * high_factor
+        if spike is not None and index == spike[0]:
+            high = price * spike[1]
+        stock.dates.append(index)
+        stock.open.append(price * 0.99)
+        stock.close.append(price)
+        stock.high.append(high)
+        stock.pre_close.append(prev)
+        prev = price
+        stock.c_adj.append(price)
+        stock.open_adj.append(price * 0.99)
+        stock.high_adj.append(high)
+        stock.volume.append(1e6)
+        stock.amount.append(1e8)
+        stock.turnover.append(1.0)
+        stock.mcap.append(50e8)
+    return stock
+
+
+def make_request(rule: dict, *, include_st: bool = True, markets: list[str] | None = None) -> ScreenRequest:
+    return ScreenRequest.model_validate({
+        "trading_days": 5,
+        "markets": markets or ALL_MARKETS,
+        "include_st": include_st,
+        "rule": rule,
+    })
+
+
+def wide_rule() -> dict:
+    """几乎全中的条件，用来验证「命中 = 全池」时分数应当为 0。"""
+    return {"type": "group", "operator": "AND", "children": [
+        {"type": "condition", "name": "change_pct", "params": {"n": 1, "min": -90.0, "max": 90.0}},
+    ]}
+
+
+def rising_only_rule() -> dict:
+    return {"type": "group", "operator": "AND", "children": [
+        {"type": "condition", "name": "consecutive_rising", "params": {"days": 2, "start": 1}},
+    ]}
+
+
+# --------------------------------------------------------------------------- #
+# 单笔收益口径
+# --------------------------------------------------------------------------- #
+def test_入场用次日开盘而不是当日收盘():
+    stock = make_stock("sh600001", step=0.01)
+    dataset = make_dataset([stock])
+    day = 10
+    pos = stock.position(day)
+    gain = scoring.forward_gain(stock, pos, day, DAYS, cost=0.0)
+    entry = stock.open_adj[pos + 1]
+    best = max(stock.high_adj[pos + 1: day + scoring.H + 1])
+    assert gain is not None
+    assert abs(gain - (best / entry - 1.0)) < 1e-9
+    # 用当日收盘入场会得到另一个数（证明没有偷偷用 D0 收盘）
+    wrong = best / stock.c_adj[pos] - 1.0
+    assert abs(gain - wrong) > 1e-4
+
+
+def test_涨幅取窗口内盘中最高价而不是收盘():
+    # 收盘每天只涨 0.5%，但第 20 天有一根 +30% 的上影
+    stock = make_stock("sh600002", step=0.005, spike=(30, 1.30))
+    dataset = make_dataset([stock])
+    day = 10
+    pos = stock.position(day)
+    gain = scoring.forward_gain(stock, pos, day, DAYS, cost=0.0)
+    entry = stock.open_adj[pos + 1]
+    assert gain is not None
+    assert abs(gain - (stock.high_adj[30] / entry - 1.0)) < 1e-9
+    # 只看收盘的话会明显更小
+    assert gain > (max(stock.c_adj[pos + 1: 31]) / entry - 1.0) + 0.05
+
+
+def test_扣掉往返成本():
+    stock = make_stock("sh600003", step=0.01)
+    day, pos = 10, None
+    pos = stock.position(day)
+    raw = scoring.forward_gain(stock, pos, day, DAYS, cost=0.0)
+    net = scoring.forward_gain(stock, pos, day, DAYS, cost=scoring.COST)
+    assert raw is not None and net is not None
+    assert abs((raw - net) - scoring.COST) < 1e-9
+
+
+def test_窗口留不下完整20日时返回None():
+    stock = make_stock("sh600004", step=0.01)
+    dataset = make_dataset([stock])
+    last = DAYS - 5
+    pos = stock.position(last)
+    assert scoring.forward_gain(stock, pos, last, DAYS) is None
+
+
+def test_长期停牌返回None():
+    # 第 11 天起停牌 44 天：次日拿不到可成交价
+    stock = make_stock("sh600005", step=0.01, suspend=range(11, 55))
+    dataset = make_dataset([stock])
+    pos = stock.position(10)
+    assert pos is not None
+    assert scoring.forward_gain(stock, pos, 10, DAYS) is None
+
+
+# --------------------------------------------------------------------------- #
+# 统计量
+# --------------------------------------------------------------------------- #
+def test_截尾均值去掉两端极值():
+    values = [0.0] * 20 + [10.0]
+    assert abs(scoring.trimmed_mean(values) - 0.0) < 1e-12
+    assert scoring.trimmed_mean([]) is None
+
+
+def test_t值样本不足返回None():
+    assert scoring.t_stat([1.0, 2.0]) is None
+    assert scoring.t_stat([1.0] * 10) is None  # 方差为 0，判不了
+
+
+# --------------------------------------------------------------------------- #
+# 基准与分数
+# --------------------------------------------------------------------------- #
+def test_命中等于全池时分数为零():
+    stocks = [make_stock(f"sh6001{index:02d}", step=0.01) for index in range(6)]
+    dataset = make_dataset(stocks)
+    days = scoring.usable_days(dataset)
+    base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=True)
+    result = scoring.score_request(make_request(wide_rule()), dataset, base, days)
+    assert result["signals"] > 0
+    assert result["score"] is not None and abs(result["score"]) < 1.0
+    # 命中均值与基准同口径（都扣了成本），所以绝对分不等于 0
+    assert result["score_abs"] is not None and result["score_abs"] > 0
+
+
+def test_强于全池的条件分数为正且有显著性():
+    strong = [make_stock(f"sh6002{index:02d}", step=0.03) for index in range(3)]
+    weak = [make_stock(f"sz0002{index:02d}", step=-0.01, board="sz") for index in range(3)]
+    dataset = make_dataset(strong + weak)
+    days = scoring.usable_days(dataset)
+    base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=True)
+    result = scoring.score_request(make_request(rising_only_rule()), dataset, base, days)
+    assert result["signals"] > 0
+    assert result["score"] is not None and result["score"] > 0
+    assert result["mean_hit"] > result["mean_pool"]
+    assert result["t"] is not None and result["t"] > 2
+
+
+def test_没有命中时不给分数():
+    stocks = [make_stock(f"sh6003{index:02d}", step=-0.01) for index in range(4)]
+    dataset = make_dataset(stocks)
+    days = scoring.usable_days(dataset)
+    base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=True)
+    result = scoring.score_request(make_request(rising_only_rule()), dataset, base, days)
+    assert result["signals"] == 0
+    assert result["score"] is None
+
+
+def test_基准逐日只算一次且含命中股():
+    stocks = [make_stock(f"sh6004{index:02d}", step=0.01 * index) for index in range(5)]
+    dataset = make_dataset(stocks)
+    days = scoring.usable_days(dataset)
+    base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=True)
+    assert set(base.trimmed) == set(days)
+    # 每个样本日的池子都等于全部股票（不是剔掉命中股后剩下的）
+    assert all(count == len(stocks) for count in base.counts.values())
+
+
+def test_排除ST的口径不会把ST算进池子():
+    normal = [make_stock(f"sh6005{index:02d}", step=0.01) for index in range(3)]
+    st = [make_stock("sh600599", step=0.05, is_st=True)]
+    dataset = make_dataset(normal + st)
+    days = scoring.usable_days(dataset)
+    base = scoring.build_baseline(dataset, days, markets=ALL_MARKETS, include_st=False)
+    assert all(count == len(normal) for count in base.counts.values())
+
+
+def test_不在市场组合内的标的被排除():
+    dataset = make_dataset([make_stock("sh600601"), make_stock("bj430047", board="other")])
+    keep = scoring.universe_filter(["sh", "sz"], include_st=True)
+    assert keep(dataset.stocks["sh600601"]) is True
+    assert keep(dataset.stocks["bj430047"]) is False
