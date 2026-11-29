@@ -92,6 +92,76 @@ def forward_gain(stock: Any, pos: int, day_index: int, size: int,
     return best / entry - 1.0 - cost
 
 
+def forward_return(stock: Any, pos: int, day_index: int, size: int,
+                   *, horizon: int = H, cost: float = COST) -> Optional[float]:
+    """``pos`` 当日信号成立时，**持有到期**（d0+20 收盘）的收益率。
+
+    与 :func:`forward_gain` 的区别只有一处：这里取窗口末端的**收盘价**，而不是
+    窗口内的**最高价**。最高价口径下全池 97% 的样本都是正的，胜率会全部堆在
+    97%~99%，没有区分度；「能不能拿到手」必须看到期收盘。
+
+    入场价、停牌容忍、算不了返回 ``None`` 的判定与 :func:`forward_gain` 完全一致。
+    """
+    entry_pos = pos + 1
+    if entry_pos >= len(stock.dates):
+        return None
+    if stock.dates[entry_pos] - day_index > SUSPEND_CAP:
+        return None
+    entry = stock.open_adj[entry_pos]
+    if entry <= 0:
+        return None
+    target = day_index + horizon
+    if target >= size:
+        return None
+    tail = stock.last_at_or_before(target)
+    if tail is None or tail <= pos:
+        return None
+    if target - stock.dates[tail] > SUSPEND_CAP:
+        return None
+    exit_price = stock.c_adj[tail]
+    if exit_price is None or exit_price <= 0:
+        return None
+    return exit_price / entry - 1.0 - cost
+
+
+def wilson_interval(wins: int, total: int, z: float = 1.96) -> tuple[float, float]:
+    """胜率的 Wilson 95% 区间。样本为 0 时返回 ``(0, 1)``（什么都不知道）。"""
+    if total <= 0:
+        return (0.0, 1.0)
+    p = wins / total
+    denom = 1.0 + z * z / total
+    centre = (p + z * z / (2 * total)) / denom
+    half = z * ((p * (1 - p) / total + z * z / (4 * total * total)) ** 0.5) / denom
+    return (max(0.0, centre - half), min(1.0, centre + half))
+
+
+def pool_win_rate(dataset: Any, days: Sequence[int], *, markets: Sequence[str],
+                  include_st: bool, horizon: int = H, progress=None) -> dict[int, float]:
+    """逐日全池「持有到期为正」的比例，用作胜率的对照基准（一天一个浮点数）。"""
+    keep = universe_filter(markets, include_st)
+    size = len(dataset.calendar)
+    result: dict[int, float] = {}
+    for index, day in enumerate(days):
+        wins = total = 0
+        for stock in dataset.stocks.values():
+            if not keep(stock):
+                continue
+            pos = stock.position(day)
+            if pos is None:
+                continue
+            value = forward_return(stock, pos, day, size, horizon=horizon)
+            if value is None:
+                continue
+            total += 1
+            if value > 0:
+                wins += 1
+        if total:
+            result[day] = wins / total
+        if progress is not None and (index + 1) % 40 == 0:
+            progress(index + 1, len(days))
+    return result
+
+
 def trimmed_mean(values: Sequence[float], frac: float = TRIM) -> Optional[float]:
     """截尾均值。样本太少（截完不足 10 个）时不截，直接平均；空样本返回 None。"""
     if not values:
@@ -188,11 +258,16 @@ def build_baseline(dataset: Any, days: Sequence[int], *, markets: Sequence[str],
 # 给一条条件打分
 # --------------------------------------------------------------------------- #
 def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Baseline],
-                  days: Sequence[int]) -> dict[str, Any]:
-    """回放一条条件，算出分数与显著性。返回的字典就是落库/上报的形状。
+                  days: Sequence[int],
+                  pool_win: Optional[dict[int, float]] = None) -> dict[str, Any]:
+    """回放一条条件，算出分数、胜率与显著性。返回的字典就是落库/上报的形状。
 
     ``baseline`` 只用来算 ``excess`` 与 ``t``（参考值，不进分数）；传 ``None``
     时这两个字段为 ``None``，分数照算 —— 绝对分不依赖基准。
+
+    ``pool_win`` 是逐日全池胜率（``pool_win_rate`` 的产物），用来算
+    ``win_base``（同期随机买的胜率）。传 ``None`` 时该字段为 ``None``。
+    胜率的定义：**持有到期（d0+20 收盘）为正的命中占比**，不是「最高价摸到过」。
     """
     from ..fork_infer.engine import Engine  # 延迟导入：评分脚本要能单独 import
 
@@ -207,6 +282,8 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     hits: list[float] = []
     per_day: list[float] = []
     hit_days: list[int] = []
+    wins = 0
+    returns: list[float] = []
     for day in days:
         window = dataset.calendar_window(day, bars)
         day_sum = 0.0
@@ -226,6 +303,11 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
             if gain is None:
                 continue
             hits.append(gain)
+            value = forward_return(stock, pos, day, size)
+            if value is not None:
+                returns.append(value)
+                if value > 0:
+                    wins += 1
             day_sum += gain
             day_n += 1
         if day_n:
@@ -242,9 +324,23 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     # 绝对分：命中截尾均值 × 1000，不减基准、不扣成本（2026-11-30 口径）
     score = None if hit_mean is None else round(hit_mean * SCALE, 1)
     t_value = t_stat(per_day)
+    resolved = len(returns)
+    win_rate = (wins / resolved) if resolved else None
+    win_base = None
+    if pool_win is not None:
+        picked = [pool_win[day] for day in hit_days if day in pool_win]
+        if picked:
+            win_base = sum(picked) / len(picked)
+    ci_low, ci_high = wilson_interval(wins, resolved)
     return {
         "score": score,
         "score_abs": score,
+        "win_rate": None if win_rate is None else round(win_rate, 4),
+        "wins": wins,
+        "resolved": resolved,
+        "win_base": None if win_base is None else round(win_base, 4),
+        "win_ci_low": None if win_rate is None else round(ci_low, 4),
+        "win_ci_high": None if win_rate is None else round(ci_high, 4),
         "excess": None if excess is None else round(excess, 5),
         "mean_hit": None if hit_mean is None else round(hit_mean, 5),
         "mean_pool": None if pool_mean is None else round(pool_mean, 5),
@@ -261,14 +357,23 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
 
 
 def describe(result: dict[str, Any]) -> str:
-    """一行摘要，给 CLI 与日志用。绝对分 + 参考用的超额与 t。"""
+    """一行摘要，给 CLI 与日志用。绝对分 + 胜率 + 参考用的超额与 t。"""
     score = result.get("score")
     score_text = "—" if score is None else f"{score:.1f}"
+    win = result.get("win_rate")
+    base = result.get("win_base")
+    if win is None:
+        win_text = "—"
+    else:
+        win_text = f"{win * 100:.1f}%"
+        if base is not None:
+            win_text += f"（随机 {base * 100:.1f}%）"
+        win_text += f" n={result.get('resolved', 0)}"
     excess = result.get("excess")
     excess_text = "—" if excess is None else f"{excess * 100:+.2f}pp"
     t_value = result.get("t")
     t_text = "—" if t_value is None else f"{t_value:.2f}"
-    return (f"分数 {score_text}（参考：超额 {excess_text}、t {t_text}；"
+    return (f"分数 {score_text}、胜率 {win_text}（参考：超额 {excess_text}、t {t_text}；"
             f"信号 {result.get('signals', 0)}，命中 {result.get('days_hit', 0)}"
             f"/{result.get('days', 0)} 天）")
 
@@ -277,6 +382,7 @@ __all__ = [
     "H", "COST", "TRIM", "SUSPEND_CAP", "SCALE",
     "Baseline", "forward_gain", "trimmed_mean", "t_stat",
     "universe_filter", "usable_days", "build_baseline", "score_request", "describe",
+    "forward_return", "wilson_interval", "pool_win_rate",
 ]
 
 # datetime 只用于类型注释里的日期，保留引用避免 linters 当成未使用

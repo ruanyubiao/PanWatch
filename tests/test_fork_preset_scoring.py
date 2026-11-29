@@ -231,3 +231,65 @@ def test_不在市场组合内的标的被排除():
     keep = scoring.universe_filter(["sh", "sz"], include_st=True)
     assert keep(dataset.stocks["sh600601"]) is True
     assert keep(dataset.stocks["bj430047"]) is False
+
+
+# --------------------------------------------------------------------------- #
+# 胜率（2026-11-30 加）：持有到期为正的占比，不是「最高价摸到过」
+# --------------------------------------------------------------------------- #
+def test_胜率按持有到期收盘算_冲高回落算负():
+    """最高价口径为正、到期收盘为负的票：分数仍是正，胜率必须是 0。"""
+    stock = make_stock("sh600001", step=-0.02, spike=(5, 1.30))
+    dataset = make_dataset([stock])
+    request = make_request(wide_rule())
+    days = scoring.usable_days(dataset)
+
+    result = scoring.score_request(request, dataset, None, days)
+
+    assert result["score"] > 0, "窗口内确实摸到过更高的价"
+    assert result["win_rate"] == 0.0, "持有到期是亏的，不能算命中"
+    assert result["wins"] == 0
+    assert result["resolved"] == result["signals"]
+
+
+def test_一路上涨时胜率是满的且分母等于命中数():
+    stock = make_stock("sh600001", step=0.01)
+    dataset = make_dataset([stock])
+    request = make_request(wide_rule())
+    days = scoring.usable_days(dataset)
+
+    result = scoring.score_request(request, dataset, None, days)
+
+    assert result["win_rate"] == 1.0
+    assert result["resolved"] == result["signals"] == len(days)
+
+
+def test_全池胜率逐日给出且被用作对照基准():
+    up = make_stock("sh600001", step=0.01)
+    down = make_stock("sh600002", step=-0.01)
+    dataset = make_dataset([up, down])
+    days = scoring.usable_days(dataset)
+
+    pool = scoring.pool_win_rate(dataset, days, markets=ALL_MARKETS, include_st=True)
+    result = scoring.score_request(make_request(wide_rule()), dataset, None, days, pool)
+
+    assert set(pool) == set(days), "每个可算的日子都要有一个池子胜率"
+    assert all(0.0 <= value <= 1.0 for value in pool.values())
+    expected = sum(pool[day] for day in days) / len(days)
+    assert abs(result["win_base"] - expected) < 1e-9
+
+
+def test_没有全池胜率时该字段为空而不是0():
+    stock = make_stock("sh600001", step=0.01)
+    dataset = make_dataset([stock])
+    days = scoring.usable_days(dataset)
+    result = scoring.score_request(make_request(wide_rule()), dataset, None, days)
+    assert result["win_base"] is None
+    assert result["win_rate"] is not None
+
+
+def test_胜率区间随样本变窄且包住点估计():
+    low_n, high_n = scoring.wilson_interval(60, 100)
+    low_big, high_big = scoring.wilson_interval(600, 1000)
+    assert (high_big - low_big) < (high_n - low_n)
+    assert 0.5 < low_n < 0.6 < high_n < 0.7
+    assert scoring.wilson_interval(0, 0) == (0.0, 1.0)
