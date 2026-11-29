@@ -118,7 +118,15 @@ def main() -> int:
     if args.from_json:
         extra = json.load(open(args.from_json, encoding="utf-8"))
         if isinstance(extra, dict):
-            extra = extra.get("presets") or extra.get("rows") or []
+            # 备份文件的形状是 {"exported_at":…, "rows": 96, "items": [...]}；
+            # 注意 "rows" 可能是**数量**而不是列表，所以只认列表值的键。
+            picked = None
+            for key in ("presets", "items", "rows"):
+                value = extra.get(key)
+                if isinstance(value, list):
+                    picked = value
+                    break
+            extra = picked or []
         for row in extra:
             name = str(row.get("name", "")).strip()
             if name and name not in by_name:
