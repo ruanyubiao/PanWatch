@@ -120,6 +120,21 @@ def _save_baseline_cache(path: str, key: str, base: scoring.Baseline) -> None:
     os.replace(tmp, path)
 
 
+def _strip_ids(node):
+    """去掉规则树里的节点 id（同一条规则被反复保存时，只有 id 不同）。"""
+    if isinstance(node, dict):
+        return {key: _strip_ids(value) for key, value in sorted(node.items()) if key != "id"}
+    if isinstance(node, list):
+        return [_strip_ids(value) for value in node]
+    return node
+
+
+def _canon(request) -> str:
+    """规则的去重键：忽略节点 id，其余逐字比较（含 markets / include_st / 阈值）。"""
+    return json.dumps(_strip_ids(request.model_dump(mode="json")), sort_keys=True,
+                      ensure_ascii=False)
+
+
 def _write_score(name: str, result: dict) -> None:
     """把分数与胜率写回条件库（分数来自绝对分，胜率是持有到期为正的占比）。"""
     prob = result.get("win_rate")
@@ -214,6 +229,23 @@ def main() -> int:
     baseline_cache_key_base = f"{start.isoformat()}~{end.isoformat()}~every{max(1, args.every)}"
 
     done: dict[str, dict] = {}
+    # 续跑：--out 里已经有结果的（同区间、同采样、同口径）直接复用，不重跑。
+    if os.path.exists(args.out):
+        for line in open(args.out, encoding="utf-8"):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            row_name = row.get("name")
+            if (row_name in requests and row.get("start") == start.isoformat()
+                    and row.get("end") == end.isoformat()
+                    and int(row.get("every") or 0) == max(1, args.every)):
+                done.setdefault(_canon(requests[row_name]), row)
+        if done:
+            print(f"续跑：复用已有结果 {len(done)} 组", flush=True)
     out = open(args.out, "a", encoding="utf-8")
     results: list[dict] = []
     for (markets_key, include_st), names in keys.items():
@@ -253,8 +285,7 @@ def main() -> int:
         for name in names:
             # 同一条规则被反复保存时（96 条里只有 26 种行为），同口径只回放一次，
             # 其余名字直接复用结果。判定看请求的规范化 JSON（含 markets/include_st）。
-            canon = json.dumps(requests[name].model_dump(mode="json"), sort_keys=True,
-                               ensure_ascii=False)
+            canon = _canon(requests[name])
             if canon in done:
                 replay = dict(done[canon])
                 replay.update({"name": name, "seconds": 0.0, "dup_of": done[canon]["name"],
