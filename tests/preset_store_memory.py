@@ -93,7 +93,8 @@ class MemoryPresetStore:
         self.rows[new] = record
         return self._public(record)
 
-    def set_score(self, name: str, score: float | None, *, scored_at: datetime | None = None) -> dict[str, Any]:
+    def set_score(self, name: str, score: float | None, *, prob: float | None = None,
+                  scored_at: datetime | None = None) -> dict[str, Any]:
         self._check()
         if name not in self.rows:
             raise preset_store.StoreNotFound(name)
@@ -101,6 +102,7 @@ class MemoryPresetStore:
         stamp = scored_at.isoformat(timespec="seconds") if scored_at else self._stamp()
         record["score"] = None if score is None else round(float(score), 1)
         record["score_at"] = stamp if score is not None else None
+        record["prob"] = None if prob is None else round(float(prob), 1)
         return self._public(record)
 
     def exists(self, name: str) -> bool:

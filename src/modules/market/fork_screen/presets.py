@@ -137,14 +137,17 @@ def save(
     return record
 
 
-def set_score(name: str, score: float | None) -> dict[str, Any]:
-    """只写分数，不改条件内容、不改名字（评分脚本和每日重打分走这里）。"""
+def set_score(name: str, score: float | None, prob: float | None = None) -> dict[str, Any]:
+    """只写分数与胜率，不改条件内容、不改名字（评分脚本和每日重打分走这里）。
+
+    ``prob`` 是胜率百分数（60.0 表示 60% 的命中持有到期为正）。
+    """
     safe = normalize_name(name)
     try:
-        record = get_store().set_score(safe, score)
+        record = get_store().set_score(safe, score, prob=prob)
     except preset_store.StoreError as exc:
         raise _wrap("写入分数")(exc) from exc
-    logger.info("条件评分：%s = %s", safe, score)
+    logger.info("条件评分：%s = %s 分 / 胜率 %s%%", safe, score, prob)
     return record
 
 

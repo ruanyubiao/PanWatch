@@ -73,6 +73,33 @@ def _load_baseline_cache(path: str, key: str) -> scoring.Baseline | None:
     )
 
 
+def _load_pool_win(path: str, key: str) -> dict[int, float] | None:
+    cache = path + ".win.json"
+    if not os.path.exists(cache):
+        return None
+    try:
+        raw = json.load(open(cache, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    entry = raw.get(key)
+    if not entry:
+        return None
+    return {int(k): float(v) for k, v in entry.items()}
+
+
+def _save_pool_win(path: str, key: str, table: dict[int, float]) -> None:
+    cache = path + ".win.json"
+    raw = {}
+    if os.path.exists(cache):
+        try:
+            raw = json.load(open(cache, encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            raw = {}
+    raw[key] = {str(k): v for k, v in table.items()}
+    with open(cache, "w", encoding="utf-8") as handle:
+        json.dump(raw, handle)
+
+
 def _save_baseline_cache(path: str, key: str, base: scoring.Baseline) -> None:
     raw = {}
     if os.path.exists(path):
@@ -91,6 +118,13 @@ def _save_baseline_cache(path: str, key: str, base: scoring.Baseline) -> None:
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(raw, handle)
     os.replace(tmp, path)
+
+
+def _write_score(name: str, result: dict) -> None:
+    """把分数与胜率写回条件库（分数来自绝对分，胜率是持有到期为正的占比）。"""
+    prob = result.get("win_rate")
+    preset_api.set_score(name, result["score"],
+                         None if prob is None else round(prob * 100, 1))
 
 
 def main() -> int:
@@ -179,6 +213,7 @@ def main() -> int:
 
     baseline_cache_key_base = f"{start.isoformat()}~{end.isoformat()}~every{max(1, args.every)}"
 
+    done: dict[str, dict] = {}
     out = open(args.out, "a", encoding="utf-8")
     results: list[dict] = []
     for (markets_key, include_st), names in keys.items():
@@ -201,9 +236,39 @@ def main() -> int:
         else:
             print("没有基准缓存：本次只出绝对分，excess / t 留空", flush=True)
 
+        pool_win: dict[int, float] | None = _load_pool_win(args.baseline_cache, cache_key)
+        if pool_win is None:
+            started_win = time.time()
+            print(f"全池胜率：{','.join(markets_key)} st={include_st} …", flush=True)
+            pool_win = scoring.pool_win_rate(
+                dataset, days, markets=markets_key, include_st=include_st,
+                progress=lambda done, total: print(
+                    f"  胜率基准 {done}/{total} 天 {time.time() - started_win:.0f}s", flush=True),
+            )
+            _save_pool_win(args.baseline_cache, cache_key, pool_win)
+            print(f"全池胜率完成 {time.time() - started_win:.1f}s（{len(pool_win)} 天）", flush=True)
+        else:
+            print(f"全池胜率从缓存读入（{len(pool_win)} 天）", flush=True)
+
         for name in names:
+            # 同一条规则被反复保存时（96 条里只有 26 种行为），同口径只回放一次，
+            # 其余名字直接复用结果。判定看请求的规范化 JSON（含 markets/include_st）。
+            canon = json.dumps(requests[name].model_dump(mode="json"), sort_keys=True,
+                               ensure_ascii=False)
+            if canon in done:
+                replay = dict(done[canon])
+                replay.update({"name": name, "seconds": 0.0, "dup_of": done[canon]["name"],
+                               "start": start.isoformat(), "end": end.isoformat(),
+                               "every": max(1, args.every)})
+                print(f"  {name}: 与 {done[canon]['name']} 规则相同，复用结果", flush=True)
+                results.append(replay)
+                out.write(json.dumps(replay, ensure_ascii=False) + "\n")
+                out.flush()
+                if args.write and replay["score"] is not None and name in db_names:
+                    _write_score(name, replay)
+                continue
             started = time.perf_counter()
-            result = scoring.score_request(requests[name], dataset, base, days)
+            result = scoring.score_request(requests[name], dataset, base, days, pool_win)
             result["name"] = name
             result["seconds"] = round(time.perf_counter() - started, 1)
             result["start"] = start.isoformat()
@@ -213,8 +278,9 @@ def main() -> int:
             results.append(result)
             out.write(json.dumps(result, ensure_ascii=False) + "\n")
             out.flush()
+            done[canon] = dict(result)
             if args.write and result["score"] is not None and name in db_names:
-                preset_api.set_score(name, result["score"])
+                _write_score(name, result)
     out.close()
 
     print("—— 汇总 ——", flush=True)

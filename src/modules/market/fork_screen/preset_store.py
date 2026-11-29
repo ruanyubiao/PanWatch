@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS {table} (
   note VARCHAR(255) DEFAULT NULL,
   score DECIMAL(6,1) DEFAULT NULL,
   score_at DATETIME DEFAULT NULL,
+  prob DECIMAL(6,1) DEFAULT NULL,
   saved_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
@@ -149,7 +150,8 @@ class PresetStore(Protocol):
         score: float | None = None,
     ) -> dict[str, Any]: ...
 
-    def set_score(self, name: str, score: float | None, *, scored_at: datetime | None = None) -> dict[str, Any]: ...
+    def set_score(self, name: str, score: float | None, *, prob: float | None = None,
+                  scored_at: datetime | None = None) -> dict[str, Any]: ...
 
     def load(self, name: str) -> dict[str, Any]: ...
 
@@ -215,6 +217,8 @@ class MysqlPresetStore:
                 cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN score DECIMAL(6,1) DEFAULT NULL")
             if "score_at" not in columns:
                 cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN score_at DATETIME DEFAULT NULL")
+            if "prob" not in columns:
+                cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN prob DECIMAL(6,1) DEFAULT NULL")
             for legacy in ("score1", "score2"):
                 if legacy in columns:
                     cursor.execute(f"ALTER TABLE {self.table} DROP COLUMN {legacy}")
@@ -242,12 +246,18 @@ class MysqlPresetStore:
             score = None if raw_score is None else round(float(raw_score), 1)
         except (TypeError, ValueError):
             score = None
+        raw_prob = row.get("prob")
+        try:
+            prob = None if raw_prob is None else round(float(raw_prob), 1)
+        except (TypeError, ValueError):
+            prob = None
         return {
             "name": row.get("name"),
             "saved_at": saved_at,
             "request": request,
             "score": score,
             "score_at": score_at,
+            "prob": prob,
         }
 
     # ------------------------------------------------------------ CRUD
@@ -295,17 +305,19 @@ class MysqlPresetStore:
         }
 
     def set_score(
-        self, name: str, score: float | None, *, scored_at: datetime | None = None
+        self, name: str, score: float | None, *, prob: float | None = None,
+        scored_at: datetime | None = None
     ) -> dict[str, Any]:
-        """只更新分数（条件内容不动）。评分脚本与每日重打分走这里，不再改名。"""
+        """只更新分数与胜率（条件内容不动）。评分脚本与每日重打分走这里，不再改名。"""
         self.ensure_schema()
         stamp = (scored_at or datetime.now()).replace(microsecond=0)
         try:
             with self._connect() as conn, conn.cursor() as cursor:
                 affected = cursor.execute(
-                    f"UPDATE {self.table} SET score = %s, score_at = %s, updated_at = %s"
-                    " WHERE name = %s",
-                    (score, stamp if score is not None else None, stamp, name),
+                    f"UPDATE {self.table} SET score = %s, score_at = %s, prob = %s,"
+                    " updated_at = %s WHERE name = %s",
+                    (score, stamp if score is not None else None,
+                     None if prob is None else round(float(prob), 1), stamp, name),
                 )
         except Exception as exc:
             raise StoreError(f"写入分数失败：{exc}") from exc
@@ -317,7 +329,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at FROM {self.table} WHERE name = %s",
+                f"SELECT name, request, saved_at, score, score_at, prob FROM {self.table} WHERE name = %s",
                 (name,),
             )
             row = cursor.fetchone()
@@ -329,7 +341,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at FROM {self.table}"
+                f"SELECT name, request, saved_at, score, score_at, prob FROM {self.table}"
                 " ORDER BY saved_at DESC, name DESC"
             )
             rows = cursor.fetchall() or []
