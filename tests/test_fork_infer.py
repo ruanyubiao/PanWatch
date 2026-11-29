@@ -367,8 +367,8 @@ def test_保存条件时传的是可序列化字典(monkeypatch):
     monkeypatch.setattr(store, "read_finalists", lambda run_id: [{"rank": 1, "rule": BASE_RULE}])
     monkeypatch.setattr(store, "read_results", lambda run_id: [])
     monkeypatch.setattr(presets, "save",
-                        lambda name, request, overwrite=False: captured.update(
-                            name=name, request=request))
+                        lambda name, request, overwrite=False, score=None: captured.update(
+                            name=name, request=request, score=score))
 
     search.save_condition("20260101-000000-test", 1, "xg_opt1")
     assert captured["name"] == "xg_opt1"
@@ -495,7 +495,7 @@ def test_扩容后的空间明显大于上一轮():
 
 
 # --------------------------------------------------------------------------- #
-# 2026-11-02：保存条件名字带两个评分（用户第 1 条）
+# 2026-11-29：保存条件的名字不再带分数，单分数只写进条件库的 score 列
 # --------------------------------------------------------------------------- #
 def _save_with(monkeypatch, scores, name=None, exists_times=0):
     from src.modules.market.fork_infer import search, store
@@ -512,42 +512,53 @@ def _save_with(monkeypatch, scores, name=None, exists_times=0):
     monkeypatch.setattr(store, "read_finalists", lambda run_id: [{"rank": 1, "rule": BASE_RULE}])
     monkeypatch.setattr(store, "read_results", lambda run_id: [])
 
-    def fake_save(name_, request, overwrite=False):
+    def fake_save(name_, request, overwrite=False, score=None):
         calls["n"] += 1
         if calls["n"] <= exists_times:
             raise presets.PresetExists("已存在")
         captured["name"] = name_
+        captured["score"] = score
         return {"name": name_}
 
     monkeypatch.setattr(presets, "save", fake_save)
     search.save_condition("20260101-000000-test", 1, name)
-    return captured["name"]
+    return captured
 
 
-def test_保存条件名字带两个评分乘十的整数部分(monkeypatch):
-    """99.9 / 77.8 → ``_999_778``（用户 2026-11-05 第 1/2 条，下划线）。"""
-    name = _save_with(monkeypatch, {"train": {"score": 99.9}, "test": {"score": 77.8}})
-    assert name == "xg1-1_999_778"
+def test_保存条件名字不带分数_名字只当标识(monkeypatch):
+    """名字是人的标识：不再拼 ``_999_778``，分数走 score 参数。"""
+    got = _save_with(monkeypatch, {"train": {"score": 99.9}, "test": {"score": 77.8}})
+    assert got["name"] == "xg1-1"
+    assert got["score"] == 77.8, "两段并存时取验证段（未参与搜索）"
 
 
-def test_没有评分时不加后缀(monkeypatch):
-    """空跑 / 没跑完的任务没有评分，名字里不能出现 -None。"""
-    name = _save_with(monkeypatch, {})
-    assert name == "xg1-1"
-    assert "None" not in name
+def test_没有评分时分数传None(monkeypatch):
+    """空跑 / 没跑完的任务没有评分：score 是 None，不是 0，也不能出现 -None 之类。"""
+    got = _save_with(monkeypatch, {})
+    assert got["name"] == "xg1-1"
+    assert got["score"] is None
+    assert "None" not in got["name"]
 
 
 def test_同名时自动加序号(monkeypatch):
-    """同一分数被存第二次：不能静默覆盖，也不该直接报错让用户不知所措。"""
-    name = _save_with(monkeypatch, {"train": {"score": 60.0}, "test": {"score": 61.0}},
-                      exists_times=1)
-    assert name == "xg1-1_600_610_1"
+    """同名不能被静默覆盖，也不该直接报错让用户不知所措：加序号重试。"""
+    got = _save_with(monkeypatch, {"train": {"score": 60.0}, "test": {"score": 61.0}},
+                     exists_times=1)
+    assert got["name"] == "xg1-1_1"
+    assert got["score"] == 61.0
 
 
 def test_用户指定的名字优先于自动编号(monkeypatch):
-    name = _save_with(monkeypatch, {"train": {"score": 88.0}, "test": {"score": 70.0}},
-                      name="my_good")
-    assert name == "my_good_880_700"
+    got = _save_with(monkeypatch, {"train": {"score": 88.0}, "test": {"score": 70.0}},
+                     name="my_good")
+    assert got["name"] == "my_good"
+    assert got["score"] == 70.0
+
+
+def test_用户给的名字若带老分数后缀会被剥掉(monkeypatch):
+    """迁移期把老名字喂进来时，不能又把分数写回名字里。"""
+    got = _save_with(monkeypatch, {"test": {"score": 70.0}}, name="my_good_880_700")
+    assert got["name"] == "my_good"
 
 
 # --------------------------------------------------------------------------- #

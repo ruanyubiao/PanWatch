@@ -1,7 +1,9 @@
-"""保存的条件名里带评分后缀（用户 2026-11-05 第 1/2 条）。
+"""条件分数：**单分数**（2026-11-29 定稿），分数只进 ``screen_preset.score`` 列。
 
-两条要求：**已保存的条件**要补上分数、**新推理出来的条件**保存时也要带分数。
-后缀格式 ``_999_778``（两段）；单段分析只有一位 ``_716``。已经带后缀的不重复追加。
+三条要求：
+1. 分数不写进条件名（``_716_491`` 那种后缀退役）—— 名字是人的标识；
+2. 一轮跑完，调度器把这一轮的分数写进条件库的分数列，不改名；
+3. 两个分数段并存时取验证段（未参与搜索的那段），不取训练段。
 """
 
 from __future__ import annotations
@@ -24,35 +26,32 @@ def _load(name: str, relative: str):
     return module
 
 
-# ---------------------------------------------------------------- 后缀格式
-def test_两段评分用下划线拼后缀():
-    assert search._score_suffix({"scores": {"train": {"score": 99.9}, "test": {"score": 77.8}}}) \
-        == "_999_778"
+# ---------------------------------------------------------------- 单分数取值
+def test_两段并存时取验证段():
+    """训练段是搜索看过的样本，拿它当分数等于自己给自己打分。"""
+    assert search._single_score({"scores": {"train": {"score": 99.9}, "test": {"score": 77.8}}}) == 77.8
 
 
-def test_只有一段评分时也能给后缀():
-    """单段分析（已经没有测试段了）不该因为缺 test 就整个后缀消失。"""
-    assert search._score_suffix({"scores": {"train": {"score": 71.6}}}) == "_716"
+def test_只有训练段时也能取到():
+    assert search._single_score({"scores": {"train": {"score": 71.6}}}) == 71.6
 
 
-def test_评分缺失返回空串():
-    assert search._score_suffix({}) == ""
-    assert search._score_suffix({"scores": {"train": {"score": None}}}) == ""
+def test_新口径直接一个score字段():
+    assert search._single_score({"scores": {"score": 41.5}}) == 41.5
 
 
-def test_已经带后缀不重复追加():
-    scores = {"train": {"score": 71.6}, "test": {"score": 49.1}}
-    assert search.scored_name("r11050610", scores) == "r11050610_716_491"
-    assert search.scored_name("r11050610_716_491", scores) == "r11050610_716_491"
+def test_没有分数返回None():
+    assert search._single_score({}) is None
+    assert search._single_score({"scores": {"train": {"score": None}}}) is None
 
 
-def test_自带数字的旧名字不会被当成已带后缀():
-    """``base_1`` 这类名字必须以 2 位以上数字才认作后缀，否则会被跳过。"""
-    scores = {"train": {"score": 55.0}}
-    assert search.scored_name("base_1", scores) == "base_1_550"
+def test_老名字的后缀只是被剥掉_不再当分数():
+    assert search.strip_score_suffix("r11050610_716_491") == "r11050610"
+    assert search.strip_score_suffix("base_1") == "base_1"  # 1 位数字不算评分后缀
+    assert search.strip_score_suffix("无条件") == "无条件"
 
 
-# ---------------------------------------------------------------- 调度器改名
+# ---------------------------------------------------------------- 调度器写分
 def _seed(name: str, rule: dict | None = None) -> None:
     """往条件库（单测里是内存实现）里塞一条条件。"""
     presets_mod.save(
@@ -62,36 +61,32 @@ def _seed(name: str, rule: dict | None = None) -> None:
     )
 
 
-def test_轮次跑完后把基础条件名补上评分():
+def test_轮次跑完后把分数写进分数列_名字不变():
     scheduler = _load("scheduler_scores", "scripts/infer_scheduler.py")
     _seed("r11050610", {"type": "group", "id": "keep-me"})
     state = {"starts": [{"run_id": "run-1", "preset": "r11050610"}]}
-    runs = [{"run_id": "run-1", "status": "done",
-             "score_train": 71.6, "score_test": 49.1}]
+    runs = [{"run_id": "run-1", "status": "done", "score_train": 71.6, "score_test": 49.1}]
 
     scheduler.rename_preset_with_scores(runs, state)
 
-    assert not presets_mod.exists("r11050610")
-    renamed = presets_mod.load("r11050610_716_491")
-    assert renamed["name"] == "r11050610_716_491"
-    # 规则内容不能被动到
-    assert renamed["request"]["rule"] == {"type": "group", "id": "keep-me"}
-    assert renamed["scores"] == (71.6, 49.1)
-    assert state["renamed"]["run-1"] == "r11050610_716_491"
+    record = presets_mod.load("r11050610")
+    assert record["name"] == "r11050610"  # 名字一个字没动
+    assert record["score"] == 49.1  # 取的是验证段
+    assert record["request"]["rule"] == {"type": "group", "id": "keep-me"}
 
 
-def test_没有评分就不改名():
+def test_没有分数就不写分():
     scheduler = _load("scheduler_scores2", "scripts/infer_scheduler.py")
     _seed("r11050610")
     state = {"starts": [{"run_id": "run-1", "preset": "r11050610"}]}
 
     scheduler.rename_preset_with_scores([{"run_id": "run-1", "status": "done"}], state)
 
-    assert presets_mod.exists("r11050610")
+    assert presets_mod.load("r11050610")["score"] is None
     assert "renamed" not in state
 
 
-def test_改名是幂等的():
+def test_写分是幂等的():
     scheduler = _load("scheduler_scores3", "scripts/infer_scheduler.py")
     _seed("e11051525")
     state = {"starts": [{"run_id": "run-1", "preset": "e11051525"}]}
@@ -101,45 +96,37 @@ def test_改名是幂等的():
     scheduler.rename_preset_with_scores(runs, state)
 
     names = sorted(item["name"] for item in presets_mod.list_all())
-    assert names == ["e11051525_520_610"]
+    assert names == ["e11051525"]
+    assert presets_mod.load("e11051525")["score"] == 61.0
 
 
-# ---------------------------------------------------------------- 一次性迁移
-def test_迁移脚本给已有条件补分数(tmp_path, monkeypatch):
-    script = _load("preset_scores", "scripts/preset_scores.py")
-    infer_dir = tmp_path / "infer_runs"
-    analysis_dir = tmp_path / "analysis_runs"
-    for path in (infer_dir, analysis_dir):
-        path.mkdir(parents=True, exist_ok=True)
-    monkeypatch.setattr(script, "INFER_DIR", infer_dir)
-    monkeypatch.setattr(script, "ANALYSIS_DIR", analysis_dir)
+# ---------------------------------------------------------------- 导入脚本
+def test_导入脚本认数组和items两种格式(tmp_path):
+    script = _load("preset_import", "scripts/preset_import.py")
+    payload = {
+        "name": "e11191720",
+        "request": {"trading_days": 30, "rule": {"type": "group"}},
+        "score": 32.8,
+        "saved_at": "2026-11-19T17:20:19",
+    }
+    for wrap in ([payload], {"items": [payload]}):
+        path = tmp_path / "dump.json"
+        path.write_text(json.dumps(wrap, ensure_ascii=False), encoding="utf-8")
+        records = script.load_dump(path)
+        assert len(records) == 1
+        assert records[0]["name"] == "e11191720"
+        assert records[0]["score"] == 32.8
+        assert records[0]["saved_at"].year == 2026
 
-    _seed("r11050610")
-    _seed("base_1")            # 没有评分记录，保持原名
-    _seed("e11051525_716_491")  # 已带后缀，跳过
-    run = infer_dir / "20261105-061033-27hz"
-    run.mkdir()
-    (run / "meta.json").write_text(json.dumps({
-        "run_id": run.name, "preset": "r11050610", "status": "done",
-        "finished_at": "2026-11-05T06:10:33",
-        "scores": {"train": {"score": 71.6}, "test": {"score": 49.1}},
-    }), encoding="utf-8")
-    other = analysis_dir / "base_1" / "20261104-174530-02f8"
-    other.mkdir(parents=True)
-    (other / "meta.json").write_text(json.dumps({
-        "run_id": other.name, "status": "done", "finished_at": "2026-11-04T17:45:30",
-        "scores": {"train": {"score": 55.0}},
-    }), encoding="utf-8")
 
-    todo, unknown = script.plan()
-    pairs = {item["old"]: item["new"] for item in todo}
-    assert pairs == {"r11050610": "r11050610_716_491", "base_1": "base_1_550"}
-    assert unknown == []
-
-    script.apply(todo)
-
-    names = sorted(item["name"] for item in presets_mod.list_all())
-    assert names == ["base_1_550", "e11051525_716_491", "r11050610_716_491"]
+def test_导入脚本丢掉缺字段的坏行(tmp_path):
+    script = _load("preset_import2", "scripts/preset_import.py")
+    path = tmp_path / "bad.json"
+    path.write_text(
+        json.dumps([{"name": "没有请求"}, "不是对象", {"request": {}}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert script.load_dump(path) == []
 
 
 # ---------------------------------------------------------------- 免登录兜底

@@ -282,10 +282,10 @@ function BaseNumberInput({
   )
 }
 
-/** 条件列表里「分数」那一列：名字后缀解析出来的评分（`_716_491` → 71.6 / 45.8）。 */
-function scoreText(scores?: number[]): string {
-  if (!scores || scores.length === 0) return SCREEN_PRESET_TEXTS_ZH.scoreNone
-  return scores.map(value => value.toFixed(1)).join(' / ')
+/** 条件列表里「分数」那一列：单分数（null = 还没评分）。 */
+function scoreText(score?: number | null): string {
+  if (score === null || score === undefined) return SCREEN_PRESET_TEXTS_ZH.scoreNone
+  return score.toFixed(1)
 }
 
 /** `2026-11-06T10:00:05` → `2026-11-06 10:00`；认不出来就原样显示。 */
@@ -900,7 +900,7 @@ export function ScreenStocksDialog({
                         {preset.name}
                       </td>
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-score>
-                        {scoreText(preset.scores)}
+                        {scoreText(preset.score)}
                       </td>
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-savedat>
                         {savedAtText(preset.saved_at)}

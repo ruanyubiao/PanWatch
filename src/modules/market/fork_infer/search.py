@@ -981,40 +981,37 @@ def results(run_id: str, limit: int = 50) -> dict[str, Any]:
     }
 
 
-#: 名字末尾的评分后缀：``_999_778`` / ``_716``（2–4 位数字，1–2 段）。
-#: 只认 2 位以上，避免把 ``base_1`` 这种自带数字的名字误当已带后缀。
-SCORE_SUFFIX_RE = re.compile(r"(?:_\d{2,4}){1,2}$")
+#: 老名字里的评分后缀（``_999_778`` / ``_716``）。**已退役**：2026-11-29 起分数只在
+#: ``screen_preset.score`` 列里，名字不再承担分数。这里保留正则只为识别迁移期的老名。
+LEGACY_SCORE_SUFFIX_RE = re.compile(r"(?:_\d{2,4}){1,2}$")
 
 
-def _score_suffix(meta: dict[str, Any]) -> str:
-    """评分 ×10 取整数部分，拼成名字后缀（用户 2026-11-05）。
+def _single_score(meta: dict[str, Any]) -> Optional[float]:
+    """推理轮里算出来的**单分数**（新口径）。
 
-    99.9 / 77.8 → ``_999_778``；只有一段（单段分析）→ ``_716``。
-    没有分数的段直接跳过：推理轮里验证段没跑出分，不该让整条后缀消失。
-    整数部分用 ``int()`` 向下取整：81.9 → 819。
+    老轮次是 ``scores.train.score`` / ``scores.test.score`` 两段，新口径只有一段；
+    两段并存时取 ``scores.score``（若有），否则取验证段 —— 那才是没参与搜索的样本。
     """
     scores = meta.get("scores") or {}
-    parts: list[str] = []
-    for key in ("train", "test"):
-        value = (scores.get(key) or {}).get("score")
-        if value is None:
-            continue
+    direct = scores.get("score")
+    if direct is not None:
         try:
-            parts.append(str(int(float(value) * 10)))
+            return round(float(direct), 1)
         except (TypeError, ValueError):
-            continue
-    return "_" + "_".join(parts) if parts else ""
+            return None
+    for key in ("test", "train"):
+        value = (scores.get(key) or {}).get("score")
+        if value is not None:
+            try:
+                return round(float(value), 1)
+            except (TypeError, ValueError):
+                continue
+    return None
 
 
-def scored_name(name: str, scores: dict[str, Any] | None) -> str:
-    """给名字补上评分后缀；已经带后缀的不重复追加。
-
-    用户 2026-11-05 第 1/2 条：已保存条件与新推理出来的条件，名字里都要有分数。
-    """
-    stem = str(name or "")
-    if SCORE_SUFFIX_RE.search(stem):
-        return stem
-    return f"{stem}{_score_suffix({'scores': scores or {}})}"
+def strip_score_suffix(name: str) -> str:
+    """去掉老名字里的评分后缀（迁移用；新条件名本来就不带）。"""
+    return LEGACY_SCORE_SUFFIX_RE.sub("", str(name or "")) or str(name or "")
 
 
 def save_condition(run_id: str, index: int, name: Optional[str] = None) -> dict[str, Any]:
@@ -1039,18 +1036,17 @@ def save_condition(run_id: str, index: int, name: Optional[str] = None) -> dict[
         "include_st": bool(base.get("include_st", False)),
         "rule": rule,
     })
-    # 名字里带上两段评分（用户 2026-11-05 第 2 条）：xxx_999_778。
-    # 同名再存（同一分数被存第二次）时加序号 —— presets.save 不允许静默覆盖，
-    # 而用户看到「已存在同名条件」也不知道该改什么。
-    stem = str(name) if name else f"{meta.get('preset', 'xg')}-{index}"
-    suffix = _score_suffix(meta)
-    final_name = f"{stem}{suffix}"
+    # 名字不再带分数（2026-11-29 起）：分数只写进 screen_preset.score。
+    # 同名再存时加序号 —— presets.save 不允许静默覆盖，而用户看到「已存在同名条件」
+    # 也不知道该改什么。
+    stem = strip_score_suffix(str(name) if name else f"{meta.get('preset', 'xg')}-{index}")
+    score = _single_score(meta)
     payload = request.model_dump(mode="json")
     for attempt in range(1, 10):
+        candidate = stem if attempt == 1 else f"{stem}_{attempt - 1}"
         try:
-            return presets.save(final_name, payload, overwrite=False)
+            return presets.save(candidate, payload, overwrite=False, score=score)
         except presets.PresetExists:
-            final_name = f"{stem}{suffix}_{attempt}"
             continue
-    raise presets.PresetExists(f"同名条件太多，换一个名字再存（最后一次尝试：{final_name}）")
+    raise presets.PresetExists(f"同名条件太多，换一个名字再存（最后一次尝试：{stem}_{8}）")
 

@@ -1,24 +1,30 @@
-"""已保存条件的 MySQL 存储（用户 2026-11-06 第 3 条）。
+"""已保存条件的 MySQL 存储，**条件只在库里，本地不留文件**。
 
-为什么不再用文件
-----------------
-上一版一个条件一个 JSON 文件（``data/screen_presets/<名字>.json``），名字就是
-文件名。用户 2026-11-06 要求**改到 MySQL**：文件改名要靠 ``os.replace``、列表要
-把整目录读一遍、并发写只能靠进程内的一把锁，而且「条件列表」页要按分数/时间
-排序过滤时，只能把全部条件读进内存再排。
+用户 2026-11-29 定稿的存储规则
+------------------------------
+1. 唯一权威是 MySQL 表 ``panwatch.screen_preset``：不落 ``data/screen_presets/*.json``，
+   也不再有「文件是真源、库是副本」的双写。
+2. 一条条件 = 一行，**条件内容整份 JSON 存一个字段**（``request``），不再拆成文件里
+   的若干小块，读出来直接就是能跑的条件树。
+3. **只有一个分数**（``score``），旧的 score1/score2 两段机制废弃；分数也不再写进
+   条件名（``_882_220`` 那种后缀退役），名字只承担「人怎么认它」，分数只承担
+   「这条条件有多强」，两者互不影响 —— 以前每重算一次分就要改一次名，历史引用
+   全断，这个代价已经付过一次。
 
 表结构（``panwatch.screen_preset``）
 ------------------------------------
 ======================  ====================================================
-name                    条件名（唯一），也仍然是用户看到的标识
+name                    条件名（唯一），用户看到的标识，不含分数
 request                 完整选股请求（JSON：统计窗口 / 市场 / ST / 条件树 / 截止日）
 note                    调度器写的中文备注（人工建的条件为 NULL）
-score1 / score2         名字后缀里的两段评分（各 ×10 取整后的原值除以 10）
+score                   单分数；NULL = 还没评分（不是 0 分，也不当合格）
+score_at                这个分数算出来的时间（旧分过期看时间即可）
 saved_at / updated_at   保存时间 / 最后覆盖时间
 ======================  ====================================================
 
-评分不另存字段来源：名字后缀（``_716_458``）本来就是唯一权威 —— 推理与补分脚本
-都按它改名，所以这里在写入时解析一次、落到列上，列表页按列排序即可。
+``ensure_schema`` 会顺手把老表迁过来：补 ``score``/``score_at``，删掉
+``score1``/``score2``（老表里的两段分不搬到新列 —— 口径完全不同，搬过去就是
+拿旧尺子量新身高）。
 
 凭据零复制
 ----------
@@ -50,18 +56,19 @@ CREATE TABLE IF NOT EXISTS {table} (
   name VARCHAR(64) NOT NULL,
   request JSON NOT NULL,
   note VARCHAR(255) DEFAULT NULL,
-  score1 DECIMAL(5,1) DEFAULT NULL,
-  score2 DECIMAL(5,1) DEFAULT NULL,
+  score DECIMAL(6,1) DEFAULT NULL,
+  score_at DATETIME DEFAULT NULL,
   saved_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uk_{table}_name (name),
-  KEY idx_{table}_saved (saved_at)
+  KEY idx_{table}_saved (saved_at),
+  KEY idx_{table}_score (score)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
 """
 
-#: 和 ``fork_infer.search.SCORE_SUFFIX_RE`` 完全一致：2–4 位数字、1–2 段。
-#: 只认 2 位以上，避免把 ``base_1`` 这种自带数字的名字误判成已带评分。
+#: 老名字里的评分后缀（``xg_999_778``）。只在**迁移与兼容读取**时用到：
+#: 新写入的条件名不再带分数，分数只存在 ``score`` 列。
 SCORE_SUFFIX_RE = re.compile(r"(?:_\d{2,4}){1,2}$")
 
 #: 从环境变量读的键名。全都缺 = 没配置条件库（不是「用默认值连一下试试」）。
@@ -80,15 +87,13 @@ class StoreNotFound(StoreError):
     """条件不存在。"""
 
 
-def scores_from_name(name: str) -> tuple[float, ...]:
-    """名字后缀 → 评分（``xg_999_778`` → ``(99.9, 77.8)``）。
+def strip_score_suffix(name: str) -> str:
+    """去掉老名字里的评分后缀（``xg_999_778`` → ``xg``）。
 
-    后缀由 ``int(score * 10)`` 生成，所以反解是除以 10。没有后缀返回空元组。
+    只给迁移用：把带分后缀的老条件改成干净名字，分数搬进 ``score`` 列。
+    新写入的条件名本来就不带后缀，这里返回原值。
     """
-    match = SCORE_SUFFIX_RE.search(name or "")
-    if not match:
-        return ()
-    return tuple(round(int(part) / 10, 1) for part in re.findall(r"\d{2,4}", match.group(0)))
+    return SCORE_SUFFIX_RE.sub("", name or "") or (name or "")
 
 
 def load_env_file(path: str | os.PathLike[str]) -> dict[str, str]:
@@ -134,7 +139,17 @@ def db_config(env_path: str | None = None) -> dict[str, Any]:
 class PresetStore(Protocol):
     """存储接口（测试注入内存实现，线上注入 :class:`MysqlPresetStore`）。"""
 
-    def save(self, name: str, request: Any, *, overwrite: bool, note: str | None = None) -> dict[str, Any]: ...
+    def save(
+        self,
+        name: str,
+        request: Any,
+        *,
+        overwrite: bool,
+        note: str | None = None,
+        score: float | None = None,
+    ) -> dict[str, Any]: ...
+
+    def set_score(self, name: str, score: float | None, *, scored_at: datetime | None = None) -> dict[str, Any]: ...
 
     def load(self, name: str) -> dict[str, Any]: ...
 
@@ -183,10 +198,26 @@ class MysqlPresetStore:
             raise StoreError(f"连不上条件库：{exc}") from exc
 
     def ensure_schema(self) -> None:
+        """建表 + 老表迁移（幂等，每次进程只做一次）。"""
         if self._ready:
             return
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(DDL.format(table=self.table))
+            # 老表是 score1/score2 两段分：补单分数列，再删掉两段分列。
+            # MySQL 8 不支持 ADD COLUMN IF NOT EXISTS，所以查一次 information_schema。
+            cursor.execute(
+                "SELECT COLUMN_NAME FROM information_schema.COLUMNS"
+                " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+                (self.table,),
+            )
+            columns = {str(row["COLUMN_NAME"]).lower() for row in (cursor.fetchall() or [])}
+            if "score" not in columns:
+                cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN score DECIMAL(6,1) DEFAULT NULL")
+            if "score_at" not in columns:
+                cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN score_at DATETIME DEFAULT NULL")
+            for legacy in ("score1", "score2"):
+                if legacy in columns:
+                    cursor.execute(f"ALTER TABLE {self.table} DROP COLUMN {legacy}")
         self._ready = True
 
     # ------------------------------------------------------------ 行映射
@@ -203,11 +234,20 @@ class MysqlPresetStore:
         saved_at = row.get("saved_at")
         if isinstance(saved_at, datetime):
             saved_at = saved_at.isoformat(timespec="seconds")
+        score_at = row.get("score_at")
+        if isinstance(score_at, datetime):
+            score_at = score_at.isoformat(timespec="seconds")
+        raw_score = row.get("score")
+        try:
+            score = None if raw_score is None else round(float(raw_score), 1)
+        except (TypeError, ValueError):
+            score = None
         return {
             "name": row.get("name"),
             "saved_at": saved_at,
             "request": request,
-            "scores": scores_from_name(str(row.get("name") or "")),
+            "score": score,
+            "score_at": score_at,
         }
 
     # ------------------------------------------------------------ CRUD
@@ -218,29 +258,30 @@ class MysqlPresetStore:
         *,
         overwrite: bool,
         note: str | None = None,
+        score: float | None = None,
         saved_at: datetime | None = None,
     ) -> dict[str, Any]:
         self.ensure_schema()
-        scores = scores_from_name(name)
-        score1 = scores[0] if len(scores) > 0 else None
-        score2 = scores[1] if len(scores) > 1 else None
         payload = json.dumps(request, ensure_ascii=False)
         now = datetime.now().replace(microsecond=0)
-        # saved_at 只在迁移老文件时由调用方指定（保留原始保存时间）
+        # saved_at 只在迁移老条件时由调用方指定（保留原始保存时间）
         stamp = (saved_at or now).replace(microsecond=0)
+        # 覆盖 = 规则换了，旧分立刻作废：没带新分就写 NULL，绝不让旧分挂在
+        # 一条已经变了的条件上（那正是「分数看着挺好、实际早不是同一个条件」的来源）。
+        score_at = now if score is not None else None
         sql = (
-            f"INSERT INTO {self.table} (name, request, note, score1, score2, saved_at, updated_at)"
+            f"INSERT INTO {self.table} (name, request, note, score, score_at, saved_at, updated_at)"
             " VALUES (%s, %s, %s, %s, %s, %s, %s)"
         )
         if overwrite:
             sql += (
                 " ON DUPLICATE KEY UPDATE request = VALUES(request), note = VALUES(note),"
-                " score1 = VALUES(score1), score2 = VALUES(score2),"
+                " score = VALUES(score), score_at = VALUES(score_at),"
                 " saved_at = VALUES(saved_at), updated_at = VALUES(updated_at)"
             )
         try:
             with self._connect() as conn, conn.cursor() as cursor:
-                cursor.execute(sql, (name, payload, note, score1, score2, stamp, now))
+                cursor.execute(sql, (name, payload, note, score, score_at, stamp, now))
         except Exception as exc:
             if getattr(exc, "args", (None,))[0] == 1062:
                 raise StoreExists(name) from exc
@@ -249,14 +290,35 @@ class MysqlPresetStore:
             "name": name,
             "saved_at": stamp.isoformat(timespec="seconds"),
             "request": request,
-            "scores": scores,
+            "score": None if score is None else round(float(score), 1),
+            "score_at": score_at.isoformat(timespec="seconds") if score_at else None,
         }
+
+    def set_score(
+        self, name: str, score: float | None, *, scored_at: datetime | None = None
+    ) -> dict[str, Any]:
+        """只更新分数（条件内容不动）。评分脚本与每日重打分走这里，不再改名。"""
+        self.ensure_schema()
+        stamp = (scored_at or datetime.now()).replace(microsecond=0)
+        try:
+            with self._connect() as conn, conn.cursor() as cursor:
+                affected = cursor.execute(
+                    f"UPDATE {self.table} SET score = %s, score_at = %s, updated_at = %s"
+                    " WHERE name = %s",
+                    (score, stamp if score is not None else None, stamp, name),
+                )
+        except Exception as exc:
+            raise StoreError(f"写入分数失败：{exc}") from exc
+        if not affected:
+            raise StoreNotFound(name)
+        return self.load(name)
 
     def load(self, name: str) -> dict[str, Any]:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at FROM {self.table} WHERE name = %s", (name,)
+                f"SELECT name, request, saved_at, score, score_at FROM {self.table} WHERE name = %s",
+                (name,),
             )
             row = cursor.fetchone()
         if not row:
@@ -267,7 +329,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at FROM {self.table}"
+                f"SELECT name, request, saved_at, score, score_at FROM {self.table}"
                 " ORDER BY saved_at DESC, name DESC"
             )
             rows = cursor.fetchall() or []
@@ -288,17 +350,14 @@ class MysqlPresetStore:
             raise StoreNotFound(name)
 
     def rename(self, old: str, new: str) -> dict[str, Any]:
+        """改名（分数不跟着动 —— 名字与分数已经解耦）。"""
         self.ensure_schema()
-        scores = scores_from_name(new)
-        score1 = scores[0] if len(scores) > 0 else None
-        score2 = scores[1] if len(scores) > 1 else None
         now = datetime.now().replace(microsecond=0)
         try:
             with self._connect() as conn, conn.cursor() as cursor:
                 affected = cursor.execute(
-                    f"UPDATE {self.table} SET name = %s, score1 = %s, score2 = %s, updated_at = %s"
-                    " WHERE name = %s",
-                    (new, score1, score2, now, old),
+                    f"UPDATE {self.table} SET name = %s, updated_at = %s WHERE name = %s",
+                    (new, now, old),
                 )
         except Exception as exc:
             if getattr(exc, "args", (None,))[0] == 1062:
