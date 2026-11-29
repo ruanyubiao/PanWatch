@@ -55,7 +55,7 @@ class AnalysisCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    #: 已保存条件的名字（= ``data/screen_presets/<名字>.json`` 的文件名）
+    #: 已保存条件的名字（条件库 ``screen_preset.name`` 的唯一键；2026-11-29 起只存库）
     preset: str = Field(min_length=1, max_length=64)
     #: 统计分析方法 id（``stat_v1`` / ``stat_v2``，见 ``fork_analysis.methods``）。
     #: 默认方法 1 = 既有的口径 v4；老客户端不传这个字段，行为不变。
