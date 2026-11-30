@@ -208,8 +208,14 @@ def main() -> int:
         return 2
 
     # 先把不合格的旧条件清掉（删前导出）。这一步放在前面：搜索空间越窄，预算越值钱。
+    # 只删「已经评过分且不合格」的：没评过分的（刚建的条件、打分中途失败）不动 ——
+    # 把「没有证据」当成「证据不利」删掉，等于一次打分失败就清空条件库。
     if args.prune:
-        bad = [row for row in rows if not preset_api.keepable(row)]
+        scored = [row for row in rows if row.get("score") is not None]
+        bad = [row for row in scored if not preset_api.keepable(row)]
+        skipped = [row for row in rows if row.get("score") is None]
+        if skipped:
+            print(f"跳过 {len(skipped)} 条未评分的（没证据不等于不合格）", flush=True)
         if bad:
             path = _backup(bad, "presets_pruned")
             print(f"不合格 {len(bad)} 条，已导出 {path}", flush=True)
