@@ -94,6 +94,8 @@ class MemoryPresetStore:
         return self._public(record)
 
     def set_score(self, name: str, score: float | None, *, prob: float | None = None,
+                  avg_win: float | None = None, avg_loss: float | None = None,
+                  expectancy: float | None = None, signals: int | None = None,
                   scored_at: datetime | None = None) -> dict[str, Any]:
         self._check()
         if name not in self.rows:
@@ -103,6 +105,10 @@ class MemoryPresetStore:
         record["score"] = None if score is None else round(float(score), 1)
         record["score_at"] = stamp if score is not None else None
         record["prob"] = None if prob is None else round(float(prob), 1)
+        record["avg_win"] = None if avg_win is None else round(float(avg_win), 2)
+        record["avg_loss"] = None if avg_loss is None else round(float(avg_loss), 2)
+        record["expectancy"] = None if expectancy is None else round(float(expectancy), 2)
+        record["signals"] = None if signals is None else int(signals)
         return self._public(record)
 
     def exists(self, name: str) -> bool:
@@ -118,4 +124,9 @@ class MemoryPresetStore:
             "request": copy.deepcopy(record["request"]),
             "score": record.get("score"),
             "score_at": record.get("score_at"),
+            "prob": record.get("prob"),
+            "avg_win": record.get("avg_win"),
+            "avg_loss": record.get("avg_loss"),
+            "expectancy": record.get("expectancy"),
+            "signals": record.get("signals"),
         }

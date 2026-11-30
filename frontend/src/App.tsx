@@ -158,7 +158,7 @@ function App() {
       .catch(() => {})
   }, [version])
 
-  // 数据分析完整报告：独立页面，不显示任何导航（用户 2026-10-22 第 7 条）
+  // 条件分析完整报告：独立页面，不显示任何导航（用户 2026-10-22 第 7 条）
   // fork：独立页面（完整报告 / 任务详情）不显示任何导航与返回（用户 2026-10-22 第 7 条、2026-11-05）
   const bareReport =
     location.pathname.startsWith('/analysis/report/') ||
@@ -358,7 +358,7 @@ function App() {
               <Route path="/portfolio" element={<StocksPage />} />
               {/* fork：分析页（A 股全市场行情表） */}
               <Route path="/analysis" element={<ForkAnalysisPage />} />
-              {/* fork：数据分析完整报告（弹窗里「查看完整报告」在新标签页打开） */}
+              {/* fork：条件分析完整报告（弹窗里「查看完整报告」在新标签页打开） */}
               <Route path="/analysis/report/:runId" element={<ForkAnalysisReportPage />} />
               {/* fork：任务详情独立页（历史任务点一行，在新窗口打开；无导航、无返回） */}
               <Route path="/analysis/task/:kind/:runId" element={<ForkAnalysisTaskPage />} />

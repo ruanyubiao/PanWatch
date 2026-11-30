@@ -136,10 +136,20 @@ def _canon(request) -> str:
 
 
 def _write_score(name: str, result: dict) -> None:
-    """把分数与胜率写回条件库（分数来自绝对分，胜率是持有到期为正的占比）。"""
+    """把分数与四个描述量写回条件库（都是百分数；缺的不编）。"""
     prob = result.get("win_rate")
-    preset_api.set_score(name, result["score"],
-                         None if prob is None else round(prob * 100, 1))
+    win = result.get("avg_win")
+    loss = result.get("avg_loss")
+    expect = result.get("expectancy")
+    preset_api.set_score(
+        name,
+        result["score"],
+        None if prob is None else round(float(prob) * 100, 1),
+        avg_win=None if win is None else round(float(win) * 100, 3),
+        avg_loss=None if loss is None else round(float(loss) * 100, 3),
+        expectancy=None if expect is None else round(float(expect) * 100, 3),
+        signals=result.get("signals"),
+    )
 
 
 def main() -> int:

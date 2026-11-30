@@ -59,7 +59,13 @@ import {
 } from '@/components/fork/ScreenStepButtons'
 import { ScreenConditionGroup, type ScreenTreeHandlers } from '@/components/fork/ScreenConditionGroup'
 import { screenStocks } from '@/lib/screen-api'
-import { SCREEN_PRESET_TEXTS_ZH, type ScreenPreset } from '@/lib/screen-presets'
+import {
+  SCREEN_PRESET_TEXTS_ZH,
+  listScoreJobs,
+  scorePreset,
+  type ScoreJob,
+  type ScreenPreset,
+} from '@/lib/screen-presets'
 
 /**
  * fork 专用：条件选股弹窗（需求规格 §5.2 / §5.3 / §5.4 / §6）。
@@ -294,6 +300,12 @@ function probText(prob?: number | null): string {
   return `${prob.toFixed(1)}%`
 }
 
+/** 平均盈利 / 平均亏损 / 期望：百分数两位小数（存储就是百分数，不再乘 100）。 */
+function pctText(value?: number | null): string {
+  if (value === null || value === undefined) return SCREEN_PRESET_TEXTS_ZH.scoreNone
+  return `${value.toFixed(2)}%`
+}
+
 /** `2026-11-06T10:00:05` → `2026-11-06 10:00`；认不出来就原样显示。 */
 function savedAtText(raw?: string | null): string {
   if (!raw) return SCREEN_PRESET_TEXTS_ZH.scoreNone
@@ -312,6 +324,7 @@ export function ScreenStocksDialog({
   onSelectPreset,
   onDeletePreset,
   onSavePreset,
+  onRefreshPresets,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -331,6 +344,8 @@ export function ScreenStocksDialog({
    * ``name`` 有值 = 覆盖这个已保存条件；``null`` = 还没保存过 → 页面弹「输入名字」。
    */
   onSavePreset?: (request: ScreenRequest, name: string | null) => void
+  /** 后台打分算完之后，页面据此重新拉一次条件列表（分数变了）。 */
+  onRefreshPresets?: () => void
 }) {
   const { toast } = useToast()
   const askConfirm = useConfirm()
@@ -353,6 +368,10 @@ export function ScreenStocksDialog({
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
   const contentRef = useRef<HTMLDivElement | null>(null)
+  /** 后台打分任务的本地快照（轮询 listScoreJobs）：用来显示「计算中」和防重复点击。 */
+  const [jobs, setJobs] = useState<Record<string, ScoreJob>>({})
+  /** 已经提示过「算完了」的名字，避免每次轮询都弹一遍 toast。 */
+  const doneNotified = useRef<Set<string>>(new Set())
 
   // 每次打开都按最新的 initialRequest 重置草稿（「修改条件」要把上次的请求原样带回）
   useEffect(() => {
@@ -379,6 +398,64 @@ export function ScreenStocksDialog({
   useEffect(() => {
     if (open) setTab('build')
   }, [open])
+
+  /**
+   * 「条件列表」里的打分任务轮询（用户 2026-11-30 第 3 条）。
+   *
+   * 打分是后台进程（一条全历史约 6 分钟），页面只负责：显示「计算中…」、
+   * 算完自动刷新列表、失败给一句原因。轮询只在列表 tab 打开时跑，关掉就停。
+   */
+  useEffect(() => {
+    if (!open || tab !== 'list') return
+    let alive = true
+    const tick = async () => {
+      try {
+        const next = await listScoreJobs()
+        if (!alive) return
+        setJobs(next)
+        const finished = Object.keys(next).filter(
+          name => next[name]?.state === 'done' && !doneNotified.current.has(name),
+        )
+        if (finished.length > 0) {
+          for (const name of finished) doneNotified.current.add(name)
+          toast(T.scoreDone, 'success')
+          onRefreshPresets?.()
+        }
+      } catch {
+        // 轮询失败不打扰用户：下一轮再试（任务本身在后台跑，不受页面影响）
+      }
+    }
+    void tick()
+    const timer = window.setInterval(() => void tick(), 4000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [open, tab, toast, onRefreshPresets])
+
+  /** 点「打分」：只排任务，不等结果。已经在算 / 有别的在算都会给一句人话。 */
+  const handleScore = useCallback(
+    async (name: string) => {
+      try {
+        const job = await scorePreset(name)
+        setJobs(current => ({ ...current, [name]: job }))
+        doneNotified.current.delete(name)
+        if (job.state === 'started') {
+          toast(T.scoreStarted(name), 'success')
+        } else if (job.state === 'running') {
+          toast(T.scoreRunning, 'info')
+        } else if (job.state === 'busy') {
+          toast(T.scoreBusy(String(job.name ?? '')), 'info')
+        } else if (job.state === 'failed') {
+          toast(T.scoreFailed(job.message ?? ''), 'error')
+        }
+      } catch (exc) {
+        const message = exc instanceof Error ? exc.message : String(exc)
+        toast(T.scoreFailed(message), 'error')
+      }
+    },
+    [toast],
+  )
 
   const request = useMemo(() => toRequest(form), [form])
   const liveIssues = useMemo(() => validateScreenRequest(request), [request])
@@ -887,14 +964,37 @@ export function ScreenStocksDialog({
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-normal">{T.listColName}</th>
-                    <th className="w-24 px-2 py-1.5 text-left font-normal">{T.listColScore}</th>
-                    <th className="w-20 px-2 py-1.5 text-left font-normal">{T.listColProb}</th>
+                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintProb}>
+                      {T.listColProb}
+                    </th>
+                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintWin}>
+                      {T.listColWin}
+                    </th>
+                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintLoss}>
+                      {T.listColLoss}
+                    </th>
+                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintExpect}>
+                      {T.listColExpect}
+                    </th>
+                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintScore}>
+                      {T.listColScore}
+                    </th>
+                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintSignals}>
+                      {T.listColSignals}
+                    </th>
                     <th className="w-40 px-2 py-1.5 text-left font-normal">{T.listColSavedAt}</th>
-                    <th className="w-32 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
+                    <th className="w-40 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {presets.map(preset => (
+                  {presets.map(preset => {
+                    const job = jobs[preset.name]
+                    // 'started' 是「刚排上」，'running' 是「正在算」，两个都要禁用按钮
+                    const running =
+                      job?.state === 'running' ||
+                      job?.state === 'started' ||
+                      Boolean(preset.in_progress)
+                    return (
                     <tr
                       key={preset.name}
                       data-fork-preset-row={preset.name}
@@ -906,16 +1006,49 @@ export function ScreenStocksDialog({
                       >
                         {preset.name}
                       </td>
-                      <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-score>
-                        {scoreText(preset.score)}
-                      </td>
-                      <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-prob>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-prob>
                         {probText(preset.prob)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-win>
+                        {pctText(preset.avg_win)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-loss>
+                        {pctText(preset.avg_loss)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-expect>
+                        {pctText(preset.expectancy)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-score>
+                        <span className={preset.keep ? 'text-foreground' : ''}>
+                          {scoreText(preset.score)}
+                        </span>
+                        {preset.score !== null && preset.score !== undefined && !preset.keep ? (
+                          <span
+                            className="ml-1 text-[10px] text-destructive"
+                            data-fork-preset-keep="fail"
+                            title={`不合格：需 p≥60%、n≥300、E>0（当前 p${probText(preset.prob)}、n ${preset.signals ?? '—'}、E ${pctText(preset.expectancy)}）`}
+                          >
+                            {T.keepFail}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-n>
+                        {preset.signals ?? SCREEN_PRESET_TEXTS_ZH.scoreNone}
                       </td>
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-savedat>
                         {savedAtText(preset.saved_at)}
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                        <button
+                          type="button"
+                          className="px-1 text-[11px] text-primary hover:underline disabled:opacity-40 disabled:no-underline"
+                          data-fork-preset-score-button={preset.name}
+                          disabled={running}
+                          title={running ? T.scoreRunning : T.hintScoreButton}
+                          onClick={() => void handleScore(preset.name)}
+                        >
+                          {running ? T.scoring : T.scoreButton}
+                        </button>
                         <button
                           type="button"
                           className="px-1 text-[11px] text-primary hover:underline"
@@ -943,7 +1076,8 @@ export function ScreenStocksDialog({
                         </button>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               </table>
               {presets.length === 0 ? (

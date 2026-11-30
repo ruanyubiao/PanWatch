@@ -3,7 +3,7 @@
  *
  * 后端：``/api/stocks/infer/*``（``src/modules/market/api/fork_infer.py``）。
  *
- * 和「数据分析」的区别：数据分析是「这一个条件好不好」，条件推理是
+ * 和「条件分析」的区别：条件分析是「这一个条件好不好」，条件推理是
  * 「这个条件改哪里会更好」—— 一个任务 = 训练段（搜索）+ 验证段（验算）。
  */
 import { fetchAPI } from '@panwatch/api'

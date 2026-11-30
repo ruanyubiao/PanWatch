@@ -391,27 +391,27 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
 
 
 def describe(result: dict[str, Any]) -> str:
-    """一行摘要，给 CLI 与日志用：E×10 分数 + p / W / L 三个描述量。"""
+    """一行摘要，给 CLI 与日志用：E×10 分数 + p / W / L 三个描述量。
+
+    用户 2026-11-30：**不要随机列、不要和随机对比**，所以这里不再打印基准胜率
+    （``win_base`` 仍然算出来放在返回值里，只是不进摘要、不进界面）。
+    """
     score = result.get("score")
     score_text = "—" if score is None else f"{score:.1f}"
     win = result.get("win_rate")
-    base = result.get("win_base")
     if win is None:
         win_text = "—"
     else:
-        win_text = f"{win * 100:.1f}%"
-        if base is not None:
-            win_text += f"（随机 {base * 100:.1f}%）"
-        win_text += f" n={result.get('resolved', 0)}"
+        win_text = f"{win * 100:.1f}% n={result.get('resolved', 0)}"
     win_avg = result.get("avg_win")
     loss_avg = result.get("avg_loss")
     win_avg_text = "—" if win_avg is None else f"{win_avg * 100:.2f}%"
     loss_avg_text = "—" if loss_avg is None else f"{loss_avg * 100:.2f}%"
-    t_value = result.get("t")
-    t_text = "—" if t_value is None else f"{t_value:.2f}"
+    expect = result.get("expectancy")
+    expect_text = "—" if expect is None else f"{expect * 100:.2f}%"
     return (f"分数 {score_text}、胜率 {win_text}、平均盈利 {win_avg_text}、"
-            f"平均亏损 {loss_avg_text}（参考：t {t_text}；"
-            f"信号 {result.get('signals', 0)}，命中 {result.get('days_hit', 0)}"
+            f"平均亏损 {loss_avg_text}、期望 {expect_text}"
+            f"（信号 {result.get('signals', 0)}，命中 {result.get('days_hit', 0)}"
             f"/{result.get('days', 0)} 天）")
 
 

@@ -389,7 +389,7 @@ describe('条件选股弹窗', () => {
     ).toBeTruthy()
   })
 
-  it('L1c 第二个 tab 是「条件列表」：表格有名字 / 分数 / 创建时间 / 操作', async () => {
+  it('L1c 第二个 tab 是「条件列表」：表格有名字 / p / W / L / E / 分数 / n / 创建时间 / 操作', async () => {
     renderDialog({
       presets: [
         {
@@ -413,7 +413,10 @@ describe('条件选股弹窗', () => {
     const table = document.querySelector('[data-fork-preset-table]') as HTMLElement
     expect(table).not.toBeNull()
     const headers = [...table.querySelectorAll('th')].map(th => th.textContent)
-    expect(headers).toEqual(['名字', '分数', '创建时间', '操作'])
+    // 2026-11-30：列出 p / W / L / E / 分数 / n 六列（中文表头），分数在期望值后面
+    expect(headers).toEqual([
+      '名字', '胜率', '平均盈利 W', '平均亏损 L', '期望 E', '分数', '样本 n', '创建时间', '操作',
+    ])
 
     const rows = table.querySelectorAll('[data-fork-preset-row]')
     expect(rows).toHaveLength(2)

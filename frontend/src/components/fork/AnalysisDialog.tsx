@@ -1,5 +1,5 @@
 /**
- * 「数据分析」弹窗（两个 tab：创建任务 / 历史任务）。
+ * 「条件分析」弹窗（两个 tab：创建任务 / 历史任务）。
  *
  * 创建任务 tab 里是「上下两块」而不是互斥的两个页面（用户 2026-11-04）：
  *   上面：最近一次任务的面板（进行中 → 进度与停止；已结束 → 结果）
@@ -60,10 +60,10 @@ import {
 } from '@/lib/infer-api'
 
 export const ANALYSIS_DIALOG_TEXTS_ZH = {
-  button: '数据分析',
-  title: '数据分析',
+  button: '条件分析',
+  title: '条件分析',
   description: '用一个选股条件回测历史，给出一个评分（60 分 = 能和随机买入拉开差距、可以拿去用）。',
-  createTitle: '创建数据分析任务',
+  createTitle: '创建条件分析任务',
   createHint: '选条件、区间和验证天数就能跑；市场由条件自己决定，任务在后台跑，可以关掉页面。',
   preset: '选股条件',
   presetPlaceholder: '选择一个选股条件',

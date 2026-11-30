@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..api import fork_market
-from ..fork_screen import presets
+from ..fork_screen import presets, score_jobs
 from ..fork_screen.evaluator import (
     ScreenEvalError,
     ScreenRuleInvalid,
@@ -124,14 +124,52 @@ def _check_request(payload: ScreenRequest) -> None:
 
 @router.get("/screen/presets")
 def list_screen_presets() -> dict[str, Any]:
-    """全部已保存条件（新的在前）。空库返回空列表，不是错误。"""
+    """全部已保存条件（新的在前）。空库返回空列表，不是错误。
+
+    每条顺带给出 ``keep``（是否满足 p≥60 / n≥300 / E>0 三条门槛）与
+    ``in_progress``（这条是不是正在后台打分），列表页据此显示「合格 / 不合格」，
+    不用前端再算一遍门槛、也不会把门槛抄成两份。
+    """
     try:
-        return {"items": presets.list_all()}
+        items = presets.list_all()
     except presets.PresetStorageError as exc:
         logger.exception("读取条件列表失败：%s", exc)
         raise _bad(
             status=503, code="screen_preset_store_unavailable", message=str(exc)
         ) from exc
+    jobs = (score_jobs.status().get("jobs") or {})
+    for item in items:
+        name = str(item.get("name") or "")
+        item["keep"] = presets.keepable(item)
+        item["in_progress"] = bool((jobs.get(name) or {}).get("state") == "running")
+    return {
+        "items": items,
+        "thresholds": {
+            "prob_min": presets.KEEP_PROB_MIN,
+            "signals_min": presets.KEEP_SIGNALS_MIN,
+            "expectancy_min": presets.KEEP_EXPECTANCY_MIN,
+        },
+    }
+
+
+@router.post("/screen/presets/{name}/score")
+def score_screen_preset(name: str) -> dict[str, Any]:
+    """给一条条件排一次打分（后台跑，立刻返回）。
+
+    同一条已经在算 → 200 + ``state=running``（不重复起进程）；
+    已有别的条件在算 → 200 + ``state=busy``，都带一句人话说明，前端直接显示。
+    """
+    try:
+        presets.load(name)
+    except presets.PresetError as exc:
+        raise _bad(status=404, code="screen_preset_not_found", message=str(exc)) from exc
+    return score_jobs.start(name)
+
+
+@router.get("/screen/presets/score-jobs")
+def list_score_jobs() -> dict[str, Any]:
+    """所有打分任务的状态（页面轮询它，一次拿全）。"""
+    return score_jobs.status()
 
 
 @router.post("/screen/presets")
