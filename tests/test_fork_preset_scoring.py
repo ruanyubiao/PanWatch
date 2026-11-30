@@ -155,8 +155,8 @@ def test_t值样本不足返回None():
 # --------------------------------------------------------------------------- #
 # 基准与分数
 # --------------------------------------------------------------------------- #
-def test_分数是绝对涨幅而不是超额():
-    # 无条件（全池）时命中就等于全池：超额为 0，但绝对分是池子本身的涨幅
+def test_分数是期望值而不是最高价涨幅():
+    # 无条件（全池）时命中就等于全池：分数只看「每笔平均拿到多少」，不看摸到过多高
     stocks = [make_stock(f"sh6001{index:02d}", step=0.01) for index in range(6)]
     dataset = make_dataset(stocks)
     days = scoring.usable_days(dataset)
@@ -165,10 +165,11 @@ def test_分数是绝对涨幅而不是超额():
     assert result["signals"] > 0
     # 超额被抹平
     assert abs(result["excess"]) < 1e-3
-    # 但分数不是 0：它等于池子平均涨幅 × 1000
-    assert result["score"] is not None and result["score"] > 50
     assert result["score"] == result["score_abs"]
-    assert abs(result["score"] - result["mean_pool"] * scoring.SCALE) < 1.0
+    # 分数 = E × 1000，不是「20 日最高价均值 × 1000」
+    assert abs(result["score"] - result["expectancy"] * scoring.SCALE) <= 0.06
+    if result["avg_loss"] is not None:
+        assert -result["avg_loss"] <= result["expectancy"] <= result["avg_win"]
 
 
 def test_没有基准也能出分():
@@ -178,6 +179,9 @@ def test_没有基准也能出分():
     result = scoring.score_request(make_request(wide_rule()), dataset, None, days)
     assert result["signals"] > 0
     assert result["score"] is not None and result["score"] > 0
+    # E×10 口径不依赖基准：p/W/L/E 四个数照样齐
+    assert result["expectancy"] is not None
+    assert result["win_rate"] is not None
     # 参考字段在没基准时留空，不编造
     assert result["excess"] is None
     assert result["t"] is None
@@ -245,9 +249,11 @@ def test_胜率按持有到期收盘算_冲高回落算负():
 
     result = scoring.score_request(request, dataset, None, days)
 
-    assert result["score"] > 0, "窗口内确实摸到过更高的价"
+    # 旧口径（20 日最高价）这里给的是正分；新口径只认到期收益，所以必须是负分
+    assert result["score"] < 0, "持有到期是亏的，E 必须是负分"
     assert result["win_rate"] == 0.0, "持有到期是亏的，不能算命中"
     assert result["wins"] == 0
+    assert result["avg_win"] is None and result["avg_loss"] > 0
     assert result["resolved"] == result["signals"]
 
 
@@ -261,6 +267,11 @@ def test_一路上涨时胜率是满的且分母等于命中数():
 
     assert result["win_rate"] == 1.0
     assert result["resolved"] == result["signals"] == len(days)
+    # 全胜：没有亏损样本，E 退化成平均盈利，不给 L 编一个 0
+    assert result["avg_loss"] is None
+    assert result["avg_win"] is not None and result["avg_win"] > 0
+    assert abs(result["expectancy"] - result["avg_win"]) < 1e-9
+    assert result["score"] > 0
 
 
 def test_全池胜率逐日给出且被用作对照基准():
@@ -285,6 +296,23 @@ def test_没有全池胜率时该字段为空而不是0():
     result = scoring.score_request(make_request(wide_rule()), dataset, None, days)
     assert result["win_base"] is None
     assert result["win_rate"] is not None
+
+
+def test_期望值等于四个数拼出来且是唯一分数来源():
+    """E = p×W − (1−p)×L：四个数互相咬死，不能各说各话。"""
+    up = make_stock("sh600001", step=0.02)
+    down = make_stock("sh600002", step=-0.01)
+    dataset = make_dataset([up, down])
+    days = scoring.usable_days(dataset)
+    result = scoring.score_request(make_request(wide_rule()), dataset, None, days)
+
+    p = result["win_rate"]
+    win = result["avg_win"]
+    loss = result["avg_loss"]
+    assert p is not None and win is not None and loss is not None
+    rebuilt = p * win - (1 - p) * loss
+    assert abs(result["expectancy"] - rebuilt) < 1e-9, "E 必须能由 p/W/L 复算出来"
+    assert abs(result["score"] - rebuilt * scoring.SCALE) <= 0.06
 
 
 def test_胜率区间随样本变窄且包住点估计():
