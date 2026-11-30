@@ -37,6 +37,11 @@ JOB_TIMEOUT_SEC = 60 * 60
 
 _LOCK = threading.Lock()
 
+#: 本进程起的子进程（pid → Popen）。只为两件事：**回收僵尸**、判断是否真的退出。
+#: 不回收的话子进程会变成 <defunct>，``os.kill(pid, 0)`` 仍然成功，任务会一直显示
+#: 「计算中」直到 1 小时超时（2026-11-30 云端实测踩到）。
+_CHILDREN: dict[int, subprocess.Popen] = {}
+
 
 def _data_dir() -> Path:
     return Path(os.environ.get("DATA_DIR") or "/opt/PanWatch/data")
@@ -76,6 +81,32 @@ def _write_state(state: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
+def _is_zombie(pid: int) -> bool:
+    """/proc/<pid>/stat 的第 3 个字段是状态，``Z`` = 已退出但没被回收。"""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    try:
+        return raw.rsplit(")", 1)[1].split()[0] == "Z"
+    except (IndexError, ValueError):
+        return False
+
+
+def _reap(pid: int) -> None:
+    """回收本进程的子进程（不是自己的子进程会抛 ChildProcessError，忽略即可）。"""
+    child = _CHILDREN.get(pid)
+    if child is not None:
+        try:
+            child.poll()
+        except Exception:  # pragma: no cover - 回收失败不该影响状态查询
+            pass
+    try:
+        os.waitpid(pid, os.WNOHANG)
+    except (ChildProcessError, OSError):
+        pass
+
+
 def _pid_alive(pid: Any) -> bool:
     try:
         value = int(pid)
@@ -91,7 +122,8 @@ def _pid_alive(pid: Any) -> bool:
         return True
     except OSError:
         return False
-    return True
+    # 僵尸进程也能通过 kill(0)：必须看 /proc 才能判「其实已经跑完了」
+    return not _is_zombie(value)
 
 
 def _sweep(state: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +137,8 @@ def _sweep(state: dict[str, Any]) -> dict[str, Any]:
     for name, job in list(jobs.items()):
         if job.get("state") != "running":
             continue
+        if job.get("pid"):
+            _reap(int(job["pid"]))
         started = job.get("started_ts") or 0
         expired = started and (time.time() - float(started)) > JOB_TIMEOUT_SEC
         if not expired and _pid_alive(job.get("pid")):
@@ -160,6 +194,7 @@ def _spawn(name: str) -> int:
         start_new_session=True,
     )
     log.close()
+    _CHILDREN[proc.pid] = proc
     return proc.pid
 
 
