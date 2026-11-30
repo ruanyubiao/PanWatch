@@ -53,6 +53,8 @@ STATE_FILE = os.path.join(DATA_DIR, ".scheduler.json")
 LOG_FILE = os.path.join(DATA_DIR, "scheduler.log")
 CRED_FILE = os.path.join(ROOT, "data", ".agent_api.json")
 LOCK_FILE = "/tmp/infer_scheduler.lock"
+#: 停用开关：存在就拒绝开新轮（老口径搜索已被每日变异取代）
+DISABLE_FLAG = "/opt/PanWatch/data/.infer_search_disabled"
 
 #: 搜索区间（用户定的两段数据集）
 TRAIN_START = "2024-01-01"
@@ -1176,6 +1178,15 @@ def cmd_main() -> int:
     st.set_defaults(func=cmd_start)
 
     args = ap.parse_args()
+    # 2026-11-30：条件评分/条件库已经换成「p/W/L/E + 三条门槛 + 每日变异」那套，
+    # 老的两段分（score1/score2）搜索会往同一个库里写口径不同的条件、还会把已评分的
+    # 条件改名（`r11301329` → `r11301329_481_443`），直接把正在跑的评分脚本打断
+    # （实测 PresetNotFound 让 12 条打分在最后一条炸掉）。
+    # 所以留一个显式开关：开关文件在，就不许开新轮；doctor/plan/prune 仍然可用。
+    if args.cmd in {"tick", "start", "resume"} and os.path.exists(DISABLE_FLAG):
+        _log(f"skip {args.cmd}: 搜索已停用（{DISABLE_FLAG} 存在）")
+        print(f"disabled: {DISABLE_FLAG}")
+        return 0
     try:
         return args.func(args)
     except urllib.error.URLError as exc:
