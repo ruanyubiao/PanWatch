@@ -960,7 +960,7 @@ export function ScreenStocksDialog({
               </span>
             </div>
             <div className="mt-2 max-h-[46vh] overflow-auto scrollbar rounded-md border border-border/60">
-              <table className="w-full border-collapse text-[12px]" data-fork-preset-table>
+              <table className="w-full min-w-[880px] border-collapse text-[12px]" data-fork-preset-table>
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-normal">{T.listColName}</th>
@@ -1001,8 +1001,8 @@ export function ScreenStocksDialog({
                       className="border-t border-border/40 hover:bg-accent/20"
                     >
                       <td
-                        className="px-2 py-1.5 text-foreground"
-                        title={formatRule(preset.request.rule, preset.request.trading_days)}
+                        className="max-w-[140px] truncate whitespace-nowrap px-2 py-1.5 text-foreground"
+                        title={preset.name}
                       >
                         {preset.name}
                       </td>
@@ -1018,7 +1018,7 @@ export function ScreenStocksDialog({
                       <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-expect>
                         {pctText(preset.expectancy)}
                       </td>
-                      <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-score>
+                      <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-score>
                         <span className={preset.keep ? 'text-foreground' : ''}>
                           {scoreText(preset.score)}
                         </span>
