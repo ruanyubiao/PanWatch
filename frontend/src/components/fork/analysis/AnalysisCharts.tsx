@@ -56,7 +56,7 @@ export function BarPairChart({
   width?: number
   /** 顶部留白给图例 */
   unit?: string
-  /** false = 不画对照组（用户第 6 条：数据分析界面不显示随机对照） */
+  /** false = 不画对照组（用户第 6 条：条件分析界面不显示随机对照） */
   showControl?: boolean
 }) {
   const margin = { left: 38, right: 12, top: 26, bottom: 28 }

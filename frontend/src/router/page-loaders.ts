@@ -4,7 +4,7 @@ export const pageLoaders = {
   login: () => import('@/pages/Login'),
   // fork：分析页 —— A 股全市场行情表（读本机 MySQL），挂在 /analysis
   forkAnalysis: () => import('@/pages/ForkAnalysis'),
-  // fork：数据分析完整报告（/analysis/report/:runId，弹窗里「查看完整报告」开在新标签页）
+  // fork：条件分析完整报告（/analysis/report/:runId，弹窗里「查看完整报告」开在新标签页）
   forkAnalysisReport: () => import('@/pages/ForkAnalysisReport'),
   // fork：任务详情独立页（/analysis/task/:kind/:runId，历史任务点一行开在新窗口）
   forkAnalysisTask: () => import('@/pages/ForkAnalysisTask'),

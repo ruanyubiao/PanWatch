@@ -317,7 +317,7 @@ describe('AnalysisDialog', () => {
 
   it('未开始：显示创建表单、预估交易日与创建按钮', async () => {
     renderDialog()
-    expect(await screen.findByText('创建数据分析任务')).toBeTruthy()
+    expect(await screen.findByText('创建条件分析任务')).toBeTruthy()
     expect(document.querySelector('[data-fork-analysis-preset]')).toBeTruthy()
     await waitFor(() => expect(document.querySelector('[data-fork-analysis-estimate]')?.textContent).toContain('1650'))
     expect(document.querySelector('[data-fork-analysis-create-button]')).toBeTruthy()
@@ -327,7 +327,7 @@ describe('AnalysisDialog', () => {
     mocks.create.mockResolvedValue(runMeta())
     renderDialog()
     const user = userEvent.setup()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     // 用户 2026-11-04 第 1 条：市场由条件自己指定，表单不再选
     expect(screen.queryByRole('button', { name: '上证' })).toBeNull()
     expect(screen.queryByRole('switch', { name: '包含 ST / *ST' })).toBeNull()
@@ -438,7 +438,7 @@ describe('AnalysisDialog', () => {
 
   it('结束日期在开始日期下面一行，验证天数在再下一行，默认 30', async () => {
     renderDialog()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     const start = document.querySelector('[data-fork-analysis-start]') as HTMLElement
     const end = document.querySelector('[data-fork-analysis-end]') as HTMLElement
     const days = document.querySelector('[data-fork-analysis-validate-days]') as HTMLInputElement
@@ -601,7 +601,7 @@ describe('AnalysisDialog', () => {
 
   it('选股条件还在、统计方法下拉已删除（只剩一套方法）', async () => {
     renderDialog()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     const body = document.body.textContent ?? ''
     expect(body).toContain('选股条件')
     expect(body).not.toContain('已保存条件')
@@ -611,7 +611,7 @@ describe('AnalysisDialog', () => {
 
   it('两行时间：分析开始 / 分析结束，顺序与默认值正确，下面紧跟验证天数', async () => {
     renderDialog()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     const start = document.querySelector('[data-fork-analysis-start]') as HTMLElement
     const end = document.querySelector('[data-fork-analysis-end]') as HTMLElement
     const days = document.querySelector('[data-fork-analysis-validate-days]') as HTMLInputElement
@@ -628,7 +628,7 @@ describe('AnalysisDialog', () => {
   it('条件推理：不勾选时次数不可编辑，勾选后能改，默认 100 次', async () => {
     renderDialog()
     const user = userEvent.setup()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     const enable = document.querySelector('[data-fork-analysis-infer-enabled]') as HTMLInputElement
     const iterations = document.querySelector('[data-fork-analysis-infer-iterations]') as HTMLInputElement
     expect(enable.checked).toBe(false)
@@ -660,7 +660,7 @@ describe('AnalysisDialog', () => {
     })
     renderDialog()
     const user = userEvent.setup()
-    await screen.findByText('创建数据分析任务')
+    await screen.findByText('创建条件分析任务')
     await user.click(document.querySelector('[data-fork-analysis-infer-enabled]') as HTMLElement)
     // 切分点是预览接口给的（7:3），拿到之后创建按钮才可点
     await waitFor(() => expect(document.querySelector('[data-fork-analysis-infer-split]')).toBeTruthy())
@@ -764,7 +764,7 @@ describe('AnalysisDialog', () => {
  * 顺序被改会立刻在这里红。
  */
 describe('分析页工具栏顺序', () => {
-  it('数据分析按钮排在条件选股之前', async () => {
+  it('条件选股按钮排在条件分析之前（2026-11-30 改口）', async () => {
     const { readFileSync } = await import('node:fs')
     // jsdom 环境里 import.meta.url 不是 file: 协议，所以按 vitest 的工作目录（frontend/）取
     const source = readFileSync(`${process.cwd()}/src/pages/ForkAnalysis.tsx`, 'utf-8')
@@ -772,6 +772,6 @@ describe('分析页工具栏顺序', () => {
     const screenIndex = source.indexOf('data-tour="screen-stocks"')
     expect(analysisIndex).toBeGreaterThan(-1)
     expect(screenIndex).toBeGreaterThan(-1)
-    expect(analysisIndex).toBeLessThan(screenIndex)
+    expect(screenIndex).toBeLessThan(analysisIndex)
   })
 })

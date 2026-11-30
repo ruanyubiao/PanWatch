@@ -27,6 +27,33 @@ logger = logging.getLogger(__name__)
 #: （``xg-999-778`` 就是 10 个字符），原来的 10 位放不下「基础名 + 评分」。
 NAME_MAX_LEN = 32
 
+#: 保留一条条件的三条硬门槛（用户 2026-11-30 定稿）：三条同时满足才算合格。
+#: 只有一个分数不够 —— 胜率 62% 但亏多赢少的条件期望是负的，必须一起看。
+KEEP_PROB_MIN = 60.0
+KEEP_SIGNALS_MIN = 300
+KEEP_EXPECTANCY_MIN = 0.0
+
+
+def keepable(record: dict[str, Any]) -> bool:
+    """这条条件是否满足「p ≥ 60%、n ≥ 300、E > 0」三条门槛。
+
+    任一字段为 ``None``（还没评分）都判不合格 —— 没有证据的条件不该留在库里，
+    也不该被当成「暂时合格」。
+    """
+    try:
+        prob = record.get("prob")
+        signals = record.get("signals")
+        expect = record.get("expectancy")
+        if prob is None or signals is None or expect is None:
+            return False
+        return (
+            float(prob) >= KEEP_PROB_MIN
+            and int(signals) >= KEEP_SIGNALS_MIN
+            and float(expect) > KEEP_EXPECTANCY_MIN
+        )
+    except (TypeError, ValueError):
+        return False
+
 #: 名字里不允许出现的字符。数据库列本身不怕这些，但条件名还是分析任务目录名，
 #: 所以照旧拦（防止 ``..`` 之类跑出 data 目录）。
 _FORBIDDEN_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -137,14 +164,16 @@ def save(
     return record
 
 
-def set_score(name: str, score: float | None, prob: float | None = None) -> dict[str, Any]:
-    """只写分数与胜率，不改条件内容、不改名字（评分脚本和每日重打分走这里）。
+def set_score(name: str, score: float | None, prob: float | None = None, **metrics: Any) -> dict[str, Any]:
+    """只写分数与四个描述量，不改条件内容、不改名字（评分脚本和每日重打分走这里）。
 
-    ``prob`` 是胜率百分数（60.0 表示 60% 的命中持有到期为正）。
+    ``prob`` 是胜率百分数（60.0 表示 60% 的命中持有到期为正）；``metrics`` 里可以带
+    ``avg_win / avg_loss / expectancy``（都是百分数）与 ``signals``（命中样本数），
+    缺哪个就写 NULL —— 没算出来的数不编。
     """
     safe = normalize_name(name)
     try:
-        record = get_store().set_score(safe, score, prob=prob)
+        record = get_store().set_score(safe, score, prob=prob, **metrics)
     except preset_store.StoreError as exc:
         raise _wrap("写入分数")(exc) from exc
     logger.info("条件评分：%s = %s 分 / 胜率 %s%%", safe, score, prob)

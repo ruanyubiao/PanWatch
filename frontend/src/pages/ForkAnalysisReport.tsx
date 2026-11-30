@@ -1,5 +1,5 @@
 /**
- * 数据分析完整报告（独立页面，弹窗右上角的「查看完整报告」在新标签页打开它）。
+ * 条件分析完整报告（独立页面，弹窗右上角的「查看完整报告」在新标签页打开它）。
  *
  * 为什么单独一页：全市场的个股排行 + 五张图 + 六周期明细挤在弹窗里要横向滚动，
  * 而用户要的是「数据多、图大的时候开到新页面」。弹窗只留结论卡 + 排行前 10。
@@ -30,7 +30,7 @@ import { AnalysisEvaluation, AnalysisLeaderboardDialog } from '@/components/fork
 import { AnalysisMethodResult } from '@/components/fork/analysis/AnalysisMethodResult'
 
 export const ANALYSIS_REPORT_PAGE_TEXTS_ZH = {
-  title: '数据分析报告',
+  title: '条件分析报告',
   loading: '正在读取报告…',
   loadFailed: (message: string) => `读取报告失败：${message}`,
   refresh: '刷新',

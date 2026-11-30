@@ -59,6 +59,10 @@ CREATE TABLE IF NOT EXISTS {table} (
   score DECIMAL(6,1) DEFAULT NULL,
   score_at DATETIME DEFAULT NULL,
   prob DECIMAL(6,1) DEFAULT NULL,
+  avg_win DECIMAL(8,3) DEFAULT NULL,
+  avg_loss DECIMAL(8,3) DEFAULT NULL,
+  expct DECIMAL(8,3) DEFAULT NULL,
+  n_signals INT DEFAULT NULL,
   saved_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
@@ -151,6 +155,8 @@ class PresetStore(Protocol):
     ) -> dict[str, Any]: ...
 
     def set_score(self, name: str, score: float | None, *, prob: float | None = None,
+                  avg_win: float | None = None, avg_loss: float | None = None,
+                  expectancy: float | None = None, signals: int | None = None,
                   scored_at: datetime | None = None) -> dict[str, Any]: ...
 
     def load(self, name: str) -> dict[str, Any]: ...
@@ -219,6 +225,16 @@ class MysqlPresetStore:
                 cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN score_at DATETIME DEFAULT NULL")
             if "prob" not in columns:
                 cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN prob DECIMAL(6,1) DEFAULT NULL")
+            # 2026-11-30：条件评分改为「p / W / L / E / n」四个数 + 分数，
+            # 四个数都要能直接在列表里看到，所以都要落库（不再是只存一个分）。
+            for column, ddl in (
+                ("avg_win", "DECIMAL(8,3) DEFAULT NULL"),
+                ("avg_loss", "DECIMAL(8,3) DEFAULT NULL"),
+                ("expct", "DECIMAL(8,3) DEFAULT NULL"),
+                ("n_signals", "INT DEFAULT NULL"),
+            ):
+                if column not in columns:
+                    cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN {column} {ddl}")
             for legacy in ("score1", "score2"):
                 if legacy in columns:
                     cursor.execute(f"ALTER TABLE {self.table} DROP COLUMN {legacy}")
@@ -251,6 +267,20 @@ class MysqlPresetStore:
             prob = None if raw_prob is None else round(float(raw_prob), 1)
         except (TypeError, ValueError):
             prob = None
+
+        def _pct(key: str) -> float | None:
+            """百分数三列（平均盈利 / 平均亏损 / 期望值）都是百分数，保留 2 位。"""
+            raw = row.get(key)
+            try:
+                return None if raw is None else round(float(raw), 2)
+            except (TypeError, ValueError):
+                return None
+
+        raw_n = row.get("n_signals")
+        try:
+            signals = None if raw_n is None else int(raw_n)
+        except (TypeError, ValueError):
+            signals = None
         return {
             "name": row.get("name"),
             "saved_at": saved_at,
@@ -258,6 +288,10 @@ class MysqlPresetStore:
             "score": score,
             "score_at": score_at,
             "prob": prob,
+            "avg_win": _pct("avg_win"),
+            "avg_loss": _pct("avg_loss"),
+            "expectancy": _pct("expct"),
+            "signals": signals,
         }
 
     # ------------------------------------------------------------ CRUD
@@ -287,6 +321,9 @@ class MysqlPresetStore:
             sql += (
                 " ON DUPLICATE KEY UPDATE request = VALUES(request), note = VALUES(note),"
                 " score = VALUES(score), score_at = VALUES(score_at),"
+                # 规则变了，四个描述量一起作废：留着旧 p/W/L 比留空更误导。
+                " prob = NULL, avg_win = NULL, avg_loss = NULL,"
+                " expct = NULL, n_signals = NULL,"
                 " saved_at = VALUES(saved_at), updated_at = VALUES(updated_at)"
             )
         try:
@@ -306,18 +343,32 @@ class MysqlPresetStore:
 
     def set_score(
         self, name: str, score: float | None, *, prob: float | None = None,
+        avg_win: float | None = None, avg_loss: float | None = None,
+        expectancy: float | None = None, signals: int | None = None,
         scored_at: datetime | None = None
     ) -> dict[str, Any]:
-        """只更新分数与胜率（条件内容不动）。评分脚本与每日重打分走这里，不再改名。"""
+        """只更新分数与四个描述量（条件内容不动）。评分脚本与每日重打分走这里，不再改名。
+
+        ``prob / avg_win / avg_loss / expectancy`` 都是百分数（``60.0`` = 60%），
+        ``signals`` 是命中样本数。全部可以为 ``None``（没算出来就不写假数字）。
+        """
         self.ensure_schema()
         stamp = (scored_at or datetime.now()).replace(microsecond=0)
+
+        def _num(value: float | None, digits: int) -> float | None:
+            return None if value is None else round(float(value), digits)
+
         try:
             with self._connect() as conn, conn.cursor() as cursor:
                 affected = cursor.execute(
                     f"UPDATE {self.table} SET score = %s, score_at = %s, prob = %s,"
+                    " avg_win = %s, avg_loss = %s, expct = %s, n_signals = %s,"
                     " updated_at = %s WHERE name = %s",
                     (score, stamp if score is not None else None,
-                     None if prob is None else round(float(prob), 1), stamp, name),
+                     _num(prob, 1), _num(avg_win, 3), _num(avg_loss, 3),
+                     _num(expectancy, 3),
+                     None if signals is None else int(signals),
+                     stamp, name),
                 )
         except Exception as exc:
             raise StoreError(f"写入分数失败：{exc}") from exc
@@ -329,7 +380,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at, prob FROM {self.table} WHERE name = %s",
+                f"SELECT name, request, saved_at, score, score_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table} WHERE name = %s",
                 (name,),
             )
             row = cursor.fetchone()
@@ -341,7 +392,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at, prob FROM {self.table}"
+                f"SELECT name, request, saved_at, score, score_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table}"
                 " ORDER BY saved_at DESC, name DESC"
             )
             rows = cursor.fetchall() or []

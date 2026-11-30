@@ -1,0 +1,162 @@
+/**
+ * 条件列表：p / W / L / E / 分数 / n 六列，以及「打分」按钮（用户 2026-11-30 第 3 条）。
+ *
+ * 钉住三件事：
+ * - 六列表头是中文，顺序是 p → W → L → E → 分数 → n；
+ * - 点「打分」只排一次任务，按钮变成「计算中…」并禁用 —— 再点也不会重复计算；
+ * - 已经在算的条件（后端 ``in_progress``）打开就是禁用态，不用先点一次才知道。
+ */
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ScreenStocksDialog } from '../ScreenStocksDialog'
+
+const scorePreset = vi.fn()
+const listScoreJobs = vi.fn(async () => ({}))
+const toast = vi.fn()
+
+vi.mock('@/lib/screen-presets', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/screen-presets')>('@/lib/screen-presets')
+  return {
+    ...actual,
+    scorePreset: (...args: unknown[]) => scorePreset(...args),
+    listScoreJobs: () => listScoreJobs(),
+  }
+})
+
+vi.mock('@panwatch/base-ui/components/ui/toast', () => ({
+  useToast: () => ({ toast }),
+}))
+
+vi.mock('@panwatch/base-ui/components/ui/confirm-dialog', () => ({
+  useConfirm: () => async () => true,
+}))
+
+const REQUEST = {
+  trading_days: 30,
+  markets: ['sh', 'sz'],
+  include_st: false,
+  market_cap: { min_yi: 0, max_yi: 0 },
+  rule: {
+    type: 'group' as const,
+    id: 'g',
+    operator: 'AND' as const,
+    children: [
+      { type: 'condition' as const, id: 'c1', name: 'consecutive_bullish', params: { start: 1, days: 4 } },
+    ],
+  },
+}
+
+function preset(over: Record<string, unknown> = {}) {
+  return {
+    name: 'p11040240',
+    saved_at: '2026-11-30T12:00:00',
+    request: REQUEST,
+    score: 285.3,
+    score_at: '2026-11-30T12:00:00',
+    prob: 88.5,
+    avg_win: 33.31,
+    avg_loss: 8.38,
+    expectancy: 28.53,
+    signals: 636,
+    keep: true,
+    in_progress: false,
+    ...over,
+  } as never
+}
+
+function renderDialog(presets: unknown[], onRefreshPresets = vi.fn()) {
+  return render(
+    <ScreenStocksDialog
+      open
+      onOpenChange={() => {}}
+      asof="2026-11-28"
+      presets={presets as never}
+      onResult={() => {}}
+      onRefreshPresets={onRefreshPresets}
+    />,
+  )
+}
+
+async function openList() {
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('tab', { name: /条件列表/ }))
+  await screen.findByText('平均盈利 W')
+}
+
+describe('条件列表的打分列与打勾按钮', () => {
+  beforeEach(() => {
+    scorePreset.mockReset()
+    toast.mockReset()
+    listScoreJobs.mockResolvedValue({})
+  })
+
+  it('六列表头是中文且按 p → W → L → E → 分数 → n 排列', async () => {
+    renderDialog([preset()])
+    await openList()
+    const headers = screen.getAllByRole('columnheader').map(node => node.textContent)
+    const wanted = ['胜率', '平均盈利 W', '平均亏损 L', '期望 E', '分数', '样本 n']
+    for (const label of wanted) {
+      expect(headers.some(text => (text ?? '').includes(label))).toBe(true)
+    }
+    const indexOf = (label: string) =>
+      headers.findIndex(text => (text ?? '').includes(label))
+    expect(indexOf('胜率')).toBeLessThan(indexOf('平均盈利 W'))
+    expect(indexOf('平均盈利 W')).toBeLessThan(indexOf('平均亏损 L'))
+    expect(indexOf('平均亏损 L')).toBeLessThan(indexOf('期望 E'))
+    expect(indexOf('期望 E')).toBeLessThan(indexOf('分数'))
+    expect(indexOf('分数')).toBeLessThan(indexOf('样本 n'))
+  })
+
+  it('四个描述量的数值都显示成百分数', async () => {
+    renderDialog([preset()])
+    await openList()
+    expect(screen.getByText('88.5%')).toBeTruthy()
+    expect(screen.getByText('33.31%')).toBeTruthy()
+    expect(screen.getByText('8.38%')).toBeTruthy()
+    expect(screen.getByText('28.53%')).toBeTruthy()
+    expect(screen.getByText('636')).toBeTruthy()
+  })
+
+  it('不合格的分上带一句「不合格」', async () => {
+    renderDialog([preset({ keep: false, prob: 42.0 })])
+    await openList()
+    expect(screen.getByText('不合格')).toBeTruthy()
+  })
+
+  it('点一次打分只排一个任务，随后按钮禁用（不再重复计算）', async () => {
+    scorePreset.mockResolvedValue({ state: 'started', name: 'p11040240', message: '已开始' })
+    renderDialog([preset()])
+    await openList()
+
+    const button = screen.getByRole('button', { name: '打分' })
+    await userEvent.setup().click(button)
+    await waitFor(() => expect(scorePreset).toHaveBeenCalledTimes(1))
+
+    await waitFor(() => {
+      const running = screen.getByRole('button', { name: '计算中…' })
+      expect((running as HTMLButtonElement).disabled).toBe(true)
+    })
+    await userEvent.setup().click(screen.getByRole('button', { name: '计算中…' }))
+    expect(scorePreset).toHaveBeenCalledTimes(1)
+  })
+
+  it('后端说这条正在算时，打开就是禁用态', async () => {
+    renderDialog([preset({ in_progress: true })])
+    await openList()
+    const button = screen.getByRole('button', { name: '计算中…' })
+    expect((button as HTMLButtonElement).disabled).toBe(true)
+    expect(scorePreset).not.toHaveBeenCalled()
+  })
+
+  it('后端说已有别的条件在算时，给出那句人话提示', async () => {
+    scorePreset.mockResolvedValue({ state: 'busy', name: 'p11022320', message: '在算' })
+    renderDialog([preset()])
+    await openList()
+    await userEvent.setup().click(screen.getByRole('button', { name: '打分' }))
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining('同时只跑一条'), 'info'),
+    )
+  })
+})

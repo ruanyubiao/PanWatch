@@ -81,9 +81,21 @@ export interface ScreenPreset {
   score_at?: string | null
   /**
    * 胜率百分数（``60`` = 命中里 60% 持有到期为正）。
-   * 与「分数」是两个维度：分数说「冲得多高」，胜率说「拿不拿得到」。
+   * 与「分数」是两个维度：分数说「平均每笔拿到多少」，胜率说「多久赢一次」。
    */
   prob?: number | null
+  /** 平均盈利（百分数，``33.31`` = 盈利样本平均 +33.31%） */
+  avg_win?: number | null
+  /** 平均亏损（百分数，``8.38`` = 亏损样本平均 −8.38%） */
+  avg_loss?: number | null
+  /** 期望值 E = p×W − (1−p)×L（百分数）；分数就是 E×10 */
+  expectancy?: number | null
+  /** 命中样本数（持到到期、能算出收益的笔数） */
+  signals?: number | null
+  /** 三条门槛（p≥60、n≥300、E>0）是否同时满足；由后端算，前端不复制门槛 */
+  keep?: boolean
+  /** 这条是不是正在后台打分 */
+  in_progress?: boolean
 }
 
 /** 名字的校验结果：``null`` 表示可用，否则是给人看的错误文案。 */
@@ -123,4 +135,33 @@ export async function deletePreset(name: string): Promise<void> {
   await fetchAPI<{ deleted: string }>(`/stocks/screen/presets/${encodeURIComponent(name)}`, {
     method: 'DELETE',
   })
+}
+
+/** 打分任务的状态（``running`` / ``done`` / ``failed`` / ``idle``）。 */
+export interface ScoreJob {
+  name?: string
+  state: 'idle' | 'running' | 'done' | 'failed' | 'started' | 'busy'
+  message?: string
+  started_at?: string | null
+  finished_at?: string | null
+}
+
+/**
+ * 给一条条件排一次打分（后台跑，接口立刻返回）。
+ *
+ * 同一条已经在算 → ``state='running'``；已有别的条件在算 → ``state='busy'``。
+ * 两种情况都不会重复起进程 —— 用户 2026-11-30：已经算了要给提示，不要重复计算。
+ */
+export async function scorePreset(name: string): Promise<ScoreJob> {
+  return fetchAPI<ScoreJob>(`/stocks/screen/presets/${encodeURIComponent(name)}/score`, {
+    method: 'POST',
+  })
+}
+
+/** 所有打分任务的状态（列表页轮询用，一次拿全）。 */
+export async function listScoreJobs(): Promise<Record<string, ScoreJob>> {
+  const data = await fetchAPI<{ jobs: Record<string, ScoreJob> }>(
+    '/stocks/screen/presets/score-jobs',
+  )
+  return data?.jobs ?? {}
 }
