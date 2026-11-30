@@ -8,8 +8,20 @@
 * 涨幅：``max(high_adj[d1 .. d0+20]) / 入场 - 1``，**不扣成本**。
   用**盘中最高价**而不是最高收盘价，是用户 2026-11-29 明确要的口径；
   它的代价必须写在报告里：隐含「卖在 20 天里最漂亮的那一刻」。
-* 分数：``命中截尾均值 × 1000``，0.1% = 1 分，**绝对分**。
-  用户 2026-11-30 明确要求：不减去同日平均、不扣 0.3% 成本。
+* 分数：``期望值 E × 1000``，0.1% = 1 分，**可以为负**（用户 2026-11-30 末定稿）。
+  四个数一起看，不拼综合权重：
+
+  - ``p``  胜率：持有到期（d0+20 收盘）为正的命中占比
+  - ``W``  平均盈利：盈利样本的到期收益均值
+  - ``L``  平均亏损：亏损样本到期收益均值的绝对值
+  - ``E``  期望值 = ``p×W − (1−p)×L``，就是「每笔平均能拿到多少」
+
+  ``score = E × 1000``，0 分 = 不赚不赔，负分 = 做多会亏，照实显示不藏。
+  E 恒等于全部命中到期收益的算术平均，用 p/W/L 写出来只是为了让口径可读可核。
+
+  为什么不再用「20 日最高价」打分：最高价口径下全池 97% 的样本都是正的，
+  绝对分人人 100 分上下，既筛不动、也分不清「赢的时候赢多大」和「多久赢一次」。
+  最高价相关的 ``mean_hit`` / ``excess`` / ``t`` 保留为参考字段，不进分数。
 
 绝对分的后果必须一起说
 ----------------------
@@ -283,6 +295,8 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     per_day: list[float] = []
     hit_days: list[int] = []
     wins = 0
+    win_sum = 0.0     # 盈利样本的到期收益之和
+    loss_sum = 0.0    # 亏损样本的到期亏损之和（取正数）
     returns: list[float] = []
     for day in days:
         window = dataset.calendar_window(day, bars)
@@ -308,6 +322,9 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
                 returns.append(value)
                 if value > 0:
                     wins += 1
+                    win_sum += value
+                else:
+                    loss_sum -= value
             day_sum += gain
             day_n += 1
         if day_n:
@@ -321,11 +338,25 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     excess = None
     if hit_mean is not None and pool_mean is not None:
         excess = hit_mean - pool_mean
-    # 绝对分：命中截尾均值 × 1000，不减基准、不扣成本（2026-11-30 口径）
-    score = None if hit_mean is None else round(hit_mean * SCALE, 1)
     t_value = t_stat(per_day)
+
     resolved = len(returns)
+    losses = resolved - wins
     win_rate = (wins / resolved) if resolved else None
+    avg_win = (win_sum / wins) if wins else None
+    avg_loss = (loss_sum / losses) if losses else None
+    # 期望值 E = p×W − (1−p)×L。全胜 / 全负时另一侧没有样本，退化成单边均值。
+    expectancy: Optional[float]
+    if resolved == 0:
+        expectancy = None
+    elif wins == 0:
+        expectancy = -(loss_sum / resolved)
+    elif losses == 0:
+        expectancy = win_sum / resolved
+    else:
+        expectancy = win_rate * avg_win - (1 - win_rate) * avg_loss  # type: ignore[operator]
+    # 分数 = E × 1000，0.1% 记 1 分；负分照实返回（2026-11-30 末定稿口径）
+    score = None if expectancy is None else round(expectancy * SCALE, 1)
     win_base = None
     if pool_win is not None:
         picked = [pool_win[day] for day in hit_days if day in pool_win]
@@ -336,6 +367,9 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
         "score": score,
         "score_abs": score,
         "win_rate": None if win_rate is None else round(win_rate, 4),
+        "avg_win": None if avg_win is None else round(avg_win, 5),
+        "avg_loss": None if avg_loss is None else round(avg_loss, 5),
+        "expectancy": None if expectancy is None else round(expectancy, 5),
         "wins": wins,
         "resolved": resolved,
         "win_base": None if win_base is None else round(win_base, 4),
@@ -352,12 +386,12 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
             1 for day in hit_days if day in baseline.trimmed),
         "horizon": H,
         "cost": COST,
-        "mode": "absolute",
+        "mode": "expectancy",
     }
 
 
 def describe(result: dict[str, Any]) -> str:
-    """一行摘要，给 CLI 与日志用。绝对分 + 胜率 + 参考用的超额与 t。"""
+    """一行摘要，给 CLI 与日志用：E×10 分数 + p / W / L 三个描述量。"""
     score = result.get("score")
     score_text = "—" if score is None else f"{score:.1f}"
     win = result.get("win_rate")
@@ -369,11 +403,14 @@ def describe(result: dict[str, Any]) -> str:
         if base is not None:
             win_text += f"（随机 {base * 100:.1f}%）"
         win_text += f" n={result.get('resolved', 0)}"
-    excess = result.get("excess")
-    excess_text = "—" if excess is None else f"{excess * 100:+.2f}pp"
+    win_avg = result.get("avg_win")
+    loss_avg = result.get("avg_loss")
+    win_avg_text = "—" if win_avg is None else f"{win_avg * 100:.2f}%"
+    loss_avg_text = "—" if loss_avg is None else f"{loss_avg * 100:.2f}%"
     t_value = result.get("t")
     t_text = "—" if t_value is None else f"{t_value:.2f}"
-    return (f"分数 {score_text}、胜率 {win_text}（参考：超额 {excess_text}、t {t_text}；"
+    return (f"分数 {score_text}、胜率 {win_text}、平均盈利 {win_avg_text}、"
+            f"平均亏损 {loss_avg_text}（参考：t {t_text}；"
             f"信号 {result.get('signals', 0)}，命中 {result.get('days_hit', 0)}"
             f"/{result.get('days', 0)} 天）")
 
