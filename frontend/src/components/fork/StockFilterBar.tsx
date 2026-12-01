@@ -155,9 +155,11 @@ export function StockFilterBar({
         className="w-[94px]"
       />
 
-      {/* 组3 涨跌：单选下拉 */}
+      {/* 组3 涨跌：单选下拉。
+          px-2（不是上游默认的 px-4）：4 个汉字 + 箭头在 94px 里，px-4 会挤成「全部…」
+          —— 用户 2026-12-02 第 5 条把宽度减了 10px，这里同步把内边距收窄补回来。 */}
       <Select value={filters.change} onValueChange={value => onFiltersChange({ ...filters, change: value as ChangeFilter })}>
-        <SelectTrigger aria-label={FILTER_BAR_TEXTS_ZH.changeAll} className="h-8 w-[94px] text-[12px]">
+        <SelectTrigger aria-label={FILTER_BAR_TEXTS_ZH.changeAll} className="h-8 w-[94px] px-2 text-[12px]">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
