@@ -1,0 +1,86 @@
+/**
+ * 「条件探索」的文案 —— 现在被两处共用，所以从页面里抽出来：
+ *
+ * 1. `components/fork/ExploreSearchPanel.tsx`：条件选股弹窗的最后一个 tab
+ *    （搜索设置 + 开始/停止 + 当前正在算的条件）；
+ * 2. `pages/ForkExplore.tsx`：`/explore` 独立页，只剩历史条件列表。
+ *
+ * 为什么要抽：2026-12-02 之前两者在同一个页面里，文案写在页面文件里没问题；
+ * 拆成两个组件后如果各留一份，表头（胜率 P / 分数 S …）迟早会不一致 —— 用户
+ * 明确要求过「所有有这几个标题的地方统一格式」。
+ *
+ * 变量名以 `_ZH` 结尾是仓库 i18n 检查的约定（check:i18n 放行写死的中文）。
+ */
+
+export const EXPLORE_TEXTS_ZH = {
+  /** `/explore` 独立页的标题：只剩历史条件了 */
+  title: '历史条件',
+  /** 弹窗里的 tab 名 */
+  tabSearch: '条件搜索',
+  /** 面板里打开历史条件页的按钮 */
+  historyButton: '历史条件',
+  historyHint: '搜过的条件全部记在这里，包括判定无效的。分页查看，可把任意一条保存成正式条件。',
+
+  // ---- 搜索设置（每个设置一行：标题 → 控件 → 说明）
+  base: '条件',
+  baseEmpty: '空条件（从零开始）',
+  baseHint: '搜索会在这条条件上增删改；不选就是从空条件开始。',
+  rangeStart: '起始时间',
+  rangeEnd: '结束时间',
+  rangeNow: '现在',
+  startHint: '默认 2021-01-04，与已保存条件的评分基准一致，分数才能直接对比。',
+  endHint: '永远是现在，不能手填。',
+
+  // ---- 动作
+  start: '开始搜索',
+  starting: '正在启动…',
+  stop: '停止搜索',
+  stopping: '正在停止…',
+  searched: (n: number) => `已搜索 ${n} 条`,
+  kept: (n: number) => `保留 ${n} 条`,
+
+  // ---- 当前状态
+  current: '当前正在计算分数的条件',
+  idle: '现在没有在跑搜索。',
+  loadingPanel: '正在载入行情面板（约 3~5 分钟），载入完就开始算第一条。',
+  noCurrent: '正在准备下一条候选…',
+  gate: '保留门槛：胜率 ≥ 60%、样本 ≥ 300、期望 > 0，且分数高于父条件。',
+  scoreNote: '分数 = 期望值 × 10（0 分 = 不赚不赔，负分照实显示）。',
+
+  // ---- 历史条件表
+  historyEmpty: '还没有搜索记录。开始一次搜索，这里就会出现每条候选的结果。',
+  columns: {
+    name: '条件',
+    parent: '父条件',
+    op: '变异',
+    // 表头统一格式（用户 2026-12-01）：胜率 P / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 N
+    prob: '胜率 P',
+    win: '平均盈利 W',
+    loss: '平均亏损 L',
+    expect: '期望 E',
+    score: '分数 S',
+    samples: '样本 N',
+    result: '结果',
+    created: '时间',
+    action: '操作',
+  },
+  // 结果是「合格 / 无效」两种（用户 2026-12-01：不再叫保留 / 淘汰）
+  keptTag: '合格',
+  rejectedTag: '无效',
+  save: '保存',
+  saving: '保存中…',
+  saved: '已保存',
+  saveFailed: (message: string) => `保存失败：${message}`,
+  noValue: '—',
+  pct: (v: number) => `${v.toFixed(1)}%`,
+  pp: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
+  score: (v: number) => v.toFixed(1),
+  loadFailed: (message: string) => `读取失败：${message}`,
+  startFailed: (message: string) => `启动失败：${message}`,
+  stopFailed: (message: string) => `停止失败：${message}`,
+  stateRunning: '搜索中',
+  stateIdle: '空闲',
+}
+
+/** 起始时间默认值。改这里等于同时改前端默认与说明文案的口径。 */
+export const EXPLORE_DEFAULT_START = '2021-01-04'
