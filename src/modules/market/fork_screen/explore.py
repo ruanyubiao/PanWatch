@@ -314,7 +314,9 @@ def read_session(session_id: int) -> Optional[dict[str, Any]]:
 
 def update_session(session_id: int, **fields: Any) -> None:
     """worker 更新进度。只允许白名单字段，避免拼出奇怪的 SQL。"""
-    allowed = {"status", "searched", "kept", "current_name", "current_score", "message"}
+    allowed = {
+        "status", "searched", "kept", "current_name", "current_score", "message", "stopped_at",
+    }
     picked = {key: value for key, value in fields.items() if key in allowed}
     if not picked:
         return
@@ -324,6 +326,26 @@ def update_session(session_id: int, **fields: Any) -> None:
         cur.execute(
             f"update {SESSION_TABLE} set {columns} where id = %s",
             (*picked.values(), session_id),
+        )
+
+
+def finish(session_id: int, message: str, *, status: str = "stopped") -> None:
+    """把会话收尾成 stopped / failed。**幂等**：已经不是 running 就什么都不做。
+
+    为什么必须有这个函数（2026-12-02 的线上事故）
+    -------------------------------------------
+    worker 在两条路径上会自己退出：基础条件已经变异不出新条件、以及进程正常结束。
+    原来这两处只写了一句 ``message`` 就 ``break`` / ``return``，``status`` 还停在
+    ``running``。于是页面永远显示「搜索中」，而 ``start()`` 又因为「已有一条在跑」
+    拒绝新搜索 —— 用户看到的是一台卡死的机器，实际什么进程都没有。
+    """
+    now = _now()
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"update {SESSION_TABLE} set status = %s, stopped_at = %s, updated_at = %s,"
+            " message = %s where id = %s and status = 'running'",
+            (status, now, now, message[:250], session_id),
         )
 
 
