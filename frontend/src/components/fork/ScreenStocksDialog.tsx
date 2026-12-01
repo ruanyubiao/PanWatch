@@ -85,6 +85,10 @@ import {
  *
  * 宽度：`max-w-[968px]`，比上游默认的 768px 宽 200px（用户反馈，条件树 + 参数浮层
  * 在 768px 里太挤）。
+ *
+ * 高度：**固定 680px**（用户 2026-12-02 第 1 条：切 tab 不要改变窗口大小）。三个 tab
+ * 的内容各自在内部滚动，条件树超过 220px 也只滚那一块 —— 所以「条件组合变多」不会
+ * 把弹窗撑大，也不会有第二根页面滚动条。
  */
 
 const T = SCREEN_TEXTS_ZH
@@ -679,8 +683,8 @@ export function ScreenStocksDialog({
    * 用户留隐藏的 Tab 停靠点。
    */
   const presetPicker = (
-    <div className="rounded-lg border border-border/60 p-3" data-fork-screen-preset-picker="build">
-      <div className="mb-2 text-[12px] font-medium text-foreground">{T.buildConditionTitle}</div>
+    <div className="flex flex-wrap items-center gap-2" data-fork-screen-preset-picker="build">
+      <span className="w-24 shrink-0 text-[12px] font-medium text-foreground">{T.buildConditionTitle}</span>
       <div className="group/preset relative w-[240px]">
         <Select
           // 换选中项就重挂一次：Radix 的 value 从 undefined 变字符串时会被判成
@@ -743,7 +747,7 @@ export function ScreenStocksDialog({
           </button>
         )}
       </div>
-      <div className="mt-1 text-[11px] text-muted-foreground">{T.buildConditionHint}</div>
+      <div className="text-[11px] text-muted-foreground">{T.buildConditionHint}</div>
     </div>
   )
 
@@ -751,7 +755,7 @@ export function ScreenStocksDialog({
     <Dialog open={open} onOpenChange={next => (next ? onOpenChange(true) : handleCancel())}>
       <DialogContent
         ref={contentRef}
-        className="max-w-[968px]"
+        className="flex h-[680px] max-h-[92vh] max-w-[968px] flex-col"
         data-fork-screen-dialog
         tabIndex={-1}
         /**
@@ -775,8 +779,9 @@ export function ScreenStocksDialog({
         <Tabs
           value={tab}
           onValueChange={value => setTab(value === 'list' ? 'list' : value === 'search' ? 'search' : 'build')}
+          className="flex min-h-0 flex-1 flex-col"
         >
-          <TabsList className="mb-1" data-fork-screen-tabs>
+          <TabsList className="mb-1 shrink-0" data-fork-screen-tabs>
             <TabsTrigger value="build" data-fork-screen-tab="build">
               {T.tabBuild}
             </TabsTrigger>
@@ -789,7 +794,7 @@ export function ScreenStocksDialog({
           </TabsList>
 
           {/* 新建条件：选时间 → 选/建条件 → 预览 → 保存 / 开始选股（合并后的单页） */}
-          <TabsContent value="build" className="mt-2">
+          <TabsContent value="build" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
             <div className="mb-2 text-[11px] text-muted-foreground" data-fork-screen-hint="build">
               {T.buildHint}
               {editingName ? (
@@ -797,13 +802,14 @@ export function ScreenStocksDialog({
               ) : null}
             </div>
 
-            <fieldset disabled={formDisabled} className="space-y-3 disabled:opacity-60">
-              {/* 窗口截止日：独立区域，放在最上面。不勾「启用」= 库里最新交易日；
-                  勾上后从这天往前数「统计窗口」个交易日。非交易日由后端落到 ≤ 它的
-                  最大交易日，所以这里不拦。 */}
-              <div className="rounded-lg border border-border/60 p-3" data-fork-screen-asof>
-                <div className="mb-2 text-[12px] font-medium text-foreground">{T.useTimeTitle}</div>
-                <div className="flex flex-wrap items-center gap-2">
+            <fieldset disabled={formDisabled} className="space-y-2 disabled:opacity-60">
+              {/* 选择时间 / 选择已有条件 / 基础筛选三块合并成一个框（用户 2026-12-02 第 1 条：
+                  减少区域之间的间隔），框内每一行都是「标题 → 控件 → 说明」，不再上下叠三层。 */}
+              <div className="space-y-2 rounded-lg border border-border/60 p-3" data-fork-screen-merged>
+                {/* 窗口截止日：不勾「启用」= 库里最新交易日；勾上后从这天往前数「统计窗口」
+                    个交易日。非交易日由后端落到 ≤ 它的最大交易日，所以这里不拦。 */}
+                <div className="flex flex-wrap items-center gap-2" data-fork-screen-asof>
+                  <span className="w-24 shrink-0 text-[12px] font-medium text-foreground">{T.useTimeTitle}</span>
                   <input
                     type="date"
                     aria-label={T.asofLabel}
@@ -837,15 +843,13 @@ export function ScreenStocksDialog({
                   </label>
                   <span className="text-[11px] text-muted-foreground">{T.asofHint}</span>
                 </div>
-              </div>
 
-              {presetPicker}
+                {presetPicker}
 
-              {/* 基础筛选：先在 MySQL 里过滤，和条件树是「且」。统计窗口 / 市场在这里，
-                  但预览里会作为条件显示（用户 2026-11-04 第 2 条）。 */}
-              <div className="rounded-lg border border-border/60 bg-accent/10 p-3" data-fork-screen-base>
-                <div className="mb-2 flex items-baseline gap-2">
-                  <span className="text-[12px] font-medium text-foreground">{T.baseTitle}</span>
+                {/* 基础筛选：先在 MySQL 里过滤，和条件树是「且」。统计窗口 / 市场在这里，
+                    但预览里会作为条件显示（用户 2026-11-04 第 2 条）。 */}
+                <div className="flex flex-wrap items-baseline gap-2" data-fork-screen-base>
+                  <span className="w-24 shrink-0 text-[12px] font-medium text-foreground">{T.baseTitle}</span>
                   <span className="text-[10px] text-muted-foreground">{T.baseHint}</span>
                 </div>
                 <div className="space-y-2">
@@ -866,7 +870,7 @@ export function ScreenStocksDialog({
                   </div>
                 </div>
 
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-24 shrink-0 text-[11px] text-muted-foreground">{T.market}</span>
                   <div className="flex flex-wrap items-center gap-1" role="group" aria-label={T.market}>
                     <button
@@ -942,18 +946,24 @@ export function ScreenStocksDialog({
                 </div>
               </div>
 
-              {/* 条件树 */}
+              {/* 条件树：条数变多时**区域内部滚动**（用户 2026-12-02 第 1 条：窗口大小固定，
+                  条件组合变大不要撑大弹窗，只让这块自己滚）。 */}
               <div className="rounded-lg border border-border/60 p-3">
                 <div className="mb-1 text-[12px] font-medium text-foreground">{T.ruleTitle}</div>
-                <ScreenConditionGroup
-                  node={form.rule}
-                  depth={1}
-                  isRoot
-                  tradingDays={effectiveDays}
-                  handlers={handlers}
-                  issues={shownIssues}
-                  submitted={submitted}
-                />
+                <div
+                  className="max-h-[220px] overflow-y-auto scrollbar pr-1"
+                  data-fork-screen-rule-scroll
+                >
+                  <ScreenConditionGroup
+                    node={form.rule}
+                    depth={1}
+                    isRoot
+                    tradingDays={effectiveDays}
+                    handlers={handlers}
+                    issues={shownIssues}
+                    submitted={submitted}
+                  />
+                </div>
               </div>
 
               {previewBlock}
@@ -962,7 +972,7 @@ export function ScreenStocksDialog({
           </TabsContent>
 
           {/* 条件列表：全部已保存条件（名字 / 分数 / 创建时间 / 操作） */}
-          <TabsContent value="list" className="mt-2">
+          <TabsContent value="list" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
             <div className="text-[11px] text-muted-foreground" data-fork-screen-hint="list">
               {T.listHint}
             </div>
@@ -1102,7 +1112,7 @@ export function ScreenStocksDialog({
 
           {/* 条件搜索：从 /explore 搬进来的（用户 2026-12-02 第 2 条），排在最后。
               历史条件不在弹窗里看，按钮在新窗口打开 /explore。 */}
-          <TabsContent value="search" className="mt-2">
+          <TabsContent value="search" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
             <ExploreSearchPanel
               onOpenHistory={() => window.open(explorePath(), '_blank', 'noopener,noreferrer')}
             />
@@ -1125,7 +1135,7 @@ export function ScreenStocksDialog({
         {/* 最后一行按钮与上面的预览/报错之间留出间距并加分隔线。
             合并后三个动作同屏：删除（没保存过就禁用）/ 保存 / 开始选股。 */}
         {tab === 'build' ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+          <div className="mt-4 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
             <div className="text-[10px] text-muted-foreground" data-fork-screen-meta>
               {asof
                 ? T.footerMeta(asof, bars, conditions, depth)

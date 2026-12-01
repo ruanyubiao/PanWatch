@@ -1,6 +1,5 @@
 import { BOARD_OPTIONS, type BoardKey } from '@/lib/board-classify'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@panwatch/base-ui/components/ui/select'
-import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import { MultiSelectFilter } from '@/components/fork/MultiSelectFilter'
 import {
   CAP_FILTER_OPTIONS_ZH,
@@ -25,6 +24,13 @@ import {
  *   组4 市值   全部市值 | 50亿 | 100亿 | … | 其他        多选下拉
  *   组5 换手率 全部换手率 | 2% | 5% | 10% | 20% | 其他   多选下拉（排在市值后面）
  *   组6 状态   全部状态 | 正常 | 停牌 | ST | *ST | …     多选下拉（交易日状态）
+ *
+ * 组7「关注」**不在这一行**了（用户 2026-12-02 第 4 条）：它改的是列表范围（自选 /
+ * 全市场），已经搬到工具条第一行、条件选股左边，见 components/fork/FollowedSwitch.tsx。
+ * 「清空筛选」也不再复位它 —— 两件事互不影响。
+ *
+ * 宽度（2026-12-02 第 5 条，六组各减 10px）：市场 128 / 指标 94 / 涨跌 94 /
+ * 市值 94 / 换手率 110 / 状态 94（换手率多 16px：五个字，94 装不下）。
  *
  * 2026-10-20 第四批反馈的改动：
  *   - 第 4 条：组2 从「状态」改名「指标」（表格里那一列的标题同步改成「指标」），
@@ -54,11 +60,14 @@ const FILTER_BAR_TEXTS_ZH = {
   capAll: '全部市值',
   turnoverAll: '全部换手率',
   tradeStatusAll: '全部状态',
-  /** 组7「关注」开关的文案（放在「全部状态」后面，样式与截图那颗开关一致） */
-  followed: '关注',
-  followedHint: '只看已关注的股票（自选）',
   clear: '清空筛选',
-  clearHint: '市场、指标、涨跌、市值、换手率、状态一起复位',
+  /**
+   * 「清空筛选」的悬停说明。
+   *
+   * 2026-12-02 第 4 条之后它**不再**复位「关注」开关 —— 那个开关已搬到工具条上，
+   * 管的是列表范围（自选 / 全市场），不是这里的细分筛选。
+   */
+  clearHint: '市场、指标、涨跌、市值、换手率、状态一起复位（不影响「关注」）',
   indicatorHint: (label: string) => `技术面：${label}`,
 }
 
@@ -69,9 +78,6 @@ export interface StockFilterBarProps {
   counts: Partial<Record<BoardKey, number>>
   filters: MarketTableFilters
   onFiltersChange: (filters: MarketTableFilters) => void
-  /** 组7「关注」开关：只显示已关注（自选）的股票。默认选中（2026-12-01）。 */
-  followedOnly: boolean
-  onFollowedOnlyChange: (value: boolean) => void
   /** 组2 的候选动作文案（页面从 bizUi 的 kline.actions.* 取，与徽章同一套叫法） */
   indicatorOptions: { key: string; label: string }[]
   className?: string
@@ -86,16 +92,16 @@ function marketOptionLabel(label: string, count: number | undefined): string {
  * 组1 触发器的宽度。第五轮按 104px **翻倍**到 208；2026-10-20 第 3 条要求再减 70px →
  * 138。其余几组仍是 104。
  */
-const MARKET_TRIGGER_WIDTH = 'w-[138px]'
+const MARKET_TRIGGER_WIDTH = 'w-[128px]'
 
 /**
  * 「关注」开关进入页面时的默认值（用户 2026-12-01：默认选中 = 先看自选）。
  *
- * 导出成一个常量而不是在页面里写 ``useState(true)``，是为了让这条默认值
- * 只有一个出处 —— 开关的语义（只看自选）和它的初始状态放在一起，
- * 免得以后有人在页面里改成 false、又有人在筛选栏里假设它是 true。
+ * 开关本体 2026-12-02 已搬到工具条（``components/fork/FollowedSwitch.tsx``），默认值
+ * 也跟着搬过去，定义只有那一处。这里保留转出，是为了让「从筛选栏取这个常量」的旧
+ * 引用（含测试）不用一起改路径 —— 不是第二份定义。
  */
-export const FOLLOWED_ON_BY_DEFAULT = true
+export { FOLLOWED_ON_BY_DEFAULT } from '@/components/fork/FollowedSwitch'
 
 export function StockFilterBar({
   board,
@@ -103,16 +109,14 @@ export function StockFilterBar({
   counts,
   filters,
   onFiltersChange,
-  followedOnly,
-  onFollowedOnlyChange,
   indicatorOptions,
   className,
 }: StockFilterBarProps) {
-  /** 「清空筛选」= 市场 + 其余五组 + 关注开关一起回到「不限」（用户要求连市场一起复位）。 */
+  /** 「清空筛选」= 市场 + 其余五组回到「不限」（用户要求连市场一起复位）。
+      不含「关注」：那个开关 2026-12-02 已搬到工具条，和这里互不影响。 */
   const clearAll = () => {
     onBoardChange('all')
     onFiltersChange(EMPTY_MARKET_FILTERS)
-    onFollowedOnlyChange(false)
   }
 
   return (
@@ -148,12 +152,12 @@ export function StockFilterBar({
         }))}
         value={filters.indicator}
         onChange={next => onFiltersChange({ ...filters, indicator: next })}
-        className="w-[104px]"
+        className="w-[94px]"
       />
 
       {/* 组3 涨跌：单选下拉 */}
       <Select value={filters.change} onValueChange={value => onFiltersChange({ ...filters, change: value as ChangeFilter })}>
-        <SelectTrigger aria-label={FILTER_BAR_TEXTS_ZH.changeAll} className="h-8 w-[104px] text-[12px]">
+        <SelectTrigger aria-label={FILTER_BAR_TEXTS_ZH.changeAll} className="h-8 w-[94px] text-[12px]">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -176,7 +180,7 @@ export function StockFilterBar({
         }))}
         value={filters.cap}
         onChange={next => onFiltersChange({ ...filters, cap: next as CapFilter[] })}
-        className="w-[104px]"
+        className="w-[94px]"
         menuClassName="w-[288px]"
       />
 
@@ -192,7 +196,7 @@ export function StockFilterBar({
         value={filters.turnover}
         onChange={next => onFiltersChange({ ...filters, turnover: next as TurnoverFilter[] })}
         // 「全部换手率」是 5 个字，104px 装不下（实测被压成「全部换…」）——只这一组给 120px
-        className="w-[120px]"
+        className="w-[110px]"
         menuClassName="w-[248px]"
       />
 
@@ -207,36 +211,18 @@ export function StockFilterBar({
         }))}
         value={filters.tradeStatus}
         onChange={next => onFiltersChange({ ...filters, tradeStatus: next as TradeStatusFilter[] })}
-        className="w-[104px]"
+        className="w-[94px]"
         menuClassName="w-[236px]"
       />
 
-      {/* 组7 关注：开关（用户 2026-11-11 指定，位置在「全部状态」后面、样式照截图）。
-          选中 = 只看已关注的股票。它不是下拉档位，所以用开关而不是第三组多选。 */}
-      <label
-        className="flex h-8 cursor-pointer select-none items-center gap-1.5"
-        title={FILTER_BAR_TEXTS_ZH.followedHint}
-      >
-        <Switch
-          checked={followedOnly}
-          onCheckedChange={onFollowedOnlyChange}
-          aria-label={FILTER_BAR_TEXTS_ZH.followed}
-          data-fork-followed-switch="1"
-          className="h-4 w-7 data-[state=checked]:bg-primary data-[state=unchecked]:bg-border [&>span]:h-3 [&>span]:w-3 [&>span]:data-[state=checked]:translate-x-[14px] [&>span]:data-[state=unchecked]:translate-x-[2px]"
-        />
-        <span
-          className={`text-[12px] ${
-            followedOnly
-              ? 'text-primary [text-shadow:0_0_6px_rgba(34,211,238,0.55)]'
-              : 'text-muted-foreground'
-          }`}
-        >
-          {FILTER_BAR_TEXTS_ZH.followed}
-        </span>
-      </label>
+      {/* 组7「关注」已搬走（用户 2026-12-02 第 4 条）：它现在在工具条第一行、
+          「条件选股」左边，见 components/fork/FollowedSwitch.tsx。
+          放在这里的问题是「清空筛选」会连它一起复位 —— 清掉市场/指标筛选等于顺手把
+          「只看自选」也关掉，两件事本来无关。 */}
 
-      {/* 清空筛选（含市场）——紧跟在下拉菜单后面，只在真有筛选生效时出现 */}
-      {hasAnyFilterActive(board, filters) || followedOnly ? (
+      {/* 清空筛选（含市场）——紧跟在下拉菜单后面，只在真有筛选生效时出现。
+          注意它**不再**看「关注」开关：那个开关改了列表范围，不归这一行管。 */}
+      {hasAnyFilterActive(board, filters) ? (
         <button
           type="button"
           onClick={clearAll}

@@ -87,9 +87,15 @@ def status() -> dict[str, Any]:
 
 
 @router.get("/screen/explore/history")
-def history(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)) -> dict[str, Any]:
+def history(
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=200),
+    #: 排序键（白名单见 explore.SORT_COLUMNS）；不传 = 按 id 倒序（新的在上）
+    sort: Optional[str] = Query(None, max_length=16),
+    order: str = Query("desc", pattern="^(asc|desc)$"),
+) -> dict[str, Any]:
     try:
-        return explore.history(page=page, size=size)
+        return explore.history(page=page, size=size, sort=sort, order=order)
     except explore.ExploreError as exc:
         raise _bad(503, "explore_unavailable", str(exc)) from exc
 

@@ -175,12 +175,13 @@ export function TablePagination({
           </button>
         </div>
 
-        {/* 宽度给足：「10000 条/页」是最长的一项，下拉里也不能被截断 */}
+        {/* 宽度给足：「10000 条/页」是最长的一项，下拉里也不能被截断。
+            2026-12-02 第 5 条：触发器与面板各减 10px（126→116 / 152→142）。 */}
         <Select value={String(pageSize)} onValueChange={value => onPageSizeChange(Number(value))}>
-          <SelectTrigger className="h-7 w-[126px] text-[11px]" disabled={disabled}>
+          <SelectTrigger className="h-7 w-[116px] text-[11px]" disabled={disabled}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="min-w-[152px]">
+          <SelectContent className="min-w-[142px]">
             {PAGE_SIZE_OPTIONS.map(size => (
               <SelectItem key={size} value={String(size)} className="text-[11px]">
                 {PAGINATION_TEXTS_ZH.perPage(size)}

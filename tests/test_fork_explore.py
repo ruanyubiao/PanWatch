@@ -253,3 +253,34 @@ def test_finish_can_mark_failed(monkeypatch):
     params = conn.cur.params
     assert params is not None
     assert params[0] == "failed"
+
+
+# ------------------------------------------------- 历史条件排序（2026-12-02 第 2 条）
+
+def test_order_by_clause_defaults_to_newest_first():
+    # 不传 sort = 新的在上（id 倒序），和加排序之前的行为一致
+    assert explore.order_by_clause(None) == "id desc"
+    assert explore.order_by_clause("") == "id desc"
+    assert explore.order_by_clause("   ") == "id desc"
+
+
+def test_order_by_clause_maps_frontend_keys_to_columns():
+    assert explore.order_by_clause("score", "desc") == "score is null, score desc, id desc"
+    assert explore.order_by_clause("prob", "asc") == "prob is null, prob asc, id desc"
+    # 期望在库里叫 expct，样本叫 n_signals —— 这两个最容易写错
+    assert "expct" in explore.order_by_clause("expect", "desc")
+    assert "n_signals" in explore.order_by_clause("samples", "desc")
+
+
+def test_order_by_clause_never_interpolates_unknown_input():
+    # 排序键是白名单：注入串一律退回默认，不会进 SQL
+    assert explore.order_by_clause("score; drop table x") == "id desc"
+    assert explore.order_by_clause("id") == "id desc"          # id 不在白名单（用 created）
+    # 方向只认 asc，其余都当 desc（不会把用户串拼进去）
+    assert explore.order_by_clause("score", "asc; --") == "score is null, score desc, id desc"
+
+
+def test_order_by_clause_keeps_id_as_second_key():
+    # 同分的行必须靠第二键稳定，否则翻页会重复/漏行
+    for key in ("score", "prob", "created", "result"):
+        assert explore.order_by_clause(key, "desc").endswith(", id desc")

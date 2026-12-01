@@ -131,4 +131,44 @@ describe('历史条件页', () => {
     await renderPage()
     expect(screen.getByText(/共 2 条/)).toBeTruthy()
   })
+
+  it('表头可排序：点「分数 S」先按降序请求，再点升序，第三下取消（回默认）', async () => {
+    const user = userEvent.setup()
+    await renderPage()
+    expect(getHistory).toHaveBeenLastCalledWith(1, 20, null, 'desc')
+
+    const scoreHeader = document.querySelector('[data-fork-explore-sort="score"]') as HTMLButtonElement
+    expect(scoreHeader).toBeTruthy()
+
+    await user.click(scoreHeader)
+    await waitForReady(() => expect(getHistory).toHaveBeenLastCalledWith(1, 20, 'score', 'desc'))
+
+    await user.click(scoreHeader)
+    await waitForReady(() => expect(getHistory).toHaveBeenLastCalledWith(1, 20, 'score', 'asc'))
+
+    await user.click(scoreHeader)
+    await waitForReady(() => expect(getHistory).toHaveBeenLastCalledWith(1, 20, null, 'desc'))
+  })
+
+  it('换列排序回到第 1 页，并且同一时刻只排一列', async () => {
+    const user = userEvent.setup()
+    await renderPage()
+    const score = document.querySelector('[data-fork-explore-sort="score"]') as HTMLButtonElement
+    const prob = document.querySelector('[data-fork-explore-sort="prob"]') as HTMLButtonElement
+    await user.click(score)
+    await waitForReady(() => expect(getHistory).toHaveBeenLastCalledWith(1, 20, 'score', 'desc'))
+    await user.click(prob)
+    await waitForReady(() => expect(getHistory).toHaveBeenLastCalledWith(1, 20, 'prob', 'desc'))
+    // 只有概率那一列表头是激活态
+    expect(prob.closest('th')?.getAttribute('aria-sort')).toBe('descending')
+    expect(score.closest('th')?.getAttribute('aria-sort')).toBe('none')
+  })
+
+  it('说明那一行写的是判定规则（不再是「怎么用这一页」）', async () => {
+    await renderPage()
+    expect(screen.getByText(T.historyHint)).toBeTruthy()
+    expect(T.historyHint).toContain('判定规则')
+    expect(T.historyHint).toContain('60%')
+    expect(T.historyHint).toContain('300')
+  })
 })
