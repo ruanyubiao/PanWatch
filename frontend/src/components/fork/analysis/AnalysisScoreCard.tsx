@@ -1,9 +1,12 @@
 /**
- * 两个评分（推理段 / 测试段）—— 用户 2026-10-24 第 1/9 条。
+ * 评分卡。两种口径并存，靠 ``perf`` 有没有值区分（用户 2026-12-01）：
  *
- * 为什么单独做一张卡：用户明确说「你输出的一大堆数据，我看不懂，现在最后输出的是评分，
- * 这样可以直接一眼看出好不好」。所以这两个数必须出现在最上面、字号最大，而且必须
- * 带一句人话（60 分 = 能拿去用；50 分 = 和随机一样）。
+ * * 新版（给了 ``perf``）：**一个分数** = 期望值 E × 10，配 p / W / L / n。
+ *   0 = 不赚不赔、负分照实显示，量纲不封顶（实测有 285 分、也有 −32 分）。
+ * * 老版（只给 ``train`` / ``test``）：0-100 分，50 = 和随机一样，只在历史任务里出现。
+ *
+ * 配色必须跟着口径走：老口径的 85/70/60 阈值套到新口径上，会把 0 分（不赚不赔）
+ * 涂成红色、把 16 分涂成优秀，所以新口径一律按**正负号**上色，不设「优秀线」。
  */
 
 import type { Perf20 } from '@/lib/analysis-api'
@@ -40,21 +43,38 @@ export function scoreTone(score: number | null | undefined): string {
   return 'border-destructive/40 bg-destructive/10 text-destructive'
 }
 
+/**
+ * 新口径（E × 10）的配色：只看正负号，不设优秀线。
+ *
+ * 为什么不能沿用上面那套阈值：新口径下 0 分是「不赚不赔」、−32 分是「做多会亏」、
+ * 285 分是「每笔平均 +28.5%」，三者不是同一个量纲上的 0/60/85。用老阈值会把
+ * 0 分涂成红色（像坏条件）、把 16 分涂成优秀（其实只比不赚不赔好一点）。
+ */
+export function scoreToneSign(score: number | null | undefined): string {
+  if (score == null) return 'border-border/60 text-muted-foreground'
+  if (score < 0) return 'border-destructive/40 bg-destructive/10 text-destructive'
+  if (score === 0) return 'border-border/60 text-muted-foreground'
+  return 'border-emerald-500/50 bg-emerald-500/10 text-emerald-500'
+}
+
 function ScoreBox({
   label,
   score,
   grade,
   hint,
+  sign = false,
 }: {
   label: string
   score: number | null | undefined
   grade?: string
   hint?: string
+  /** 新口径（E × 10）：按正负号上色，见 ``scoreToneSign`` */
+  sign?: boolean
 }) {
   const value = score == null ? '—' : Math.round(score * 10) / 10
   return (
     <div
-      className={`flex min-w-[132px] flex-col rounded-lg border px-3 py-2 ${scoreTone(score)}`}
+      className={`flex min-w-[132px] flex-col rounded-lg border px-3 py-2 ${sign ? scoreToneSign(score) : scoreTone(score)}`}
       data-fork-score={label}
     >
       <span className="text-[10px] uppercase tracking-wide opacity-80">{label}</span>
@@ -102,7 +122,7 @@ export function AnalysisScoreCard({
     return (
       <div className="rounded-lg border border-border/60 bg-accent/10 p-3" data-fork-analysis-scores>
         <div className="flex flex-wrap items-stretch gap-2">
-          <ScoreBox label={T.newScore} score={perf.score} hint={hint} />
+          <ScoreBox label={T.newScore} score={perf.score} hint={hint} sign />
           <div className="flex min-w-[180px] flex-1 flex-col justify-center gap-0.5 text-[11px]">
             <p>
               <span className="text-muted-foreground">{T.expectancy}：</span>
