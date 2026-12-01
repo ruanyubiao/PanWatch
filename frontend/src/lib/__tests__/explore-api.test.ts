@@ -20,23 +20,25 @@ vi.mock('@panwatch/api', () => ({
   },
 }))
 
-import { getExploreHistory, getExploreStatus, startExplore, stopExplore } from '../explore-api'
+import { getExploreHistory, getExploreStatus, saveExploreHistory, startExplore, stopExplore } from '../explore-api'
 
 describe('explore-api 路径前缀', () => {
   beforeEach(() => {
     calls.length = 0
   })
 
-  it('四个端点都只写 /stocks/... ，不重复拼 /api', async () => {
+  it('五个端点都只写 /stocks/... ，不重复拼 /api', async () => {
     await getExploreStatus()
     await startExplore({ base_name: null, start_date: '2021-01-04' })
     await stopExplore()
     await getExploreHistory(1, 20)
+    await saveExploreHistory(9)
     expect(calls).toEqual([
       '/stocks/screen/explore/status',
       '/stocks/screen/explore/start',
       '/stocks/screen/explore/stop',
       '/stocks/screen/explore/history?page=1&size=20',
+      '/stocks/screen/explore/history/9/save',
     ])
     expect(calls.some(path => path.startsWith('/api/'))).toBe(false)
   })
