@@ -102,11 +102,11 @@ describe('条件搜索面板', () => {
     rows.forEach(row => expect(row.className).toContain('flex'))
   })
 
-  it('输入控件固定 160px（w-40），不随弹窗宽度拉伸', async () => {
+  it('输入控件固定 240px（w-60），不随弹窗宽度拉伸', async () => {
     await renderPanel()
     const row = document.querySelector('[data-fork-explore-field="start"]') as HTMLElement
     const holder = row.children[1] as HTMLElement
-    expect(holder.className).toContain('w-40') // Tailwind w-40 = 10rem = 160px
+    expect(holder.className).toContain('w-60') // Tailwind w-60 = 15rem = 240px（用户 2026-12-01 第 2 条）
     expect(holder.className).toContain('shrink-0')
     expect(holder.className).not.toContain('flex-1')
   })

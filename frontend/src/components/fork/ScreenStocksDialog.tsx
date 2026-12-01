@@ -901,7 +901,9 @@ export function ScreenStocksDialog({
                     />
                     {T.asofEnable}
                   </label>
-                  <span className="text-[11px] text-muted-foreground">{T.asofHint}</span>
+                  {/* 说明与前面的控件之间留出更大间距（用户 2026-12-01 第 3 条）：
+                      勾选框和说明挤在一起时，读起来像是勾选框的注脚而不是这一行的解释。 */}
+                  <span className="ml-3 text-[11px] text-muted-foreground">{T.asofHint}</span>
                 </div>
 
                 {presetPicker}

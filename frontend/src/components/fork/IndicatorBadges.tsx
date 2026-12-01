@@ -62,7 +62,7 @@ export interface IndicatorBadgesProps {
    * 点击与「深度分析2」按钮完全一样（新窗口打开 ``/dsa2/代码``）。
    * 没有做过深度分析2 的票传 null，就只画前两颗。
    */
-  dsa2?: { advice: string; score?: number | null } | null
+  dsa2?: { advice: string; score?: number | null; expired?: boolean } | null
   /** 深度分析2 徽章的悬停提示（来源那行在前、原提示在后）。 */
   dsa2Hint?: string | null
   /** 点深度分析2 徽章 —— 与操作列那颗按钮同一个动作。 */
@@ -102,6 +102,7 @@ export function IndicatorBadges({
       <Dsa2Badge
         advice={dsa2.advice}
         score={dsa2.score}
+        expired={!!dsa2.expired}
         title={withHint(DSA2_BADGE_TEXTS_ZH.title, dsa2Hint)}
         onClick={
           onOpenDsa2
