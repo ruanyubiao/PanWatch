@@ -336,10 +336,9 @@ describe('提示与「选择条件」下拉（2026-11-06 合并 tab 后）', () 
     expect(desc).not.toBeNull()
     expect(desc!.className).toContain('sr-only')
 
-    // 新建条件 tab 的提示讲的是「怎么建 / 怎么改」
-    const buildHint = document.querySelector('[data-fork-screen-hint="build"]') as HTMLElement
-    expect(buildHint).not.toBeNull()
-    expect(buildHint.textContent).toContain(SCREEN_TEXTS_ZH.buildHint)
+    // 新建条件 tab 的说明句已删（用户 2026-12-03 第 2 条）：没编辑任何条件时
+    // 这条提示块整个不渲染，只留三块设置本身
+    expect(document.querySelector('[data-fork-screen-hint="build"]')).toBeNull()
     // 「条件选股」那个 tab 已经合并掉了
     expect(document.querySelector('[data-fork-screen-hint="use"]')).toBeNull()
     cleanup()
@@ -352,7 +351,6 @@ describe('提示与「选择条件」下拉（2026-11-06 合并 tab 后）', () 
     const listHint = document.querySelector('[data-fork-screen-hint="list"]') as HTMLElement
     expect(listHint).not.toBeNull()
     expect(listHint.textContent).toContain(SCREEN_TEXTS_ZH.listHint)
-    expect(buildHint.isConnected).toBe(false)
   })
 
   it('H2 正在编辑某条已保存条件：只有新建条件的提示点名那一条', () => {

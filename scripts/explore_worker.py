@@ -176,9 +176,16 @@ def main() -> int:
 
     # ---- 载入面板（一次，之后每轮只是重跑条件）
     conn = fork_market._connect()  # noqa: SLF001 - 只读行情库
+    clipped = False
     try:
         universe = load_universe(conn, MARKETS, True)
         calendar = load_calendar(conn, start, end)
+        # 起点太早时只保留最近 MAX_PANEL_DAYS 个交易日（用户 2026-12-03 第 4 条把默认
+        # 起点改到 2000-01-01；抽稀减不了面板本身的大小，只能砍载入窗口）。
+        clip_from = scoring.panel_start_index(len(calendar))
+        if clip_from:
+            calendar = calendar[clip_from:]
+            clipped = True
         t0 = time.time()
         dataset = load_dataset(conn, universe, calendar)
         _log(f"面板 {len(universe)} 只 × {len(calendar)} 交易日，载入 {time.time() - t0:.1f}s")
@@ -190,9 +197,18 @@ def main() -> int:
         conn.close()
 
     usable = scoring.usable_days(dataset)
-    days = usable[:: max(1, args.every)]
-    explore.update_session(sid, message=f"面板就绪，评分日 {len(days)} 天")
-    _log(f"评分日 {len(days)}（可用 {len(usable)}）")
+    # 窗口过长时自动抽稀（用户 2026-12-03 第 4 条：默认起点改到 2000-01-01）。
+    # 面板是「全股票 × 整天」的矩阵常驻内存，2000 起约 6300 个交易日、约 3.3G，会顶穿
+    # 1.5G 的内存看门狗。抽稀规则唯一出处在 scoring.sampling_every（含上限常量）。
+    every = scoring.sampling_every(len(usable), max(1, args.every))
+    days = usable[::every]
+    sampling = "" if every == 1 else f"（窗口过长，每 {every} 个交易日取 1 天）"
+    clip_note = (
+        f"；起点过早，面板只从 {calendar[0]} 起（最近 {len(calendar)} 个交易日）"
+        if clipped else ""
+    )
+    explore.update_session(sid, message=f"面板就绪，评分日 {len(days)} 天{sampling}{clip_note}")
+    _log(f"评分日 {len(days)}（可用 {len(usable)}，every={every}，clipped={clipped}）")
 
     rng = random.Random()
     seen: set[str] = set()

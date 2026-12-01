@@ -70,15 +70,16 @@ describe('fork: 分析页筛选行', () => {
     ])
   })
 
-  it('六组触发器宽度各减 10px（市场 128 / 其余 94 / 换手率 110）', () => {
+  it('六组触发器宽度（市场 128 / 其余 94 / 换手率 100）', () => {
     renderBar()
     expect(screen.getByLabelText('全部市场').className).toContain('w-[128px]')
     expect(screen.getByLabelText('全部涨跌').className).toContain('w-[94px]')
     expect(screen.getByLabelText('全部指标').className).toContain('w-[94px]')
     expect(screen.getByLabelText('全部市值').className).toContain('w-[94px]')
     expect(screen.getByLabelText('全部状态').className).toContain('w-[94px]')
-    // 「全部换手率」5 个字，94px 会被压成「全部换…」→ 只有这一组 110px
-    expect(screen.getByLabelText('全部换手率').className).toContain('w-[110px]')
+    // 「全部换手率」5 个字：2026-12-03 第 7 条再减 10px → 100px，靠 px-2 内边距补回来
+    expect(screen.getByLabelText('全部换手率').className).toContain('w-[100px]')
+    expect(screen.getByLabelText('全部换手率').className).toContain('px-2')
   })
 
   it('市场下拉里「全部市场」就是不限（board=all），触发器也显示这个文案', () => {

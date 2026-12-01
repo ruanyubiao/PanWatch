@@ -75,8 +75,12 @@ describe('条件选股弹窗版式', () => {
     const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
     expect(panels.length).toBeGreaterThan(0)
     for (const panel of panels) {
-      expect(panel.className).toContain('overflow-y-auto')
       expect(panel.className).toContain('min-h-0')
+      // 「新建条件」「条件搜索」整块滚；「条件列表」是 flex 列、由里面的表格自己滚
+      // （用户 2026-12-03 第 3 条：表格高度要跟着弹窗走，不能写死 max-h）
+      const scrollsItself = panel.className.includes('overflow-y-auto')
+      const scrollsChild = panel.className.includes('flex-col') && panel.className.includes('overflow-hidden')
+      expect(scrollsItself || scrollsChild).toBe(true)
     }
   })
 
