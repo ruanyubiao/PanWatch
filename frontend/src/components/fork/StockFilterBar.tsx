@@ -69,7 +69,7 @@ export interface StockFilterBarProps {
   counts: Partial<Record<BoardKey, number>>
   filters: MarketTableFilters
   onFiltersChange: (filters: MarketTableFilters) => void
-  /** 组7「关注」开关：只显示已关注（自选）的股票。默认不选中。 */
+  /** 组7「关注」开关：只显示已关注（自选）的股票。默认选中（2026-12-01）。 */
   followedOnly: boolean
   onFollowedOnlyChange: (value: boolean) => void
   /** 组2 的候选动作文案（页面从 bizUi 的 kline.actions.* 取，与徽章同一套叫法） */
@@ -87,6 +87,15 @@ function marketOptionLabel(label: string, count: number | undefined): string {
  * 138。其余几组仍是 104。
  */
 const MARKET_TRIGGER_WIDTH = 'w-[138px]'
+
+/**
+ * 「关注」开关进入页面时的默认值（用户 2026-12-01：默认选中 = 先看自选）。
+ *
+ * 导出成一个常量而不是在页面里写 ``useState(true)``，是为了让这条默认值
+ * 只有一个出处 —— 开关的语义（只看自选）和它的初始状态放在一起，
+ * 免得以后有人在页面里改成 false、又有人在筛选栏里假设它是 true。
+ */
+export const FOLLOWED_ON_BY_DEFAULT = true
 
 export function StockFilterBar({
   board,
