@@ -343,14 +343,12 @@ describe('提示与「选择条件」下拉（2026-11-06 合并 tab 后）', () 
     expect(document.querySelector('[data-fork-screen-hint="use"]')).toBeNull()
     cleanup()
 
-    // 条件列表 tab 有自己的提示
+    // 条件列表 tab 的那句「全部已保存条件…」已删（用户 2026-12-03 第 4 条）
     open()
     fireEvent.mouseDown(document.querySelector('[data-fork-screen-tab="list"]') as HTMLElement, {
       button: 0,
     })
-    const listHint = document.querySelector('[data-fork-screen-hint="list"]') as HTMLElement
-    expect(listHint).not.toBeNull()
-    expect(listHint.textContent).toContain(SCREEN_TEXTS_ZH.listHint)
+    expect(document.querySelector('[data-fork-screen-hint="list"]')).toBeNull()
   })
 
   it('H2 正在编辑某条已保存条件：只有新建条件的提示点名那一条', () => {
@@ -358,13 +356,11 @@ describe('提示与「选择条件」下拉（2026-11-06 合并 tab 后）', () 
     expect(
       document.querySelector('[data-fork-screen-hint="build"]')!.textContent,
     ).toContain(SCREEN_PRESET_TEXTS_ZH.editingPreset('四连阳'))
-    // 列表 tab 不该被「正在编辑」污染
+    // 列表 tab 已经没有提示块了（不渲染 = 不会被「正在编辑」污染）
     fireEvent.mouseDown(document.querySelector('[data-fork-screen-tab="list"]') as HTMLElement, {
       button: 0,
     })
-    expect(
-      document.querySelector('[data-fork-screen-hint="list"]')!.textContent,
-    ).not.toContain('正在编辑')
+    expect(document.querySelector('[data-fork-screen-hint="list"]')).toBeNull()
   })
 
   it('H3 下拉只有一份：选中即交给父组件', async () => {

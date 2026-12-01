@@ -1075,9 +1075,19 @@ export default function StocksPage() {
    * 提交时被校验拦下。
    */
   const openScreenDialog = useCallback(
-    (fromPreset?: string) => {
+    (fromPreset?: string, opts?: { fromResult?: boolean }) => {
       const preset = fromPreset ? presets.find(item => item.name === fromPreset) : null
-      const base = preset ? preset.request : screenResult?.request ?? null
+      /**
+       * 草稿的起点。
+       *
+       * 用户 2026-12-03 第 2 条：**新建条件默认什么都不选、什么都不带**。
+       * 所以工具栏那颗「条件选股」进来是空的；只有两个显式入口会带内容 ——
+       *   · 编辑某条已保存条件（列表里的「编辑」/ `fromPreset` 有值）；
+       *   · 结果横幅上的「修改条件」（`fromResult`，把刚跑过的那份请求带回来）。
+       * 以前是「普通打开也沿用上一次跑过的请求」，于是下拉写着「请选择条件」、
+       * 下面却挂着一整套上次的条件树，看起来像默认选中了一条不存在的东西。
+       */
+      const base = preset ? preset.request : opts?.fromResult ? screenResult?.request ?? null : null
       setScreenInitial(base ? { ...base, rule: fillDefaultParams(base.rule) } : null)
       setScreenPresetName(preset ? preset.name : null)
       setScreenOpen(true)
@@ -3156,7 +3166,7 @@ export default function StocksPage() {
                     response={screenResult.response}
                     request={screenResult.request}
                     savedName={screenPresetName}
-                    onEdit={() => openScreenDialog()}
+                    onEdit={() => openScreenDialog(undefined, { fromResult: true })}
                     onExit={() => setScreenResult(null)}
                   />
                 ) : null
