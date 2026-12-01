@@ -40,13 +40,13 @@ export const ANALYSIS_HISTORY_TAB_TEXTS_ZH = {
     kind: '类型',
     preset: '条件',
     range: '区间',
-    // 表头统一格式（用户 2026-12-01）：胜率 p / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 n
-    p: '胜率 p',
+    // 表头统一格式（用户 2026-12-01）：胜率 P / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 N
+    p: '胜率 P',
     win: '平均盈利 W',
     loss: '平均亏损 L',
     expect: '期望 E',
     score: '分数 S',
-    samples: '样本 n',
+    samples: '样本 N',
     status: '状态',
     created: '创建时间',
     actions: '',

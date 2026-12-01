@@ -334,12 +334,12 @@ export const SCREEN_TEXTS_ZH = {
   listCount: (n: number) => `共 ${n} 条`,
   listColName: '名字',
   listColScore: '分数 S',
-  listColProb: '胜率 p',
+  listColProb: '胜率 P',
   // 2026-11-30：条件列表要能一眼看到四个描述量 + 样本数（用户第 3 条）
   listColWin: '平均盈利 W',
   listColLoss: '平均亏损 L',
   listColExpect: '期望 E',
-  listColSignals: '样本 n',
+  listColSignals: '样本 N',
   listColKeep: '结论',
   // 六列表头的悬停说明（文案不许留在组件里，i18n 检查会拦）
   hintProb: '命中样本里「持有到 20 日收盘为正」的占比',

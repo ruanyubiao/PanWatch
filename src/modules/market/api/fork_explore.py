@@ -92,3 +92,18 @@ def history(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)) -> 
         return explore.history(page=page, size=size)
     except explore.ExploreError as exc:
         raise _bad(503, "explore_unavailable", str(exc)) from exc
+
+
+@router.post("/screen/explore/history/{log_id}/save")
+def save_history_item(log_id: int) -> dict[str, Any]:
+    """把历史条件里的一条保存成正式选股条件（页面「保存」按钮）。
+
+    分数与四个描述量照搬，不重算；同名已存在则 409，不覆盖。
+    """
+    try:
+        return explore.save_as_preset(log_id)
+    except explore.ExploreError as exc:
+        message = str(exc)
+        code = "explore_save_conflict" if "已存在同名条件" in message else "explore_save_failed"
+        status = 409 if code == "explore_save_conflict" else 400
+        raise _bad(status, code, message) from exc

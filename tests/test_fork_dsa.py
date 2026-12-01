@@ -1300,83 +1300,67 @@ def _quote(price, pct, day, when="10:44:33"):
     }
 
 
-def test_intraday_quote_replaces_price_but_not_technicals(monkeypatch):
-    """盘中：现价/涨跌幅/量额取快照，均线与 asof 仍是上一交易日收盘。
+def _no_quote(code):
+    raise AssertionError("深度分析2 只读已收盘日线，不该再取实时快照")
 
-    这是「分析出来都是昨天的数据」那个 bug 的回归钉：库里最新一根是 11-23，
-    今天 11-24 盘中就该显示 11-24 的现价，同时技术指标明确标注基准日是 11-23。
+
+def test_price_always_comes_from_closed_bar(monkeypatch):
+    """现价/涨跌幅一律取库里最新一根已收盘日线，就算快照日期更新也不覆盖。
+
+    用户 2026-12-01 明确：这两个数是收盘价、写死在报告里，刷新不能变成实时行情。
     """
     bars = [_bar("2026-11-20", 20.0), _bar("2026-11-23", 22.05)]
     _patch_snapshot_db(monkeypatch, bars)
-    monkeypatch.setattr(dsa_data, "load_realtime_quote", lambda code: _quote(21.61, -2.0, "2026-11-24"))
+    monkeypatch.setattr(dsa_data, "load_realtime_quote", _no_quote)
 
     snap = dsa_data.load_market_snapshot("000975")
 
-    assert snap["intraday"] is True
-    assert snap["price"] == 21.61  # 今天的快照价，不是 22.05 那根日线
-    assert snap["change_pct"] == -2.0
-    assert snap["amount"] == 483_206_628
-    assert snap["asof"] == "2026-11-23"  # 技术指标基准日仍是上一交易日
+    assert snap["intraday"] is False
+    assert snap["price"] == 22.05  # 11-23 收盘价
+    assert snap["change_pct"] == 0.5
+    assert snap["amount"] == 20_000_000
+    assert snap["asof"] == "2026-11-23"
     assert snap["bar_close"] == 22.05
-    assert snap["quote_date"] == "2026-11-24"
-    assert snap["quote_time"] == "2026-11-24 10:44:33"
-    # 均线来自日线，不能被快照改写
+    assert snap["quote_date"] is None
+    assert snap["quote_time"] is None
     assert snap["ma5"] == 22.05
 
 
-def test_quote_not_newer_than_bar_keeps_eod_semantics(monkeypatch):
-    """收盘后快照日期 == 日线日期：不标 intraday，价格以日线为准（同一份数据）。"""
-    bars = [_bar("2026-11-23", 22.05)]
+def test_asof_restore_also_reads_only_bars(monkeypatch):
+    """按报告基准日复原（as_of）同样只读库，不叠加实时价。"""
+    # 复原路径的日期过滤在 SQL 里（where trade_date <= as_of），这里的假库不执行 SQL，
+    # 所以只喂它基准日当天及之前的那几根日线。
+    bars = [_bar("2026-11-19", 19.5), _bar("2026-11-20", 20.0)]
     _patch_snapshot_db(monkeypatch, bars)
-    monkeypatch.setattr(dsa_data, "load_realtime_quote", lambda code: _quote(22.05, 7.93, "2026-11-23"))
+    monkeypatch.setattr(dsa_data, "load_realtime_quote", _no_quote)
 
-    snap = dsa_data.load_market_snapshot("000975")
+    snap = dsa_data.load_market_snapshot("000975", as_of="2026-11-20")
 
     assert snap["intraday"] is False
-    assert snap["price"] == 22.05
-    assert snap["quote_date"] is None
-    assert snap["asof"] == "2026-11-23"
+    assert snap["price"] == 20.0
+    assert snap["asof"] == "2026-11-20"
 
 
-def test_quote_failure_falls_back_to_bar_with_reason(monkeypatch):
-    """快照挂了退回日线，并把原因留给页面，不要静默把旧数据当今天。"""
+def test_prompt_states_close_price_basis(monkeypatch):
+    """提示词必须写清价格是「收盘」定格数据，并禁止写成实时/盘中。"""
     bars = [_bar("2026-11-23", 22.05)]
     _patch_snapshot_db(monkeypatch, bars)
-    monkeypatch.setattr(
-        dsa_data,
-        "load_realtime_quote",
-        lambda code: {"available": False, "reason": "实时快照取数失败：timeout"},
-    )
-
-    snap = dsa_data.load_market_snapshot("000975")
-
-    assert snap["intraday"] is False
-    assert snap["price"] == 22.05
-    assert "timeout" in (snap["quote_reason"] or "")
-
-
-def test_prompt_marks_quote_and_bar_dates_separately(monkeypatch):
-    """提示词必须同时写清「快照时间」和「技术指标基准日」，并禁止混用两者涨跌幅。"""
-    bars = [_bar("2026-11-23", 22.05)]
-    _patch_snapshot_db(monkeypatch, bars)
-    monkeypatch.setattr(dsa_data, "load_realtime_quote", lambda code: _quote(21.61, -2.0, "2026-11-24"))
+    monkeypatch.setattr(dsa_data, "load_realtime_quote", _no_quote)
     snap = dsa_data.load_market_snapshot("000975")
 
     text = prompt_mod.build_user_prompt(
         snapshot=snap,
-        phase={"phase": "intraday", "label": "盘中", "market_local_time": "2026-11-24 10:44"},
+        phase={"phase": "closed", "label": "盘后", "market_local_time": "2026-11-24 10:44"},
         boards={"available": False},
         flow={"available": False},
         news={"available": False},
         limitations=[],
     )
 
-    assert "2026-11-24 10:44:33" in text
-    assert "技术指标基准日 2026-11-23" in text
-    assert "未收盘" in text
-    assert "不得把今日涨跌幅写成上一交易日" in text
-    # 盘中不得出现「收盘价」这种把快照当收盘的说法
-    assert "| 收盘价 |" not in text
+    assert "2026-11-23 收盘" in text
+    assert "收盘后分析" in text
+    assert "实时快照" not in text
+    assert "不得写成「实时」「盘中」" in text
 
 
 # ── 历史列表 / 名称解析 ──────────────────────────────────────────────────

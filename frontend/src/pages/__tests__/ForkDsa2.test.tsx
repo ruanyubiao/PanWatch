@@ -145,7 +145,21 @@ describe('深度分析2 页面', () => {
     expect(screen.getByText(/新闻面未纳入/)).toBeTruthy()
   })
 
-  it('盘中报告：头部标出实时快照与「技术面基于上一交易日」，不把昨天的涨跌当今天', async () => {
+  it('收盘报告：头部标「收盘价 · 数据截至」，价格是写死的那份收盘数据', async () => {
+    getHistory.mockResolvedValue({ symbol: '000975', name: '山金国际', count: 0, items: [] })
+    renderPage('000975')
+    // 默认 latest 夹具是 002256 那份；本用例只关心价格口径，名字用夹具里的
+    expect(await screen.findByText('兆新股份')).toBeTruthy()
+    // 价格与涨跌幅直接取报告里的 meta，不再取实时行情
+    expect(screen.getByText('2.93')).toBeTruthy()
+    const badge = document.querySelector('[data-dsa2-close-price="1"]') as HTMLElement
+    expect(badge).toBeTruthy()
+    expect(badge.textContent).toBe('收盘价 · 数据截至 2026-10-19')
+    expect(screen.queryByText(/实时快照/)).toBeNull()
+    expect(document.querySelector('[data-dsa2-intraday="1"]')).toBeNull()
+  })
+
+  it('老报告（生成于盘中）：照实标「盘中快照」，不许说成收盘价', async () => {
     latest.mockResolvedValue({
       id: 8,
       symbol: '000975',
@@ -172,7 +186,9 @@ describe('深度分析2 页面', () => {
     expect(await screen.findByText('山金国际')).toBeTruthy()
     expect(screen.getByText('21.61')).toBeTruthy()
     expect(screen.getByText('-2.00%')).toBeTruthy()
-    expect(screen.getByText('实时快照 10:44 · 技术面基于 2026-11-23 收盘')).toBeTruthy()
+    expect(screen.getByText('盘中快照 10:44 · 技术面基于 2026-11-23 收盘')).toBeTruthy()
+    // 老报告不能冒充收盘价
+    expect(document.querySelector('[data-dsa2-close-price="1"]')).toBeNull()
     expect(screen.getByText('技术指标基准日 2026-11-23（已收盘日线）')).toBeTruthy()
   })
 

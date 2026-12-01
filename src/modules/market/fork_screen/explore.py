@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from . import preset_store
+from . import preset_store, presets
 
 logger = logging.getLogger(__name__)
 
@@ -233,6 +233,72 @@ def history(*, page: int = 1, size: int = 20) -> dict[str, Any]:
         "created_at": _stamp(row["created_at"]),
     } for row in rows]
     return {"page": page, "size": size, "total": total, "items": items}
+
+
+def read_log(log_id: int) -> Optional[dict[str, Any]]:
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"select * from {LOG_TABLE} where id = %s", (int(log_id),))
+        row = cur.fetchone()
+    return None if not row else dict(row)
+
+
+def save_as_preset(log_id: int) -> dict[str, Any]:
+    """把「历史条件」里的一条保存成正式选股条件（页面那一列的「保存」按钮）。
+
+    规则 JSON 原样搬过去；分数与四个描述量一起写，**不重算** —— 页面显示的就是
+    当时算出来的那几个数，重算会让两边对不上。
+
+    同名已存在时直接报错，不覆盖：搜索会产出大量微调版，静默覆盖等于悄悄换掉
+    一条正在被使用的条件。
+    """
+    row = read_log(log_id)
+    if not row:
+        raise ExploreError(f"历史记录里没有 id={log_id} 这一条")
+    rule = row.get("rule")
+    if isinstance(rule, (str, bytes)):
+        try:
+            rule = json.loads(rule)
+        except ValueError as exc:
+            raise ExploreError("这条候选的规则 JSON 已损坏，无法保存") from exc
+    if not isinstance(rule, dict) or not rule:
+        raise ExploreError("这条候选没有可保存的规则内容")
+
+    name = str(row.get("name") or "").strip()
+    if not name:
+        raise ExploreError("这条候选没有名字，无法保存")
+
+    score = _num(row.get("score"))
+    prob = _num(row.get("prob"))
+    try:
+        record = presets.save(
+            name,
+            rule,
+            overwrite=False,
+            note="来自条件探索（搜索得到）",
+            score=score,
+        )
+    except presets.PresetExists as exc:
+        raise ExploreError(f"已存在同名条件「{name}」，请先改名或删掉旧的") from exc
+    except presets.PresetError as exc:
+        raise ExploreError(str(exc)) from exc
+
+    # 四个描述量一起写；缺哪个留 NULL（没算出来的数不编）
+    if score is not None or prob is not None:
+        try:
+            presets.set_score(
+                name,
+                score,
+                prob=prob,
+                avg_win=_num(row.get("avg_win")),
+                avg_loss=_num(row.get("avg_loss")),
+                expectancy=_num(row.get("expct")),
+                signals=None if row.get("n_signals") is None else int(row["n_signals"]),
+            )
+        except presets.PresetError as exc:
+            raise ExploreError(str(exc)) from exc
+    logger.info("条件探索：把 %s 保存为选股条件（分数 %s）", name, score)
+    return {"name": record.get("name", name), "score": score, "prob": prob}
 
 
 # ------------------------------------------------------------------ worker 记账
