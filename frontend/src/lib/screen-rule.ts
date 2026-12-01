@@ -346,7 +346,7 @@ export const SCREEN_TEXTS_ZH = {
   hintWin: '盈利样本的平均到期收益',
   hintLoss: '亏损样本的平均亏损幅度（正数）',
   hintExpect: 'E = p×W − (1−p)×L，每笔平均能拿到多少',
-  hintScore: '分数 = 期望 E × 10；0 分不赚不赔，负分照实显示',
+  hintScore: '分数 = 期望 E × 10；0 分不赚不赔，负分照实显示。这里是全历史口径（2021-01-04 起），区间不同分数会变，近一段的表现看「条件分析」历史',
   hintSignals: '命中样本数（门槛：≥300）',
   hintScoreButton: '按 p/W/L/E 口径重新计算这条条件的分数（后台跑，约 6 分钟）',
   keepPass: '合格',
