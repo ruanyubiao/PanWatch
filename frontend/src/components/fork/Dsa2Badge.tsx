@@ -20,6 +20,7 @@
  */
 import { BadgeChip } from '@panwatch/biz-ui/components/badge-chip'
 import { resolveSuggestionColorClass } from '@panwatch/biz-ui/components/suggestion-action'
+import { cn } from '@panwatch/base-ui'
 import { dsaBadgeLabel } from '@/lib/dsa-api'
 
 export interface Dsa2BadgeProps {
@@ -29,10 +30,16 @@ export interface Dsa2BadgeProps {
   score?: number | null
   /** 悬停提示：来源那行在前、原提示在后（与 AI 徽章同一写法） */
   title?: string
+  /**
+   * 已过期（报告不是今天跑的）。UI 变换规则与 AI 徽章**逐字相同**：
+   * ``className`` 上叠一个 ``opacity-50``（见上游 ``ai-suggestion-badge.tsx``），
+   * 不做划线、不换颜色 —— 两颗粒子的「过期」必须长得一样，否则一列里两种淡法。
+   */
+  expired?: boolean
   onClick?: () => void
 }
 
-export function Dsa2Badge({ advice, score, title, onClick }: Dsa2BadgeProps) {
+export function Dsa2Badge({ advice, score, title, expired = false, onClick }: Dsa2BadgeProps) {
   const label = dsaBadgeLabel({ advice, score })
   if (!label) return null
   return (
@@ -43,7 +50,7 @@ export function Dsa2Badge({ advice, score, title, onClick }: Dsa2BadgeProps) {
         size="md"
         title={title}
         onClick={onClick}
-        className={resolveSuggestionColorClass(undefined, advice)}
+        className={cn(resolveSuggestionColorClass(undefined, advice), expired && 'opacity-50')}
       />
     </span>
   )

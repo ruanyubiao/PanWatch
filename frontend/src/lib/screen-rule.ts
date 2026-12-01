@@ -257,7 +257,7 @@ export const SCREEN_TEXTS_ZH = {
   tradingDaysHint: '1–250；均线等指标所需的更早历史自动补足，不计入窗口',
   asofLabel: '窗口截止日',
   asofEnable: '启用',
-  asofHint: '不勾「启用」= 最新交易日；勾上后 30 个交易日从这天往前数，非交易日自动取之前最近的交易日',
+  asofHint: '不勾 = 最新交易日；勾上则从该日往前数 30 个交易日（非交易日自动回退）',
   asofInvalid: '数据截至需为 YYYY-MM-DD 格式的日期',
   asofFallback: (actual: string, requested: string) => `${actual}（请求 ${requested}，已回退到之前最近的交易日）`,
   marketCap: '总市值（亿元）',

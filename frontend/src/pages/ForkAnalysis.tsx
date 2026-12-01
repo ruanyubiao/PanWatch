@@ -5,7 +5,7 @@ import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wall
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
-import { openDsa2Window, getDsaBadges, isBeijingCode, type DsaBadge } from '@/lib/dsa-api'
+import { openDsa2Window, getDsaBadges, isBeijingCode, isDsaBadgeExpired, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
 // 条件探索入口的那颗按钮已移除（用户 2026-12-02 第 3 条），对应函数不再引入
 import {
@@ -285,8 +285,10 @@ const MARKET_ROW_TEXTS_ZH = {
   predictMissingHint: '当日模型预测还没生成（每天 17:00 行情同步后跑一次推理）',
   /** 指标列第三颗徽章的来源行（深度分析2 的结论） */
   dsa2: '深度分析2',
-  /** 报告不是今天跑的 —— 明写出来，别让人把三天前的结论当成今天的 */
-  dsa2Stale: '（非当日）',
+  /** 报告不是今天跑的 —— 明写出来，别让人把三天前的结论当成今天的。
+   *  2026-12-01 用户第 1 条：与 AI 徽章统一用「（已过期）」这个说法（原来写「（非当日）」），
+   *  徽章的淡出也照 AI 那颗的 ``opacity-50``，见 ``Dsa2Badge``。 */
+  dsa2Stale: '（已过期）',
 }
 
 /**
@@ -1983,19 +1985,20 @@ export default function StocksPage() {
     return dsa2Badges[code] || null
   }
 
-  /** 徽章悬停提示的第一行：``深度分析2 · 11-25 16:39``（不是今天跑的再标「（非当日）」）。 */
+  /**
+   * 徽章悬停提示的第一行：``深度分析2 · 11-25 16:39（已过期）``。
+   *
+   * 过期判定与 AI 徽章同一口径（不是今天跑的就算过期），判定函数在 ``dsa-api``
+   * 里只写一份；这里只负责拼时间戳和文案，不再自己比年月日。
+   */
   const dsa2HintOf = (badge: DsaBadge): string => {
     const raw = badge.created_at
     const when = raw ? new Date(raw) : null
     if (!when || Number.isNaN(when.getTime())) return MARKET_ROW_TEXTS_ZH.dsa2
     const pad = (n: number) => String(n).padStart(2, '0')
     const stamp = `${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`
-    const today = new Date()
-    const isToday =
-      when.getFullYear() === today.getFullYear() &&
-      when.getMonth() === today.getMonth() &&
-      when.getDate() === today.getDate()
-    return `${MARKET_ROW_TEXTS_ZH.dsa2} · ${stamp}${isToday ? '' : MARKET_ROW_TEXTS_ZH.dsa2Stale}`
+    const stale = isDsaBadgeExpired(badge) ? MARKET_ROW_TEXTS_ZH.dsa2Stale : ''
+    return `${MARKET_ROW_TEXTS_ZH.dsa2} · ${stamp}${stale}`
   }
 
   /**
@@ -2041,7 +2044,11 @@ export default function StocksPage() {
         klineTr={klineTr}
         technicalHint={hint.techText}
         aiHint={hint.aiText}
-        dsa2={dsa2}
+        dsa2={
+          dsa2
+            ? { advice: dsa2.advice, score: dsa2.score, expired: isDsaBadgeExpired(dsa2) }
+            : null
+        }
         dsa2Hint={dsa2 ? dsa2HintOf(dsa2) : null}
         onOpenDsa2={() => openDsa2Window(row.code)}
         onOpenKline={() => openMarketKline(row)}

@@ -216,6 +216,28 @@ export interface DsaBadgesResponse {
   items: DsaBadge[]
 }
 
+/**
+ * 深度分析2 徽章的过期判定（用户 2026-12-01 第 1 条：「和上一个 ai 按钮一样，适用已过期」）。
+ *
+ * 规则与 AI 徽章对齐：**报告不是今天跑的 = 已过期**。AI 徽章那边这是后端算好的
+ * ``is_expired``；深度分析2 的报告没有这个字段，所以在展示层用同一口径现算一次 ——
+ * 判定只写在这里，表格、提示文案、徽章变淡三处都从这里取，不各算一遍。
+ */
+export function isDsaBadgeExpired(
+  badge: Pick<DsaBadge, 'created_at'>,
+  now: Date = new Date(),
+): boolean {
+  const raw = badge.created_at
+  if (!raw) return false
+  const when = new Date(raw)
+  if (Number.isNaN(when.getTime())) return false
+  return (
+    when.getFullYear() !== now.getFullYear() ||
+    when.getMonth() !== now.getMonth() ||
+    when.getDate() !== now.getDate()
+  )
+}
+
 export const DSA_POLL_MS = 2500
 export const DSA_QUEUE_POLL_MS = 3000
 

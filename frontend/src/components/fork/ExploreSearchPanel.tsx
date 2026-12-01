@@ -11,7 +11,7 @@
  * -------------------------
  * - 没有「设置搜索条件」这个大标题；
  * - 三个设置各占**一行**，一行里依次是「标题 → 输入控件 → 说明」；
- * - 输入控件固定 160px（`w-40`），不随弹窗宽度拉伸 —— 否则三行控件的右边缘
+ * - 输入控件固定 240px（`w-60`），不随弹窗宽度拉伸 —— 否则三行控件的右边缘
  *   参差不齐，说明文字也跟着飘。
  *
  * 状态（用户第 4 条）
@@ -40,8 +40,8 @@ import { listPresets, type ScreenPreset } from '@/lib/screen-presets'
 const POLL_MS = 5000
 // Radix 的 Select 不允许 value=""（空串=未选），所以空条件用一个哨兵值，提交前映射回 null
 const EMPTY_BASE = '__empty__'
-/** 输入控件固定宽度：w-40 = 160px（用户第 2 条「限制长度 160」） */
-const CONTROL_WIDTH = 'w-40'
+/** 输入控件固定宽度：w-60 = 240px（用户 2026-12-01 第 2 条，原来 160） */
+const CONTROL_WIDTH = 'w-60'
 
 export interface ExploreSearchPanelProps {
   /** 打开历史条件页（由弹窗注入：新窗口打开 /explore，不带导航） */
