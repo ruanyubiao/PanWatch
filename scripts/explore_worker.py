@@ -144,7 +144,9 @@ def main() -> int:
     ap.add_argument("--session", type=int, required=True)
     ap.add_argument("--every", type=int, default=1, help="抽样：每 N 个交易日取一天（1=全量）")
     ap.add_argument(
-        "--mem-gb", type=float, default=2.5,
+        # 云服务器 4G，其中 mysqld 常驻 1.8G、PanWatch 0.19G，真正能借的只有 1G 上下。
+        # 定 1.5G：超了先杀自己，绝不触发内核 OOM 去挑最大的进程（那会是 mysqld）。
+        "--mem-gb", type=float, default=1.5,
         help="内存上限（GB）。超了让本进程抛 MemoryError 并退出，"
              "而不是把 4G 的整台机器拖到 OOM —— 同机的 PanWatch 不能被搜索连累。",
     )
