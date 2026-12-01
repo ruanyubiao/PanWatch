@@ -30,6 +30,7 @@ import json
 import os
 import random
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -65,6 +66,44 @@ EMPTY_RULE = {
 
 MARKETS = ["sh", "sz", "cyb", "kcb"]
 TRADING_DAYS = 30
+
+
+def _rss_bytes() -> int:
+    """当前进程常驻内存（字节）。Linux 的 /proc/self/statm 第二列是 RSS 页数。"""
+    try:
+        with open("/proc/self/statm", encoding="ascii") as handle:
+            pages = int(handle.read().split()[1])
+        return pages * os.sysconf("SC_PAGE_SIZE")
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _guard_memory(limit_gb: float) -> None:
+    """内存看门狗：超线就自己退出，别让内核 OOM 把同机的 PanWatch 一起杀掉。
+
+    为什么不用 ``RLIMIT_AS``：numpy/BLAS 的虚拟地址空间远大于实际占用，一设就
+    容易在正常运行时误触 MemoryError；按 RSS 判更准。
+
+    退出码 3 + 会话写 failed，页面会显示原因，不会一直「计算中」。
+    """
+    limit = int(limit_gb * 1024 ** 3)
+
+    def watch() -> None:
+        while True:
+            time.sleep(10)
+            used = _rss_bytes()
+            if used <= limit:
+                continue
+            message = f"内存超限（{used / 1024 ** 3:.1f} GB > {limit_gb:g} GB），已停止搜索"
+            _log(message)
+            try:
+                sid = int(os.environ.get("EXPLORE_SESSION_ID") or 0)
+                if sid:
+                    explore.update_session(sid, status="failed", message=message)
+            finally:
+                os._exit(3)
+
+    threading.Thread(target=watch, name="mem-guard", daemon=True).start()
 
 
 def _log(message: str) -> None:
@@ -104,7 +143,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--session", type=int, required=True)
     ap.add_argument("--every", type=int, default=1, help="抽样：每 N 个交易日取一天（1=全量）")
+    ap.add_argument(
+        "--mem-gb", type=float, default=2.5,
+        help="内存上限（GB）。超了让本进程抛 MemoryError 并退出，"
+             "而不是把 4G 的整台机器拖到 OOM —— 同机的 PanWatch 不能被搜索连累。",
+    )
     args = ap.parse_args()
+
+    _guard_memory(args.mem_gb)
 
     session = explore.read_session(args.session)
     if not session:
