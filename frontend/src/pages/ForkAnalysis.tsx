@@ -1150,21 +1150,24 @@ export default function StocksPage() {
 
   /** 弹窗里的「删除」：按钮一直在，没保存过时禁用（第 5 条），点了先确认。 */
   const handleDeletePreset = useCallback(
-    async (name: string) => {
+    // 返回 true/false 给弹窗：只有真删成功才让它把条件树清空（用户 2026-12-03 第 1 条）
+    async (name: string): Promise<boolean> => {
       const ok = await confirmAction(SCREEN_PRESET_TEXTS_ZH.deleteConfirm(name), {
         destructive: true,
         title: SCREEN_PRESET_TEXTS_ZH.deleteTitle,
       })
-      if (!ok) return
+      if (!ok) return false
       try {
         await deletePreset(name)
         // 删完不关弹窗：「条件列表」里还要接着管别的条件
         if (screenPresetName === name) setScreenPresetName(null)
         toast(SCREEN_PRESET_TEXTS_ZH.deleted(name), 'success')
         await reloadPresets()
+        return true
       } catch (exc) {
         const message = exc instanceof Error ? exc.message : String(exc)
         toast(SCREEN_PRESET_TEXTS_ZH.deleteFailed(message), 'error')
+        return false
       }
     },
     [confirmAction, reloadPresets, screenPresetName, toast],
@@ -2550,7 +2553,7 @@ export default function StocksPage() {
         presetName={screenPresetName}
         presets={presets}
         onSelectPreset={handlePickScreenPreset}
-        onDeletePreset={name => void handleDeletePreset(name)}
+        onDeletePreset={name => handleDeletePreset(name)}
         onSavePreset={(request, name) => void handleSaveFromDialog(request, name)}
         onResult={(response, request) => setScreenResult({ request, response })}
         onRefreshPresets={() => void reloadPresets()}
