@@ -6,10 +6,16 @@
  * 带一句人话（60 分 = 能拿去用；50 分 = 和随机一样）。
  */
 
+import type { Perf20 } from '@/lib/analysis-api'
+
 export const ANALYSIS_SCORE_TEXTS_ZH = {
   train: '推理评分',
   test: '验证评分',
   single: '评分',
+  /** 新版单分数（2026-12-01）：一个数，0 = 不赚不赔 */
+  newScore: '分数',
+  expectancy: '期望',
+  scaleNew: '分数 = 期望值 × 10（20 日到期收益）· 0 = 不赚不赔 · 负分照实显示',
   pending: '跑完才有分数',
   scale: '50 = 和随机买入一样 · 每多 5 分 = 多 1pp · 60 = 比随机好 2pp（能用）· 85 = 好 7pp',
   verdict: '综合判断',
@@ -69,6 +75,12 @@ export interface AnalysisScoreCardProps {
   trainHint?: string
   testHint?: string
   compact?: boolean
+  /**
+   * 新版单分数（用户 2026-12-01）：给了就只画这一张「分数」卡，
+   * 分数 = 期望值 × 10，0 = 不赚不赔；下面一行给 p / W / L / 样本。
+   * 不给（老任务、条件推理）就沿用原来的两段分显示。
+   */
+  perf?: Perf20 | null
 }
 
 export function AnalysisScoreCard({
@@ -79,9 +91,31 @@ export function AnalysisScoreCard({
   trainHint,
   testHint,
   compact = false,
+  perf = null,
 }: AnalysisScoreCardProps) {
   const T = ANALYSIS_SCORE_TEXTS_ZH
   const label = verdict?.verdict ? SCORE_VERDICTS_ZH[verdict.verdict] ?? verdict.verdict : null
+  // 新版口径优先：一个分数、四数并列，不再区分推理段 / 测试段
+  if (perf) {
+    const hint = `${perf.p.toFixed(1)}% 胜率 · 均盈 ${perf.avg_win == null ? '—' : `+${perf.avg_win.toFixed(2)}%`}`
+      + ` · 均亏 ${perf.avg_loss == null ? '—' : `-${perf.avg_loss.toFixed(2)}%`} · ${perf.n} 笔`
+    return (
+      <div className="rounded-lg border border-border/60 bg-accent/10 p-3" data-fork-analysis-scores>
+        <div className="flex flex-wrap items-stretch gap-2">
+          <ScoreBox label={T.newScore} score={perf.score} hint={hint} />
+          <div className="flex min-w-[180px] flex-1 flex-col justify-center gap-0.5 text-[11px]">
+            <p>
+              <span className="text-muted-foreground">{T.expectancy}：</span>
+              <span className={perf.expectancy > 0 ? 'font-medium text-emerald-600' : 'font-medium text-rose-600'}>
+                {`${perf.expectancy > 0 ? '+' : ''}${perf.expectancy.toFixed(2)}%`}
+              </span>
+            </p>
+            {!compact && <p className="text-[10px] text-muted-foreground">{T.scaleNew}</p>}
+          </div>
+        </div>
+      </div>
+    )
+  }
   // 用户 2026-11-04 第 1 条：分析任务只剩一段（不再有测试段），所以只画一张卡；
   // 有条件推理的老任务仍然有两段，照样两张。
   const single = test == null

@@ -31,7 +31,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse
 
 from ..api import fork_market
-from ..fork_analysis import ablation, backfill, excel, leaderboard, methods, runner, significance, stats, store
+from ..fork_analysis import ablation, backfill, excel, leaderboard, methods, newscore, runner, significance, stats, store
 from ..fork_analysis.models import AnalysisCreate, horizons_for
 from ..fork_screen import presets
 
@@ -85,6 +85,9 @@ def _meta_view(preset_name: str, meta: dict[str, Any]) -> dict[str, Any]:
     try:
         view["counts"] = store.counts_for(conn, view["method"])
         view["recent_days"] = store.day_rows(conn, 20)
+        # 新版单分数（用户 2026-12-01）：p / W / L / E / 分数 / 样本，只有 20 日一个口径。
+        # 历史列表直接显示这几列，不再用老的两段分（推理分 / 测试分）。
+        view["perf20"] = newscore.perf20(conn, view["method"])
     finally:
         conn.close()
     try:

@@ -91,7 +91,7 @@ export const ANALYSIS_DIALOG_TEXTS_ZH = {
   inferSplitPending: '还在估算区间，稍等一下再创建（条件推理需要被后端的切分点）',
   validateDays: '验证天数',
   // 用户 2026-10-23：提示改成「向未来看几个交易日」，不再带 1–30（范围由控件自己限住）
-  validateDaysHint: '向未来看几个交易日，结束时间会自动往前留出这段',
+  validateDaysHint: '向未来看几个交易日（新版评分固定 20 日，改小会导致分数列为「—」）',
   validateDaysUnit: '个交易日',
   market: '股票范围',
   marketAll: '全部',
@@ -241,7 +241,7 @@ export function AnalysisDialog({
     method: 'stat_v3',
     startDate: DEFAULT_START,
     endDate: '',
-    validateDays: 30,
+    validateDays: 20,
     inferEnabled: false,
     inferIterations: DEFAULT_ITERATIONS,
   })
@@ -292,7 +292,7 @@ export function AnalysisDialog({
       startDate: DEFAULT_START,
       // 预估回来之前先给一个合理的默认，回来后由 max_end_date 覆盖（用户没手选时）
       endDate: asof ?? DEFAULT_TRAIN_END,
-      validateDays: 30,
+      validateDays: 20,
       inferEnabled: false,
       inferIterations: DEFAULT_ITERATIONS,
     })
@@ -991,6 +991,7 @@ export function AnalysisDialog({
                     test={scoresOf(standard).test}
                     trainGrade={scoresOf(standard).trainGrade}
                     verdict={run.score_verdict ?? scoresOf(standard).verdict}
+                    perf={run.perf20 ?? null}
                   />
                   <AnalysisMethodResult runId={run.run_id} report={standard.result} compact />
                   <div className="flex flex-wrap items-center gap-2">

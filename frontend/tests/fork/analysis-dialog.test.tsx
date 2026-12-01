@@ -552,21 +552,30 @@ describe('AnalysisDialog', () => {
     expect(screen.getByRole('button', { name: '停止' })).toBeTruthy()
   })
 
-  it('历史记录显示有效范围（通用 / 个股）', async () => {
+  it('历史记录显示新版六列（胜率 / 均盈 / 均亏 / 期望 / 分数 / 样本），不再有推理分 / 测试分', async () => {
     mocks.listRuns.mockResolvedValue([])
     mocks.history.mockResolvedValue([
-      runMeta({ run_id: 'r-general', status: 'done', running: false, kind: 'infer',
-        score_train: 66.2, score_test: 64.0, scope_label: '通用' }),
-      runMeta({ run_id: 'r-stock', status: 'done', running: false, kind: 'infer',
-        score_train: 55.0, score_test: 52.0, scope_label: '个股', stock_best_score: 88.4 }),
+      runMeta({ run_id: 'r-new', status: 'done', running: false, kind: 'analysis',
+        perf20: { horizon: 20, n: 812, wins: 502, p: 61.8, avg_win: 9.4, avg_loss: 6.1,
+          expectancy: 2.03, score: 20.3 } }),
+      runMeta({ run_id: 'r-null', status: 'done', running: false, kind: 'analysis', perf20: null }),
     ])
     renderDialog()
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: '历史任务' }))
-    await waitFor(() => expect(document.querySelectorAll('[data-fork-history-scope]').length).toBe(2))
-    expect(screen.getByText('有效范围')).toBeTruthy()
-    expect(document.querySelector('[data-fork-history-scope="通用"]')).toBeTruthy()
-    expect(document.querySelector('[data-fork-history-scope="个股"]')).toBeTruthy()
+    await waitFor(() => expect(document.querySelectorAll('[data-fork-history-row]').length).toBe(2))
+    const body = document.body.textContent ?? ''
+    for (const head of ['胜率', '均盈', '均亏', '期望', '分数', '样本']) {
+      expect(body).toContain(head)
+    }
+    // 老的两段分与「有效范围」列都退役了
+    expect(body).not.toContain('推理分')
+    expect(body).not.toContain('测试分')
+    expect(body).not.toContain('有效范围')
+    // 分数 = 期望 × 10；没有 perf20 的行显示「—」，不能拿 0 顶替
+    const scores = Array.from(document.querySelectorAll('[data-fork-history-score]')).map(n => n.textContent)
+    expect(scores).toEqual(['20.3', '—'])
+    expect(document.querySelector('[data-fork-history-p]')?.textContent).toBe('61.8%')
   })
 
   it('运行中的推理任务：进推理面板，不显示「已完成 undefined / N 个交易日」', async () => {
@@ -677,9 +686,11 @@ describe('AnalysisDialog', () => {
     expect(document.body.textContent).toContain('已完成 0 / 100 次')
   })
 
-  it('历史 tab 同时显示两类任务，评分一列（推理任务显示「搜索 / 验算」）', async () => {
+  it('历史 tab 两类任务混排：有新版数据的显示数值，没有的显示「—」', async () => {
     mocks.history.mockResolvedValue([
-      runMeta({ status: 'done', running: false, kind: 'analysis', score_train: 66.2, score_test: null }),
+      runMeta({ status: 'done', running: false, kind: 'analysis',
+        perf20: { horizon: 20, n: 640, wins: 380, p: 59.4, avg_win: 8.1, avg_loss: 5.2,
+          expectancy: 1.0, score: 10.0 } }),
       runMeta({ run_id: '20261024-120000-abcd', status: 'done', running: false, kind: 'infer',
         score_train: 78.4, score_test: 70.1, created_at: '2026-10-24T12:00:00+08:00' }),
     ])
@@ -690,13 +701,10 @@ describe('AnalysisDialog', () => {
     const body = document.body.textContent ?? ''
     expect(body).toContain('分析')
     expect(body).toContain('条件推理')
+    expect(body).not.toContain('78.4 / 70.1')
     const scores = Array.from(document.querySelectorAll('[data-fork-history-score]')).map(n => n.textContent)
-    // 分析任务：只有一个分；推理任务：搜索分 / 验算分
-    expect(scores).toContain('66.2')
-    expect(scores).toContain('78.4 / 70.1')
-    // 表头只剩一列「评分」，不再有「推理分 / 测试分」两列
-    expect(body).not.toContain('推理分')
-    expect(body).not.toContain('测试分')
+    // 分析任务有 perf20 → 10.0 分；推理任务没有 20 日口径 → 「—」
+    expect(scores).toEqual(['10.0', '—'])
   })
 
   it('方法 2 跑完：用统一信封渲染（结论卡 + 表 + 产物），没有 Excel 按钮', async () => {
