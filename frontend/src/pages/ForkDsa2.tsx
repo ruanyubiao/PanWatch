@@ -113,9 +113,13 @@ export const DSA2_TEXTS_ZH = {
   riskTitle: '风险提示',
   asof: (date: string) => `行情日期 ${date}`,
   asofBar: (date: string) => `技术指标基准日 ${date}（已收盘日线）`,
+  // 价格口径徽标：新报告一律是收盘价、写死在报告里；老报告可能是盘中生成的快照，
+  // 那种照实标出来，但不许说成收盘价。
+  closeBadge: (date: string) => `收盘价 · 数据截至 ${date}`,
+  closeHint: '报告生成后不再更新：价格和涨跌幅是写进报告里的收盘数据，刷新页面也不会变。',
   intradayBadge: (quoteTime: string, barDate: string) =>
-    `实时快照 ${quoteTime} · 技术面基于 ${barDate} 收盘`,
-  intradayHint: '当前为盘中：价格与当日量额是实时快照，均线与技术指标基于上一交易日收盘。',
+    `盘中快照 ${quoteTime} · 技术面基于 ${barDate} 收盘`,
+  intradayHint: '这份报告生成于盘中：价格是当时的快照，之后不再更新（新报告只使用收盘价）。',
   dataSources: (sources: string) => `数据源：${sources}`,
   sourcesTitle: '数据源',
   sourcesSubtitle: '本页不含任何需要 apikey 的数据源',
@@ -763,6 +767,14 @@ export default function ForkDsa2Page() {
                   data-dsa2-intraday="1"
                 >
                   {text.intradayBadge((meta.quote_time || '').slice(11, 16) || meta.asof || '', meta.bar_asof)}
+                </span>
+              ) : meta.asof ? (
+                <span
+                  className="rounded-md border border-slate-700 bg-slate-800/40 px-2 py-0.5 text-slate-300"
+                  title={text.closeHint}
+                  data-dsa2-close-price="1"
+                >
+                  {text.closeBadge(meta.asof)}
                 </span>
               ) : null}
             </div>

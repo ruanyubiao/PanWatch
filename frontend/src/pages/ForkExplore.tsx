@@ -29,6 +29,7 @@ import { TablePagination } from '@/components/fork/TablePagination'
 import {
   getExploreHistory,
   getExploreStatus,
+  saveExploreHistory,
   startExplore,
   stopExplore,
   type ExploreHistoryItem,
@@ -38,18 +39,17 @@ import { listPresets, type ScreenPreset } from '@/lib/screen-presets'
 
 export const EXPLORE_TEXTS_ZH = {
   title: '条件探索',
-  subtitle: '给一个基础条件，机器不停地微调 → 打分，分数高的留下。只有一条任务，随时可停。',
   tabSearch: '条件搜索',
   tabHistory: '历史条件',
   settings: '设置搜索条件',
   base: '搜索基础条件',
   baseEmpty: '空条件（从零开始）',
   baseHint: '搜索会在这条条件上增删改，也可以什么都不选、直接从空条件开始。',
-  range: '搜索区间',
   rangeStart: '起始时间',
   rangeEnd: '结束时间',
   rangeNow: '现在',
-  rangeHint: '默认从 2021-01-04 开始（与已保存条件的评分基准一致，分数才能直接对比）；结束时间永远是现在。',
+  startHint: '默认从 2021-01-04 开始（与已保存条件的评分基准一致，分数才能直接对比）。',
+  endHint: '结束时间永远是现在，不能手填。',
   start: '开始搜索',
   starting: '正在启动…',
   stop: '停止搜索',
@@ -68,18 +68,24 @@ export const EXPLORE_TEXTS_ZH = {
     name: '条件',
     parent: '父条件',
     op: '变异',
-    // 表头统一格式（用户 2026-12-01）：胜率 p / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 n
-    prob: '胜率 p',
+    // 表头统一格式（用户 2026-12-01）：胜率 P / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 N
+    prob: '胜率 P',
     win: '平均盈利 W',
     loss: '平均亏损 L',
     expect: '期望 E',
     score: '分数 S',
-    samples: '样本 n',
+    samples: '样本 N',
     result: '结果',
     created: '时间',
+    action: '操作',
   },
-  keptTag: '保留',
-  rejectedTag: '淘汰',
+  // 结果是「合格 / 无效」两种（用户 2026-12-01：不再叫保留 / 淘汰）
+  keptTag: '合格',
+  rejectedTag: '无效',
+  save: '保存',
+  saving: '保存中…',
+  saved: '已保存',
+  saveFailed: (message: string) => `保存失败：${message}`,
   noValue: '—',
   pct: (v: number) => `${v.toFixed(1)}%`,
   pp: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
@@ -119,6 +125,10 @@ export function ForkExplorePage() {
   const [items, setItems] = useState<ExploreHistoryItem[]>([])
   const [total, setTotal] = useState(0)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  // 保存按钮：同一时刻只允许一条在保存，保存过的不再重复点
+  const [savingId, setSavingId] = useState<number | null>(null)
+  const [savedIds, setSavedIds] = useState<number[]>([])
+  const [saveError, setSaveError] = useState<string | null>(null)
 
   const timer = useRef<number | null>(null)
 
@@ -209,6 +219,21 @@ export function ForkExplorePage() {
     }
   }
 
+  const onSave = async (item: ExploreHistoryItem) => {
+    setSavingId(item.id)
+    setSaveError(null)
+    try {
+      await saveExploreHistory(item.id)
+      setSavedIds(prev => (prev.includes(item.id) ? prev : [...prev, item.id]))
+      // 新条件进了条件库，搜索基础条件那个下拉要能立刻选到它
+      listPresets().then(rows => setPresets(rows)).catch(() => undefined)
+    } catch (error) {
+      setSaveError(T.saveFailed(error instanceof Error ? error.message : String(error)))
+    } finally {
+      setSavingId(null)
+    }
+  }
+
   const currentLine = useMemo(() => {
     if (!running) return T.idle
     if (!status?.current_name) return T.loadingPanel
@@ -230,7 +255,6 @@ export function ForkExplorePage() {
               <Search className="h-5 w-5 text-cyan-400" />
               {T.title}
             </h1>
-            <p className="mt-1 text-xs text-slate-400">{T.subtitle}</p>
           </div>
           <div className="flex shrink-0 items-center gap-3">
             <span className={cn(
@@ -263,10 +287,10 @@ export function ForkExplorePage() {
             <section className="w-full">
               <h2 className="text-sm font-medium text-slate-200">{T.settings}</h2>
 
-              {/* 铺满宽度：基础条件占剩余空间，起始/结束时间靠右；不再是 768px 的居中一栏 */}
-              <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-end">
+              {/* 用户 2026-12-01：三个设置各占一行，顺序固定为「标题 → 输入控件 → 说明」 */}
+              <div className="mt-3 w-full space-y-4" data-fork-explore-fields="1">
                 <div className="block">
-                  <span className="text-xs text-slate-400">{T.base}</span>
+                  <span className="text-xs text-slate-300">{T.base}</span>
                   <Select
                     value={baseValue}
                     onValueChange={value => setBaseName(value === EMPTY_BASE ? '' : value)}
@@ -294,9 +318,10 @@ export function ForkExplorePage() {
                   <span className="mt-1 block text-[11px] text-slate-500">{T.baseHint}</span>
                 </div>
 
-                <label className="block">
-                  <span className="text-[11px] text-slate-500">{T.rangeStart}</span>
+                <div className="block">
+                  <label className="text-xs text-slate-300" htmlFor="fork-explore-start">{T.rangeStart}</label>
                   <input
+                    id="fork-explore-start"
                     type="date"
                     data-fork-explore-start="1"
                     className="mt-1 block w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200"
@@ -305,16 +330,21 @@ export function ForkExplorePage() {
                     onChange={event => setStartDate(event.target.value)}
                     disabled={running}
                   />
-                </label>
-                <label className="block">
-                  <span className="text-[11px] text-slate-500">{T.rangeEnd}</span>
-                  <div className="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-400">
+                  <span className="mt-1 block text-[11px] text-slate-500">{T.startHint}</span>
+                </div>
+
+                <div className="block">
+                  <span className="text-xs text-slate-300">{T.rangeEnd}</span>
+                  <div
+                    data-fork-explore-end="1"
+                    className="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-400"
+                  >
                     {T.rangeNow}
                     {status?.end_date ? ` · ${status.end_date}` : ''}
                   </div>
-                </label>
+                  <span className="mt-1 block text-[11px] text-slate-500">{T.endHint}</span>
+                </div>
               </div>
-              <span className="mt-2 block text-[11px] text-slate-500">{T.rangeHint}</span>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 {running ? (
@@ -381,6 +411,9 @@ export function ForkExplorePage() {
         <TabsContent value="history" className="min-h-0 flex-1 overflow-y-auto scrollbar px-6 py-4">
           <div className="space-y-3">
             <p className="text-[11px] text-slate-500">{T.historyHint}</p>
+            {saveError ? (
+              <p className="text-xs text-rose-400" data-fork-explore-save-error="1">{saveError}</p>
+            ) : null}
             {historyError ? (
               <p className="text-xs text-rose-400">{T.loadFailed(historyError)}</p>
             ) : items.length === 0 ? (
@@ -389,7 +422,7 @@ export function ForkExplorePage() {
               </p>
             ) : (
               <div className="scrollbar overflow-x-auto rounded-lg border border-slate-800">
-                <table className="w-full min-w-[900px] text-left text-xs">
+                <table className="w-full min-w-[990px] text-left text-xs">
                   <thead className="bg-slate-900/60 text-[11px] text-slate-400">
                     <tr>
                       <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.name}</th>
@@ -402,6 +435,7 @@ export function ForkExplorePage() {
                       <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.samples}</th>
                       <th className="whitespace-nowrap px-2 py-2 font-medium">{T.columns.result}</th>
                       <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.created}</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.action}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -439,6 +473,22 @@ export function ForkExplorePage() {
                           </span>
                         </td>
                         <td className="whitespace-nowrap px-3 py-1.5 text-slate-500">{item.created_at || T.noValue}</td>
+                        <td className="whitespace-nowrap px-3 py-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-6 px-2 text-[11px]"
+                            data-fork-explore-save={item.id}
+                            onClick={() => void onSave(item)}
+                            disabled={savingId !== null || savedIds.includes(item.id)}
+                          >
+                            {savedIds.includes(item.id)
+                              ? T.saved
+                              : savingId === item.id
+                                ? T.saving
+                                : T.save}
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>

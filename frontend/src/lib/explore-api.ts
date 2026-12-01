@@ -82,6 +82,14 @@ export async function getExploreHistory(page: number, size: number): Promise<Exp
   )
 }
 
+/**
+ * 把历史条件里的一条保存成正式选股条件（页面「保存」按钮）。
+ * 分数与四个描述量照搬后端那行，不重算；同名已存在时后端回 409。
+ */
+export async function saveExploreHistory(logId: number): Promise<{ name: string; score?: number | null }> {
+  return fetchAPI(`/stocks/screen/explore/history/${logId}/save`, { method: 'POST' })
+}
+
 /** 条件探索独立页的地址（新窗口打开，不带任何参数）。 */
 export function explorePath(): string {
   return '/explore'

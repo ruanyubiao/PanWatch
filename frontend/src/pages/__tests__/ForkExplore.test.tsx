@@ -22,6 +22,7 @@ const getHistory = vi.fn()
 const startExplore = vi.fn()
 const stopExplore = vi.fn()
 const listPresets = vi.fn()
+const saveHistory = vi.fn()
 
 vi.mock('@/lib/explore-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/explore-api')>('@/lib/explore-api')
@@ -31,6 +32,7 @@ vi.mock('@/lib/explore-api', async () => {
     getExploreHistory: (...args: unknown[]) => getHistory(...args),
     startExplore: (...args: unknown[]) => startExplore(...args),
     stopExplore: (...args: unknown[]) => stopExplore(...args),
+    saveExploreHistory: (...args: unknown[]) => saveHistory(...args),
   }
 })
 
@@ -92,6 +94,7 @@ beforeEach(() => {
   listPresets.mockReset().mockResolvedValue([
     { name: 'p11030829', saved_at: null, request: {}, score: 201.7 },
   ])
+  saveHistory.mockReset().mockResolvedValue({ name: 'p11030829-v3', score: 201.7 })
 })
 
 describe('条件探索页', () => {
@@ -198,5 +201,88 @@ describe('条件探索页', () => {
     expect(settings.innerHTML).not.toContain('max-w-3xl')
     expect(screen.getByText('设置搜索条件')).toBeTruthy()
     expect(screen.queryByText('搜索条件设置')).toBeNull()
+  })
+
+  it('副标题那句解释已经删掉（用户 2026-12-01 第 3 条）', async () => {
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    expect(screen.queryByText(/机器不停地微调/)).toBeNull()
+    expect(screen.getByText(EXPLORE_TEXTS_ZH.title)).toBeTruthy()
+  })
+
+  it('三个设置各占一行，且每行都是「标题 → 控件 → 说明」', async () => {
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    const fields = document.querySelector('[data-fork-explore-fields="1"]') as HTMLElement
+    expect(fields).toBeTruthy()
+    // 三行：基础条件 / 起始时间 / 结束时间，各是一个 block，不再挤在三列栅格里
+    expect(fields.children.length).toBe(3)
+    expect(fields.className).not.toContain('grid-cols')
+    const rows = Array.from(fields.children) as HTMLElement[]
+    // 每一行的第一段文字是标题，第二段是控件，最后一段是说明
+    expect(rows[0].textContent).toContain(EXPLORE_TEXTS_ZH.base)
+    expect(rows[0].textContent).toContain(EXPLORE_TEXTS_ZH.baseHint)
+    expect(rows[0].querySelector('[data-fork-explore-base="1"]')).toBeTruthy()
+    expect(rows[1].textContent).toContain(EXPLORE_TEXTS_ZH.rangeStart)
+    expect(rows[1].querySelector('[data-fork-explore-start="1"]')).toBeTruthy()
+    expect(rows[1].textContent).toContain(EXPLORE_TEXTS_ZH.startHint)
+    expect(rows[2].textContent).toContain(EXPLORE_TEXTS_ZH.rangeEnd)
+    expect(rows[2].querySelector('[data-fork-explore-end="1"]')).toBeTruthy()
+    expect(rows[2].textContent).toContain(EXPLORE_TEXTS_ZH.endHint)
+  })
+
+  it('历史条件的结果列是「合格 / 无效」，表头 P / N 大写', async () => {
+    const user = userEvent.setup()
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    await user.click(screen.getByText(EXPLORE_TEXTS_ZH.tabHistory))
+    await waitForReady(() => expect(getHistory).toHaveBeenCalled())
+    expect(await screen.findByText('p11030829-v3')).toBeTruthy()
+    expect(screen.getByText('合格')).toBeTruthy()
+    expect(screen.getByText('无效')).toBeTruthy()
+    expect(screen.queryByText('保留')).toBeNull()
+    expect(screen.queryByText('淘汰')).toBeNull()
+    expect(screen.getByText('胜率 P')).toBeTruthy()
+    expect(screen.getByText('样本 N')).toBeTruthy()
+    expect(screen.queryByText('胜率 p')).toBeNull()
+    expect(screen.queryByText('样本 n')).toBeNull()
+  })
+
+  it('历史条件有「操作」列：点保存调一次接口，随后按钮变「已保存」不再可点', async () => {
+    const user = userEvent.setup()
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    await user.click(screen.getByText(EXPLORE_TEXTS_ZH.tabHistory))
+    await waitForReady(() => expect(getHistory).toHaveBeenCalled())
+    expect(screen.getByText(EXPLORE_TEXTS_ZH.columns.action)).toBeTruthy()
+
+    const saveButtons = Array.from(
+      document.querySelectorAll('[data-fork-explore-save]'),
+    ) as HTMLButtonElement[]
+    expect(saveButtons.length).toBe(2)  // 两条历史各一个
+    await user.click(saveButtons[0])
+    await waitForReady(() => expect(saveHistory).toHaveBeenCalledWith(9))
+    await waitForReady(() => expect(saveButtons[0].textContent).toBe(EXPLORE_TEXTS_ZH.saved))
+    expect(saveButtons[0].disabled).toBe(true)
+    // 另一条这时也能点了（保存是单飞，不是永久禁用）
+    expect(saveButtons[1].disabled).toBe(false)
+  })
+
+  it('保存失败时把那句话显示出来，不静默吞掉', async () => {
+    const user = userEvent.setup()
+    saveHistory.mockRejectedValue(new Error('已存在同名条件「p11030829-v3」'))
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    await user.click(screen.getByText(EXPLORE_TEXTS_ZH.tabHistory))
+    await waitForReady(() => expect(getHistory).toHaveBeenCalled())
+    const saveButtons = Array.from(
+      document.querySelectorAll('[data-fork-explore-save]'),
+    ) as HTMLButtonElement[]
+    await user.click(saveButtons[0])
+    await waitForReady(() =>
+      expect(document.querySelector('[data-fork-explore-save-error="1"]')?.textContent).toContain(
+        '已存在同名条件',
+      ),
+    )
   })
 })

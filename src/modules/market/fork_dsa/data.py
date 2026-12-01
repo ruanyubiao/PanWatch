@@ -186,29 +186,25 @@ def load_market_snapshot(code: str, bars: int = 130, as_of: Optional[str] = None
     high_20 = max(highs[-20:]) if len(highs) >= 20 else (max(highs) if highs else None)
     low_20 = min(lows[-20:]) if len(lows) >= 20 else (min(lows) if lows else None)
 
-    # 盘中：库里最新一根是上一交易日，价格/当日量额要靠实时快照补上，
-    # 否则页面会把昨天的收盘价和昨天的涨跌幅当成今天的行情。
-    # 按历史日期复原（``as_of``）时不取实时价：那会拿今天的价去配历史的技术面。
-    if as_of:
-        quote: dict[str, Any] = {"available": False, "reason": "按报告基准日复原，不叠加实时快照"}
-    else:
-        quote = load_realtime_quote(code)
-    intraday = bool(
-        quote.get("available")
-        and quote.get("price") is not None
-        and (quote.get("quote_date") or "") > asof
-    )
-    price = quote["price"] if intraday else bar_price
+    # 深度分析2 是「收盘后」的分析：价格、涨跌幅、当日量额一律取库里最新一根
+    # **已收盘**日线的值，不叠加实时快照。
+    # 用户 2026-12-01 明确：这两个数值必须写死在报告里，报告生成后再刷新也不能变。
+    # 之前盘中调用过一次实时快照（intraday=True），页面上会显示「实时快照 10:21」并且
+    # 价格是生成那一刻的盘中价 —— 那是把盘中价当成收盘价存进报告，必须去掉。
+    # ``as_of`` 参数（按历史日期复原）保留：它本来就是纯读库，行为不变。
+    quote: dict[str, Any] = {"available": False, "reason": "深度分析2 只使用已收盘日线，不取实时快照"}
+    intraday = False
+    price = bar_price
     day_fields = {
         "price": price,
-        "open": quote.get("open") if intraday else _f(latest.get("open")),
-        "high": quote.get("high") if intraday else _f(latest.get("high")),
-        "low": quote.get("low") if intraday else _f(latest.get("low")),
-        "pre_close": quote.get("pre_close") if intraday else _f(latest.get("pre_close")),
-        "change_pct": quote.get("change_pct") if intraday else _f(latest.get("change_pct")),
-        "volume": quote.get("volume") if intraday else _f(latest.get("volume")),
-        "amount": quote.get("amount") if intraday else _f(latest.get("amount")),
-        "turnover_rate": quote.get("turnover_rate") if intraday else _f(latest.get("turnover_rate")),
+        "open": _f(latest.get("open")),
+        "high": _f(latest.get("high")),
+        "low": _f(latest.get("low")),
+        "pre_close": _f(latest.get("pre_close")),
+        "change_pct": _f(latest.get("change_pct")),
+        "volume": _f(latest.get("volume")),
+        "amount": _f(latest.get("amount")),
+        "turnover_rate": _f(latest.get("turnover_rate")),
     }
 
 

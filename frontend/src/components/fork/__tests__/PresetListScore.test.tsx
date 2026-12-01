@@ -96,7 +96,7 @@ describe('条件列表的打分列与打勾按钮', () => {
     renderDialog([preset()])
     await openList()
     const headers = screen.getAllByRole('columnheader').map(node => node.textContent)
-    const wanted = ['胜率', '平均盈利 W', '平均亏损 L', '期望 E', '分数', '样本 n']
+    const wanted = ['胜率', '平均盈利 W', '平均亏损 L', '期望 E', '分数', '样本 N']
     for (const label of wanted) {
       expect(headers.some(text => (text ?? '').includes(label))).toBe(true)
     }
@@ -106,7 +106,7 @@ describe('条件列表的打分列与打勾按钮', () => {
     expect(indexOf('平均盈利 W')).toBeLessThan(indexOf('平均亏损 L'))
     expect(indexOf('平均亏损 L')).toBeLessThan(indexOf('期望 E'))
     expect(indexOf('期望 E')).toBeLessThan(indexOf('分数'))
-    expect(indexOf('分数')).toBeLessThan(indexOf('样本 n'))
+    expect(indexOf('分数')).toBeLessThan(indexOf('样本 N'))
   })
 
   it('四个描述量的数值都显示成百分数', async () => {

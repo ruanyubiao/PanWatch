@@ -95,3 +95,91 @@ def test_start_request_defaults_to_2021():
     assert payload.start_date == "2021-01-04"
     assert payload.base_name is None
     assert payload.end_date is None
+
+
+# ------------------------------------------------- 历史条件 → 保存为选股条件
+
+
+def _log_row(**over):
+    row = {
+        "id": 9,
+        "name": "p11030829-v3",
+        "rule": {"operator": "AND", "children": [{"name": "change_pct"}]},
+        "score": 201.7,
+        "prob": 87.8,
+        "avg_win": 24.27,
+        "avg_loss": 9.28,
+        "expct": 20.17,
+        "n_signals": 736,
+    }
+    row.update(over)
+    return row
+
+
+def test_save_history_item_copies_rule_and_score(monkeypatch):
+    """保存要把规则 JSON 与四个数一起搬过去，且绝不覆盖同名条件。"""
+    seen: dict[str, object] = {}
+
+    def fake_save(name, request, *, overwrite, note, score):
+        seen.update(name=name, request=request, overwrite=overwrite, score=score)
+        return {"name": name}
+
+    def fake_set_score(name, score, prob=None, **metrics):
+        seen["set_score"] = {"name": name, "score": score, "prob": prob, **metrics}
+        return {"name": name}
+
+    monkeypatch.setattr(explore, "read_log", lambda log_id: _log_row(id=log_id))
+    monkeypatch.setattr(explore.presets, "save", fake_save)
+    monkeypatch.setattr(explore.presets, "set_score", fake_set_score)
+
+    out = explore.save_as_preset(9)
+
+    assert seen["name"] == "p11030829-v3"
+    assert seen["request"] == _log_row()["rule"]
+    assert seen["overwrite"] is False  # 同名就报错，不静默替换
+    assert seen["score"] == 201.7
+    assert seen["set_score"] == {
+        "name": "p11030829-v3",
+        "score": 201.7,
+        "prob": 87.8,
+        "avg_win": 24.27,
+        "avg_loss": 9.28,
+        "expectancy": 20.17,
+        "signals": 736,
+    }
+    assert out["score"] == 201.7
+
+
+def test_save_history_item_rejects_duplicate_name(monkeypatch):
+    def boom(*args, **kwargs):
+        raise explore.presets.PresetExists("已存在同名的条件「p11030829-v3」")
+
+    monkeypatch.setattr(explore, "read_log", lambda log_id: _log_row(id=log_id))
+    monkeypatch.setattr(explore.presets, "save", boom)
+
+    try:
+        explore.save_as_preset(9)
+    except explore.ExploreError as exc:
+        assert "已存在同名条件" in str(exc)
+    else:  # pragma: no cover - 走到这里说明覆盖了别人的条件
+        raise AssertionError("同名条件必须报错，不能覆盖")
+
+
+def test_save_history_item_rejects_missing_row(monkeypatch):
+    monkeypatch.setattr(explore, "read_log", lambda log_id: None)
+    try:
+        explore.save_as_preset(404)
+    except explore.ExploreError as exc:
+        assert "404" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("读不到那一条就该报错")
+
+
+def test_save_history_item_rejects_empty_rule(monkeypatch):
+    monkeypatch.setattr(explore, "read_log", lambda log_id: _log_row(id=log_id, rule={}))
+    try:
+        explore.save_as_preset(9)
+    except explore.ExploreError as exc:
+        assert "没有可保存的规则" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("空规则不该存进条件库")

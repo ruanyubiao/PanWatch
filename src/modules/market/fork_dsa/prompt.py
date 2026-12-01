@@ -474,6 +474,13 @@ def build_user_prompt(
             "不是今天的盘中值；把现价与均线比较时用现价，不要把上一交易日收盘价说成今天的价格。",
             f"- 不得把今日涨跌幅写成上一交易日（{snapshot.get('asof')}）的涨跌幅，也不得把两者的数字混用。",
         ]
+    else:
+        # 收盘后口径：价格与涨跌幅是库里日线的收盘值，写死在报告里。
+        lines.append(
+            f"- 现价 {_num(snapshot.get('price'))} 元、涨跌幅 {_num(snapshot.get('change_pct'))}% "
+            f"都是 **{snapshot.get('asof')} 收盘**的定格数据（这份报告是收盘后分析），"
+            "正文里不得写成「实时」「盘中」，也不得给出实时口径的价格。"
+        )
     lines += [
         "- 直接输出 JSON，不要代码块围栏。",
     ]
