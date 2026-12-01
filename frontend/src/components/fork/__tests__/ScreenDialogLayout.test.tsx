@@ -120,6 +120,25 @@ describe('条件选股弹窗版式', () => {
     expect(picker.querySelector('[data-fork-preset-select]')).toBeTruthy()
   })
 
+  it('非活动面板必须真隐藏（display 工具类会顶掉 hidden 属性）', () => {
+    // 用户 2026-12-03 第 1 条：切 tab 后另一页还挂在下面、把内容挤出弹窗。
+    // 根因：Radix 用 `hidden` 属性隐藏非活动面板，而 `hidden` 只是 UA 的 display:none，
+    // 被作者样式的 `flex` 顶掉。三个面板都得带 data-[state=inactive]:hidden 才稳。
+    renderDialog()
+    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+    expect(panels.length).toBe(3)
+    for (const panel of panels) {
+      expect(panel.className).toContain('data-[state=inactive]:hidden')
+    }
+  })
+
+  it('条件列表不再有那句「全部已保存条件…」的说明', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    await user.click(screen.getByRole('tab', { name: '条件列表' }))
+    expect(document.body.textContent).not.toContain('复制会带着内容另存为新条件')
+  })
+
   it('条件组合区域自己滚，不撑大弹窗', () => {
     renderDialog()
     const scroll = document.querySelector('[data-fork-screen-rule-scroll]') as HTMLElement

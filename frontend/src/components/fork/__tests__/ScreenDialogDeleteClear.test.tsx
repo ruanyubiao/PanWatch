@@ -151,3 +151,56 @@ describe('取消删除 → 条件树保留', () => {
     expect((document.querySelector('[data-fork-screen-delete-preset]') as HTMLButtonElement).disabled).toBe(false)
   }, 20000)
 })
+
+describe('两边不同步时也要清空（用户 2026-12-03 第 3 条）', () => {
+  /**
+   * 真实场景：先「编辑」某条 → 内容装进草稿 → 父组件那边的 presetName 被清掉
+   * （保存/删除/刷新任何一步都可能让它先变 null），这时 `editingName` 已经是 null，
+   * 但条件树里还挂着那条规则的副本。旧实现只比 editingName，于是下拉空了、树还在。
+   * 现在删除时同时比「内容出处」，任一命中都清空。
+   */
+  it('presetName 被清掉后从列表删除该条，条件树仍然清空', async () => {
+    const user = userEvent.setup()
+    const onDeletePreset = vi.fn(async () => true)
+    const view = render(
+      <ScreenStocksDialog
+        open
+        onOpenChange={() => {}}
+        asof="2026-12-03"
+        initialRequest={PRESET.request}
+        presetName={PRESET.name}
+        presets={[PRESET]}
+        onResult={() => {}}
+        onRefreshPresets={() => {}}
+        onDeletePreset={onDeletePreset}
+      />,
+    )
+    // 内容已装进草稿
+    await waitForReady(() =>
+      expect((document.querySelector('[data-fork-screen-preview]') as HTMLElement).textContent).not.toContain('（无技术条件）'),
+    )
+    // 父组件把 presetName 清掉（两边不同步）
+    view.rerender(
+      <ScreenStocksDialog
+        open
+        onOpenChange={() => {}}
+        asof="2026-12-03"
+        initialRequest={PRESET.request}
+        presetName={null}
+        presets={[PRESET]}
+        onResult={() => {}}
+        onRefreshPresets={() => {}}
+        onDeletePreset={onDeletePreset}
+      />,
+    )
+    // 从「条件列表」删掉那条（这条路径不看 editingName）
+    await user.click(document.querySelector('[data-fork-screen-tab="list"]') as HTMLElement)
+    await user.click(document.querySelector('[data-fork-preset-delete="p11030829"]') as HTMLElement)
+    await waitForReady(() => expect(onDeletePreset).toHaveBeenCalledWith('p11030829'))
+
+    await user.click(document.querySelector('[data-fork-screen-tab="build"]') as HTMLElement)
+    await waitForReady(() =>
+      expect((document.querySelector('[data-fork-screen-preview]') as HTMLElement).textContent).toContain('（无技术条件）'),
+    )
+  }, 20000)
+})

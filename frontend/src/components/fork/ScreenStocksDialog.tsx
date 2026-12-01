@@ -386,16 +386,29 @@ export function ScreenStocksDialog({
   const [jobs, setJobs] = useState<Record<string, ScoreJob>>({})
   /** 已经提示过「算完了」的名字，避免每次轮询都弹一遍 toast。 */
   const doneNotified = useRef<Set<string>>(new Set())
+  /**
+   * 草稿里的规则是从哪条已保存条件装进来的（applyPreset 时记下，清空时抹掉）。
+   *
+   * 为什么不能只看 `editingName`：它是跟着页面的 `presetName` 走的，两边一旦有一帧
+   * 不同步（先装内容、父组件回传名字还没落到 state），删除那一步就会判断成「删的不是
+   * 正在改的那条」，于是下拉框清空了、下面条件树却还挂着它的规则 —— 用户看到的就是
+   * 「删了但没删干净」。用 ref 记「内容出处」，删除时按它比一次，就不依赖时序。
+   */
+  const loadedPresetRef = useRef<string | null>(null)
 
   // 每次打开都按最新的 initialRequest 重置草稿（「修改条件」要把上次的请求原样带回）
   useEffect(() => {
     if (open) {
       setForm(toDraft(initialRequest ?? null))
+      // 「内容出处」跟着这次打开的目标走：编辑某条 → 就是它；新建 → 没有
+      loadedPresetRef.current = presetName ?? null
       setIssues([])
       setSubmitted(false)
       setSubmitting(false)
       setError(null)
     }
+    // presetName 故意不进依赖：它每次变化都重跑的话，会把用户正在改的草稿冲掉
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialRequest])
 
   /**
@@ -498,6 +511,8 @@ export function ScreenStocksDialog({
       setSubmitted(false)
       setError(null)
       const nextName = mode === 'edit' ? name : null
+      // 复制出来的是「新条件」，内容出处就不再是那条已保存条件了
+      loadedPresetRef.current = nextName
       setEditingName(nextName)
       onSelectPreset?.(nextName)
       setTab('build')
@@ -508,6 +523,7 @@ export function ScreenStocksDialog({
 
   /** 清空选择 = 回到「新增条件」（内容也清掉，不留下上一条的残渣）。 */
   const clearPreset = useCallback(() => {
+    loadedPresetRef.current = null
     setForm(toDraft(null))
     setEditingName(null)
     setIssues([])
@@ -529,7 +545,9 @@ export function ScreenStocksDialog({
     (name: string) => {
       const result = onDeletePreset?.(name)
       const done = (ok: boolean) => {
-        if (ok && name === editingName) clearPreset()
+        // 删掉的是「草稿里现在装着的那条」就清空 —— 同时看 editingName 和内容出处，
+        // 任一命中都清，避免两边不同步时留下「下拉空了、树还挂着」的状态。
+        if (ok && (name === editingName || name === loadedPresetRef.current)) clearPreset()
       }
       if (result && typeof (result as Promise<unknown>).then === 'function') {
         void (result as Promise<boolean | void>).then(value => done(value !== false))
@@ -822,7 +840,19 @@ export function ScreenStocksDialog({
           </TabsList>
 
           {/* 新建条件：选时间 → 选/建条件 → 预览 → 保存 / 开始选股（合并后的单页） */}
-          <TabsContent value="build" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
+          {/*
+            三个 TabsContent 都必须带 data-[state=inactive]:hidden（用户 2026-12-03 第 1 条）。
+            原因：Radix 用 `hidden` 属性隐藏非活动面板，而 `hidden` 只是 UA 样式表的
+            `display:none`；本面板为了撑满高度写了 `flex`（作者样式），会把 `display:none`
+            顶掉 —— 于是「条件列表」在别的 tab 打开时依然可见，和「新建条件」一起瓜分
+            弹窗高度（各占一半），看起来就是「切了 tab 但下面还挂着另一页、内容被挤出去」。
+            `data-[state=inactive]:hidden` 是带属性选择器的变体，特异性高于单个 `flex`，
+            稳定胜出，不依赖样式表顺序。
+          */}
+          <TabsContent
+            value="build"
+            className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1 data-[state=inactive]:hidden"
+          >
             {/* 「在这个页面选时间、建/改条件，可以直接开始选股。」这句已删（用户 2026-12-03
                 第 2 条）—— 三块设置就在眼前，不需要再解释一遍。只在编辑已保存条件时留
                 一行「正在编辑 xxx」，那是状态不是说明。 */}
@@ -1006,10 +1036,10 @@ export function ScreenStocksDialog({
               原来表格外层写死 max-h-[46vh]，视口一高就只占半截、下面空一大块，
               视口一矮又超出弹窗。现在这一 tab 是 flex 列、表格外层 flex-1 + min-h-0，
               剩余高度全给它，超出的行由表格自己滚（表头 sticky 不动）。 */}
-          <TabsContent value="list" className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden pr-1">
-            <div className="shrink-0 text-[11px] text-muted-foreground" data-fork-screen-hint="list">
-              {T.listHint}
-            </div>
+          <TabsContent
+            value="list"
+            className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden pr-1 data-[state=inactive]:hidden"
+          >
             <div className="mt-2 flex shrink-0 items-center justify-between">
               <span className="text-[11px] text-muted-foreground" data-fork-preset-count>
                 {T.listCount(presets.length)}
@@ -1146,7 +1176,10 @@ export function ScreenStocksDialog({
 
           {/* 条件搜索：从 /explore 搬进来的（用户 2026-12-02 第 2 条），排在最后。
               历史条件不在弹窗里看，按钮在新窗口打开 /explore。 */}
-          <TabsContent value="search" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
+          <TabsContent
+            value="search"
+            className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1 data-[state=inactive]:hidden"
+          >
             <ExploreSearchPanel
               onOpenHistory={() => window.open(explorePath(), '_blank', 'noopener,noreferrer')}
             />
