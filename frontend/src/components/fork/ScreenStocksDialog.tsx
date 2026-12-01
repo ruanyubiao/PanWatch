@@ -19,6 +19,8 @@ import {
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@panwatch/base-ui/components/ui/tabs'
 import { useToast } from '@panwatch/base-ui/components/ui/toast'
+import { ExploreSearchPanel } from '@/components/fork/ExploreSearchPanel'
+import { explorePath } from '@/lib/explore-api'
 import {
   MAX_TRADING_DAYS,
   MIN_TRADING_DAYS,
@@ -88,14 +90,18 @@ import {
 const T = SCREEN_TEXTS_ZH
 
 /**
- * 弹窗的两个 tab（用户 2026-11-06 第 1 条）。
+ * 弹窗的三个 tab（用户 2026-11-06 第 1 条 + 2026-12-02 第 2 条）。
  *
  * 原来拆成「条件选股 / 新建条件」两页，实际操作要在两页之间来回跳，所以又合并回
  * 一页 —— `build` 就是原来整页的用途（选时间 + 选/建条件 + 执行搜索 + 保存）。
  *
  * `list` 是新增的「条件列表」：表格列出全部已保存条件，操作列可编辑 / 复制 / 删除。
+ *
+ * `search` 是 2026-12-02 从 `/explore` 独立页搬进来的「条件搜索」：给一条基础条件、
+ * 机器不停微调 → 打分，分数高的留下。它排**最后**，因为它是在已有条件之上做的
+ * 下一步动作，不是入口。历史条件仍然在 `/explore` 那个独立页里看。
  */
-type ScreenDialogTab = 'build' | 'list'
+type ScreenDialogTab = 'build' | 'list' | 'search'
 
 /**
  * 统计窗口默认值（交易日）。
@@ -766,13 +772,19 @@ export function ScreenStocksDialog({
           <DialogDescription className="sr-only">{T.description}</DialogDescription>
         </DialogHeader>
 
-        <Tabs value={tab} onValueChange={value => setTab(value === 'list' ? 'list' : 'build')}>
+        <Tabs
+          value={tab}
+          onValueChange={value => setTab(value === 'list' ? 'list' : value === 'search' ? 'search' : 'build')}
+        >
           <TabsList className="mb-1" data-fork-screen-tabs>
             <TabsTrigger value="build" data-fork-screen-tab="build">
               {T.tabBuild}
             </TabsTrigger>
             <TabsTrigger value="list" data-fork-screen-tab="list">
               {T.tabList}
+            </TabsTrigger>
+            <TabsTrigger value="search" data-fork-screen-tab="search">
+              {T.tabSearch}
             </TabsTrigger>
           </TabsList>
 
@@ -1086,6 +1098,14 @@ export function ScreenStocksDialog({
                 </div>
               ) : null}
             </div>
+          </TabsContent>
+
+          {/* 条件搜索：从 /explore 搬进来的（用户 2026-12-02 第 2 条），排在最后。
+              历史条件不在弹窗里看，按钮在新窗口打开 /explore。 */}
+          <TabsContent value="search" className="mt-2">
+            <ExploreSearchPanel
+              onOpenHistory={() => window.open(explorePath(), '_blank', 'noopener,noreferrer')}
+            />
           </TabsContent>
         </Tabs>
 

@@ -320,6 +320,8 @@ export const SCREEN_TEXTS_ZH = {
   tabUse: '条件选股',
   tabBuild: '新建条件',
   tabList: '条件列表',
+  /** 第三个 tab（用户 2026-12-02 第 2 条）：从 /explore 搬进来的条件搜索 */
+  tabSearch: '条件搜索',
   useTimeTitle: '选择时间',
   useConditionTitle: '选择条件',
   useHint: '选中一个已保存条件即可执行搜索。',

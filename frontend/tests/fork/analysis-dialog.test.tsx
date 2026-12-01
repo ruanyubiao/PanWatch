@@ -765,25 +765,21 @@ describe('AnalysisDialog', () => {
 })
 
 /**
- * 按钮位置：「条件探索」必须在「条件选股」后面（用户 2026-11-30 改口：
- * 先选股、再看条件回测；2026-12-01 该入口从弹窗改成独立页 /explore，按钮本身没动）。
+ * 按钮位置：这条规则**已作废**（用户 2026-12-02 第 3 条）。「条件探索」那颗按钮
+ * 从分析页工具条上删掉了 —— 搜索设置搬进条件选股弹窗的第三个 tab「条件搜索」，
+ * 历史条件在新窗口 /explore 看。所以现在断言的是反面：那个入口在源码里彻底不存在，
+ * 免得哪天有人又把它加回去（加回去就等于在工具条上多一颗和「条件选股」抢位置的按钮）。
  *
- * 属性名从 ``data-fork-analysis-button`` 换成 ``data-fork-explore-button``：弹窗
- * 那一套（一个任务 = 一次回测）整个退役了，留着老属性名会让人以为还能打开弹窗。
- *
- * 这里按源码顺序断言而不是渲染整页：``ForkAnalysis.tsx`` 3700 行、十几次数据请求，
- * 在 jsdom 里渲染它既慢又不稳（现有测试也从不渲染整页）。工具栏是同一段内联 JSX，
- * 顺序被改会立刻在这里红。
+ * 这里按源码顺序断言而不是渲染整页：``ForkAnalysis.tsx`` 近 4000 行、十几次数据请求，
+ * 在 jsdom 里渲染它既慢又不稳（现有测试也从不渲染整页）。
  */
 describe('分析页工具栏顺序', () => {
-  it('条件选股按钮排在条件探索之前（2026-11-30 改口）', async () => {
+  it('条件探索按钮已从分析页移除，条件选股是唯一入口（2026-12-02 第 3 条）', async () => {
     const { readFileSync } = await import('node:fs')
     // jsdom 环境里 import.meta.url 不是 file: 协议，所以按 vitest 的工作目录（frontend/）取
     const source = readFileSync(`${process.cwd()}/src/pages/ForkAnalysis.tsx`, 'utf-8')
-    const analysisIndex = source.indexOf('data-fork-explore-button')
-    const screenIndex = source.indexOf('data-tour="screen-stocks"')
-    expect(analysisIndex).toBeGreaterThan(-1)
-    expect(screenIndex).toBeGreaterThan(-1)
-    expect(screenIndex).toBeLessThan(analysisIndex)
+    expect(source).not.toContain('data-fork-explore-button')
+    expect(source).not.toContain('openExploreWindow')
+    expect(source).toContain('data-tour="screen-stocks"')
   })
 })

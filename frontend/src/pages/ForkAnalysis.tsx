@@ -7,7 +7,7 @@ import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window, getDsaBadges, isBeijingCode, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
-import { openExploreWindow } from '@/lib/explore-api'
+// 条件探索入口的那颗按钮已移除（用户 2026-12-02 第 3 条），对应函数不再引入
 import {
   getPredictScores,
   openPredictWindow,
@@ -328,8 +328,8 @@ const FORK_ANALYSIS_TEXTS_ZH = {
   predict: '模型预测',
   /** 「模型预测」后面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
   review: '大盘复盘',
-  /** 「条件选股」后面那颗按钮：新窗口打开条件探索（一条任务：开始/停止搜索） */
-  explore: '条件探索',
+  // 「条件探索」那颗按钮已移除（用户 2026-12-02 第 3 条）：搜索设置在条件选股弹窗的
+  // 第三个 tab，历史条件在新窗口 /explore。文案键一并删掉，避免以后有人又加回去。
   searchPlaceholder: '搜索代码或名称',
   noMatch: '没有匹配的股票',
   prevPage: '上一页',
@@ -2335,20 +2335,9 @@ export default function StocksPage() {
         <Filter className="h-3.5 w-3.5" />
         {screenResult ? SCREEN_TEXTS_ZH.buttonActive : SCREEN_TEXTS_ZH.button}
       </Button>
-      {/* fork：条件探索入口（2026-12-01 改）。原来是「条件分析」弹窗（一个任务
-          = 一次回测），现在改成独立页 /explore：总共只有一条任务，按钮只有
-          开始搜索 / 停止搜索，分数高的条件自动留下。点它只开新窗口、不发请求。 */}
-      <Button
-        data-tour="explore"
-        size="sm"
-        variant="secondary"
-        className="h-7 px-2 text-[12px]"
-        onClick={() => openExploreWindow()}
-        data-fork-explore-button="1"
-      >
-        <BarChart3 className="h-3.5 w-3.5" />
-        {FORK_ANALYSIS_TEXTS_ZH.explore}
-      </Button>
+      {/* 条件探索入口已移除（用户 2026-12-02 第 3 条）：搜索设置搬进条件选股弹窗的
+          最后一个 tab「条件搜索」，历史条件在新窗口 /explore 里看。分析页不再单开一颗
+          按钮 —— 那颗按钮和条件选股在同一条工具条上，语义却是它的下一步，容易误点。 */}
       {/* 已保存条件的下拉已搬进条件选股弹窗（用户 2026-11-04 第 1 条），
           旁边的「编辑」按钮一并去掉 —— 选中即编辑。 */}
       {/* fork：「添加股票」从第二行搬到「条件选股」后面（用户 2026-11-11 指定）。
