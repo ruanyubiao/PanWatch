@@ -12,6 +12,25 @@ export const ANALYSIS_POLL_MS = 2000
 
 export type AnalysisStatus = 'pending' | 'running' | 'interrupted' | 'done' | 'stopped' | 'failed'
 
+/**
+ * 新版单分数（用户 2026-12-01 定稿，口径见后端 ``fork_analysis/newscore.py``）。
+ *
+ * - ``p`` 胜率、``avg_win`` 平均盈利、``avg_loss`` 平均亏损、``expectancy`` 期望值，
+ *   单位都是百分点（2.85 = +2.85%）；
+ * - ``score`` = ``expectancy × 10``：0 分 = 不赚不赔，负分照实显示，不做截断；
+ * - ``n`` 是有效样本数，只进「证据够不够」，不进分数。
+ */
+export interface Perf20 {
+  horizon: number
+  n: number
+  wins: number
+  p: number
+  avg_win: number | null
+  avg_loss: number | null
+  expectancy: number
+  score: number
+}
+
 export interface AnalysisRunMeta {
   run_id: string
   preset: string
@@ -23,6 +42,11 @@ export interface AnalysisRunMeta {
   score_train?: number | null
   /** 测试段评分（0–100，跑完才有） */
   score_test?: number | null
+  /**
+   * 新版单分数（用户 2026-12-01）：20 日到期收益口径的 p / W / L / E。
+   * 只有跑完的任务、且验证天数覆盖 20 日才有数；否则为 null，界面显示「—」。
+   */
+  perf20?: Perf20 | null
   score_grade?: string | null
   score_verdict?: { verdict?: string; score?: number | null; text?: string }
   /** 有效范围（只有条件推理任务有）：通用 / 个股 / 通用+个股 */

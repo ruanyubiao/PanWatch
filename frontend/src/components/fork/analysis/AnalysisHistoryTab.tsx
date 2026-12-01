@@ -30,7 +30,7 @@ import { deleteInferRun } from '@/lib/infer-api'
 
 export const ANALYSIS_HISTORY_TAB_TEXTS_ZH = {
   title: '历史任务',
-  hint: '分析与条件推理混在一起，新的在上。点一行看详情。',
+  hint: '新版口径：持有 20 个交易日、到期收盘，分数 = 期望值 × 10（0 分 = 不赚不赔）。点一行看详情。',
   refresh: '刷新',
   empty: '还没有跑过任务。',
   loading: '正在读取历史任务…',
@@ -40,12 +40,13 @@ export const ANALYSIS_HISTORY_TAB_TEXTS_ZH = {
     kind: '类型',
     preset: '条件',
     range: '区间',
-    train: '推理分',
-    test: '测试分',
-    score: '评分',
-    scope: '有效范围',
+    p: '胜率',
+    win: '均盈',
+    loss: '均亏',
+    expect: '期望',
+    score: '分数',
+    samples: '样本',
     status: '状态',
-    hits: '命中',
     created: '创建时间',
     actions: '',
   },
@@ -54,6 +55,10 @@ export const ANALYSIS_HISTORY_TAB_TEXTS_ZH = {
   row: (start: string, end: string) => `${start} ~ ${end}`,
   validateSuffix: (days: number) => ` · 验证 ${days} 日`,
   iterations: (done: number, total: number) => ` · ${done}/${total} 次`,
+  noValue: '—',
+  pct: (value: number) => `${value.toFixed(1)}%`,
+  pp: (value: number) => `${value > 0 ? '+' : ''}${value.toFixed(2)}%`,
+  score: (value: number) => value.toFixed(1),
   status: {
     pending: '排队中',
     running: '进行中',
@@ -74,10 +79,6 @@ export const ANALYSIS_HISTORY_TAB_TEXTS_ZH = {
 function formatCreatedAt(instant?: string | null): string {
   if (!instant) return '—'
   return toLocalDateTimeInput(instant).slice(0, 16).replace('T', ' ')
-}
-
-function scoreText(value?: number | null): string {
-  return value === null || value === undefined ? '—' : value.toFixed(1)
 }
 
 function rangeText(run: AnalysisRunMeta): string {
@@ -175,16 +176,19 @@ export function AnalysisHistoryTab({
         <p className="text-[11px] text-muted-foreground">{loading ? T.loading : T.empty}</p>
       ) : (
         <div className="min-h-0 max-h-[calc(85vh-13rem)] overflow-y-auto scrollbar" data-fork-history-body>
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[880px] text-[11px]">
             <thead>
               <tr className="border-b border-border/60 text-muted-foreground">
                 <th className="px-2 py-1 text-left font-medium">{T.columns.kind}</th>
                 <th className="px-2 py-1 text-left font-medium">{T.columns.preset}</th>
                 <th className="px-2 py-1 text-left font-medium">{T.columns.range}</th>
+                <th className="px-2 py-1 text-right font-medium">{T.columns.p}</th>
+                <th className="px-2 py-1 text-right font-medium">{T.columns.win}</th>
+                <th className="px-2 py-1 text-right font-medium">{T.columns.loss}</th>
+                <th className="px-2 py-1 text-right font-medium">{T.columns.expect}</th>
                 <th className="px-2 py-1 text-right font-medium">{T.columns.score}</th>
-                <th className="px-2 py-1 text-left font-medium">{T.columns.scope}</th>
+                <th className="px-2 py-1 text-right font-medium">{T.columns.samples}</th>
                 <th className="px-2 py-1 text-left font-medium">{T.columns.status}</th>
-                <th className="px-2 py-1 text-right font-medium">{T.columns.hits}</th>
                 <th className="px-2 py-1 text-left font-medium">{T.columns.created}</th>
                 <th className="px-2 py-1" />
               </tr>
@@ -212,25 +216,35 @@ export function AnalysisHistoryTab({
                     {rangeText(run)}
                     {run.validate_days ? T.validateSuffix(run.validate_days) : ''}
                   </td>
-                  {/* 分析任务只有一段 → 一个分；条件推理仍有两段 → 显示「搜索 / 验算」 */}
-                  <td className="px-2 py-1 text-right tabular-nums" data-fork-history-score>
-                    {run.kind === 'infer' && run.score_test != null
-                      ? `${scoreText(run.score_train)} / ${scoreText(run.score_test)}`
-                      : scoreText(run.score_train)}
+                  {/* 新版单分数（用户 2026-12-01）：20 日到期口径的 p / W / L / E / 分数 / 样本。
+                      没有 perf20 的行（没跑完、验证天数不足 20、或老任务）一律「—」，
+                      不要拿老的推理分顶替 —— 两种口径的数不可比。 */}
+                  <td className="px-2 py-1 text-right tabular-nums" data-fork-history-p>
+                    {run.perf20 ? T.pct(run.perf20.p) : T.noValue}
                   </td>
-                  <td className="px-2 py-1 whitespace-nowrap text-[10px] text-muted-foreground"
-                      data-fork-history-scope={run.scope_label ?? '—'}>
-                    {run.scope_label ?? '—'}
-                    {run.stock_best_score != null && run.stock_best_score >= 80 ? (
-                      <span className="ml-1 text-emerald-600">{`个股 ${Math.round(run.stock_best_score)}`}</span>
-                    ) : null}
+                  <td className="px-2 py-1 text-right tabular-nums text-emerald-600">
+                    {run.perf20?.avg_win != null ? T.pp(run.perf20.avg_win) : T.noValue}
+                  </td>
+                  <td className="px-2 py-1 text-right tabular-nums text-rose-600">
+                    {run.perf20?.avg_loss != null ? `-${run.perf20.avg_loss.toFixed(2)}%` : T.noValue}
+                  </td>
+                  <td className="px-2 py-1 text-right tabular-nums" data-fork-history-expect>
+                    {run.perf20 ? T.pp(run.perf20.expectancy) : T.noValue}
+                  </td>
+                  <td
+                    className={`px-2 py-1 text-right font-medium tabular-nums ${run.perf20 && run.perf20.score < 0 ? 'text-rose-600' : ''}`}
+                    data-fork-history-score
+                  >
+                    {run.perf20 ? T.score(run.perf20.score) : T.noValue}
+                  </td>
+                  <td className="px-2 py-1 text-right tabular-nums text-muted-foreground">
+                    {run.perf20 ? run.perf20.n : T.noValue}
                   </td>
                   <td className="px-2 py-1">
                     <span className={run.status === 'failed' ? 'text-destructive' : ''}>
                       {T.status[run.status] ?? run.status}
                     </span>
                   </td>
-                  <td className="px-2 py-1 text-right tabular-nums">{run.hits}</td>
                   <td className="px-2 py-1 text-muted-foreground">{formatCreatedAt(run.created_at)}</td>
                   <td className="px-2 py-1 text-right">
                     <button
