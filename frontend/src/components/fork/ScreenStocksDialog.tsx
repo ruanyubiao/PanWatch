@@ -347,7 +347,11 @@ export function ScreenStocksDialog({
   presets?: ScreenPreset[]
   /** 编辑对象变了（选中 / 清空 / 复制）时通知页面，页面据此记住「正在改哪一条」。 */
   onSelectPreset?: (name: string | null) => void
-  onDeletePreset?: (name: string) => void
+  /**
+   * 删除条件。返回值决定弹窗要不要把条件树一起清空：
+   * 返回 ``false``（用户取消确认 / 删除失败）= 保留；``true`` 或不返回 = 已删除、清空。
+   */
+  onDeletePreset?: (name: string) => void | boolean | Promise<void | boolean>
   /**
    * 底部「保存」：把**当前草稿**交出去。
    *
@@ -517,12 +521,21 @@ export function ScreenStocksDialog({
    *
    * 删掉的**正是**当前正在编辑的那条时，条件树要一起清空：否则下拉框已经指向一条
    * 不存在的条件，下面却还挂着它的规则，用户会以为「删了但没删干净」。
-   * 删的是别人时不动表单 —— 手上正在改的东西不该因为删了另一条而消失。
+   *
+   * 只在**真的删成功**之后才清空 —— 父组件会先弹确认框、再发 DELETE，取消或失败时
+   * 返回 false，这时条件树必须原样留着（否则点「取消」也把手上正在改的东西弄没了）。
    */
   const handleDeletePreset = useCallback(
     (name: string) => {
-      if (name === editingName) clearPreset()
-      onDeletePreset?.(name)
+      const result = onDeletePreset?.(name)
+      const done = (ok: boolean) => {
+        if (ok && name === editingName) clearPreset()
+      }
+      if (result && typeof (result as Promise<unknown>).then === 'function') {
+        void (result as Promise<boolean | void>).then(value => done(value !== false))
+        return
+      }
+      done(result !== false)
     },
     [clearPreset, editingName, onDeletePreset],
   )

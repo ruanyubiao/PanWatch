@@ -125,3 +125,29 @@ describe('第 2、3 条', () => {
     expect(wrapper.className).toContain('min-h-0')
   })
 })
+
+describe('取消删除 → 条件树保留', () => {
+  it('onDeletePreset 返回 false 时不清空（用户点了「取消」）', async () => {
+    const user = userEvent.setup()
+    const onDeletePreset = vi.fn(async () => false)
+    renderDialog(onDeletePreset)
+
+    const listTab = document.querySelector('[data-fork-screen-tab="list"]') as HTMLElement
+    await user.click(listTab)
+    await user.click(document.querySelector('[data-fork-preset-edit="p11030829"]') as HTMLElement)
+    await waitForReady(() => expect((document.querySelector('[data-fork-screen-delete-preset]') as HTMLButtonElement).disabled).toBe(false))
+
+    await user.click(listTab)
+    await user.click(document.querySelector('[data-fork-preset-delete="p11030829"]') as HTMLElement)
+    await waitForReady(() => expect(onDeletePreset).toHaveBeenCalled())
+
+    await user.click(document.querySelector('[data-fork-screen-tab="build"]') as HTMLElement)
+    // 规则还在：预览里仍是那条条件，删除按钮仍可点
+    await waitForReady(() =>
+      expect(
+        (document.querySelector('[data-fork-screen-preview]') as HTMLElement).textContent,
+      ).not.toContain('（无技术条件）'),
+    )
+    expect((document.querySelector('[data-fork-screen-delete-preset]') as HTMLButtonElement).disabled).toBe(false)
+  }, 20000)
+})
