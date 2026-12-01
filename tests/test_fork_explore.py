@@ -183,3 +183,73 @@ def test_save_history_item_rejects_empty_rule(monkeypatch):
         assert "没有可保存的规则" in str(exc)
     else:  # pragma: no cover
         raise AssertionError("空规则不该存进条件库")
+
+
+# ------------------------------------------------- 会话收尾（2026-12-02 线上事故）
+
+class _FakeCursor:
+    def __init__(self) -> None:
+        self.sql: list[str] = []
+        self.params: tuple | None = None
+
+    def execute(self, sql, params=None):  # noqa: ANN001 - 仿 DB-API
+        self.sql.append(sql)
+        self.params = params
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):  # noqa: ANN002
+        return False
+
+
+class _FakeConn:
+    def __init__(self) -> None:
+        self.cur = _FakeCursor()
+
+    def cursor(self):
+        return self.cur
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):  # noqa: ANN002
+        return False
+
+
+def test_finish_marks_running_session_stopped(monkeypatch):
+    """worker 自己退出时必须把 status 改成 stopped。
+
+    线上事故：基础条件已经变异不出新条件时，worker 只写了 message 就 break，
+    status 还停在 running —— 页面永远显示「搜索中」，start() 又以「已有一条在跑」
+    拒绝新搜索，等于整台机器卡死而实际没有任何进程。
+    """
+    conn = _FakeConn()
+    monkeypatch.setattr(explore, "ensure_schema", lambda: None)
+    monkeypatch.setattr(explore, "_connect", lambda: conn)
+
+    explore.finish(7, "搜索结束")
+
+    sql = conn.cur.sql[0]
+    params = conn.cur.params
+    assert params is not None
+    assert "set status = %s" in sql
+    assert "stopped_at = %s" in sql
+    # 幂等靠这条 where：用户已点停止（status 已经是 stopped）时不能再写一次
+    assert "status = 'running'" in sql
+    assert params[0] == "stopped"
+    assert params[1] is not None          # stopped_at 有值
+    assert params[-2] == "搜索结束"
+    assert params[-1] == 7
+
+
+def test_finish_can_mark_failed(monkeypatch):
+    conn = _FakeConn()
+    monkeypatch.setattr(explore, "ensure_schema", lambda: None)
+    monkeypatch.setattr(explore, "_connect", lambda: conn)
+
+    explore.finish(8, "内存超限", status="failed")
+
+    params = conn.cur.params
+    assert params is not None
+    assert params[0] == "failed"

@@ -24,6 +24,7 @@ PanWatch 常驻只剩几百 MB，把面板塞进服务进程会把站点挤爆�
 from __future__ import annotations
 
 import argparse
+import atexit
 import copy
 import datetime as dt
 import json
@@ -163,6 +164,10 @@ def main() -> int:
         return 0
 
     sid = args.session
+    # 进程无论如何退出，都要把会话收尾成 stopped —— 否则页面永远显示「搜索中」，
+    # 新搜索还会被「已有一条在跑」挡住（2026-12-02 线上事故）。finish 是幂等的，
+    # 用户点停止时已经写过 stopped，这里不会覆盖。
+    atexit.register(lambda: explore.finish(sid, "搜索结束"))
     start = dt.date.fromisoformat(str(session["start_date"]))
     end = dt.date.fromisoformat(str(session["end_date"]))
     rule, parent_name, parent_score = _base_rule(session.get("base_name"))
@@ -219,7 +224,7 @@ def main() -> int:
             searched += 1
             explore.update_session(sid, searched=searched)
             if not kept_rules:
-                explore.update_session(sid, message="基础条件已无可变异空间，停止")
+                explore.finish(sid, "基础条件已无可变异空间，停止")
                 break
             continue
 
