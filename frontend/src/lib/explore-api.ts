@@ -6,6 +6,11 @@
  *
  * 一个必须区分的状态：`running = true` 但 `current_name` 为空，表示进程刚起、还在载入
  * 行情面板（约 3-5 分钟）。这不是卡死，页面要写「正在载入面板」而不是「计算中」。
+ *
+ * 路径前缀注意：`fetchAPI` 内部已经拼了 `/api`，所以这里全部写 `/stocks/...`。
+ * 2026-12-01 这里四个函数都误写成 `/api/stocks/...`，实际请求变成 `/api/api/...`：
+ * GET 会被 SPA 回退成 index.html（200 但不是 JSON → 页面报「读取失败: HTTP 200」），
+ * POST 落到 nginx 的静态文件上返回 405（页面报「启动失败: Method Not Allowed」）。
  */
 import { fetchAPI } from '@panwatch/api'
 
@@ -53,7 +58,7 @@ export interface ExploreHistoryPage {
 }
 
 export async function getExploreStatus(): Promise<ExploreStatus> {
-  return fetchAPI<ExploreStatus>('/api/stocks/screen/explore/status')
+  return fetchAPI<ExploreStatus>('/stocks/screen/explore/status')
 }
 
 export async function startExplore(payload: {
@@ -61,19 +66,19 @@ export async function startExplore(payload: {
   start_date: string
   end_date?: string | null
 }): Promise<{ id: number; status: string }> {
-  return fetchAPI('/api/stocks/screen/explore/start', {
+  return fetchAPI('/stocks/screen/explore/start', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
 }
 
 export async function stopExplore(): Promise<{ id: number; status: string }> {
-  return fetchAPI('/api/stocks/screen/explore/stop', { method: 'POST' })
+  return fetchAPI('/stocks/screen/explore/stop', { method: 'POST' })
 }
 
 export async function getExploreHistory(page: number, size: number): Promise<ExploreHistoryPage> {
   return fetchAPI<ExploreHistoryPage>(
-    `/api/stocks/screen/explore/history?page=${page}&size=${size}`,
+    `/stocks/screen/explore/history?page=${page}&size=${size}`,
   )
 }
 

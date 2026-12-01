@@ -88,8 +88,10 @@ def test_name_for_does_not_stack_version_suffix():
 # --------------------------------------------------------------- 接口默认
 
 
-def test_start_request_defaults_to_2020():
+def test_start_request_defaults_to_2021():
+    # 用户 2026-12-01：起始时间要与已保存条件的评分基准（2021-01-04）一致，
+    # 否则同一条件在「搜索」和「条件列表」里会给出两个不可比的分数。
     payload = StartRequest()
-    assert payload.start_date == "2020-01-01"
+    assert payload.start_date == "2021-01-04"
     assert payload.base_name is None
     assert payload.end_date is None
