@@ -1,0 +1,338 @@
+"""「条件探索」：一条任务、开始搜索 / 停止搜索（用户 2026-12-01 定稿）。
+
+和旧的「条件分析 → 创建任务」有什么不同
+--------------------------------------
+旧模型是「一个任务 = 一次回测」，跑完就结束，一次只能验一条条件。用户要的是
+**一条常驻任务**：给一个基础条件（或空条件），机器不停地微调 → 打分 → 高分留下，
+直到人点「停止搜索」。所以这里没有「创建任务」的概念，只有 ``start`` / ``stop``，
+库里最多只有一条 running 的会话。
+
+为什么状态存数据库而不是内存
+----------------------------
+搜索要跑几小时，进程重启（发布、崩溃）是常态。状态只存在内存里，重启就丢，
+页面会一直显示「计算中」却没有进程在干活。所以会话与每一条搜索结果都落在
+MySQL：进程死了状态还在，人能看见停在哪儿、搜过什么。
+
+表
+--
+``screen_explore_session``  一条会话：状态、区间、进度、当前在算哪条
+``screen_explore_log``      每一条搜过的条件：规则 JSON、四个数、留还是删、变异说明
+
+口径单一来源
+------------
+分数、胜率、期望值全部来自 :mod:`fork_screen.scoring`，这里**不复制任何公式**，
+只负责「生成候选 → 调打分 → 决定存不存 → 记账」。三条门槛只在 :func:`keepable`。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Optional
+
+from . import preset_store
+
+logger = logging.getLogger(__name__)
+
+#: 会话表 / 日志表。和条件表同一个库（``panwatch``），不碰行情库。
+SESSION_TABLE = "screen_explore_session"
+LOG_TABLE = "screen_explore_log"
+
+#: 三条门槛（用户 2026-11-30）：胜率 ≥ 60%、样本 ≥ 300、期望 > 0，缺一不可。
+KEEP_P = 0.60
+KEEP_N = 300
+
+DDL_SESSION = """
+CREATE TABLE IF NOT EXISTS {table} (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  status VARCHAR(16) NOT NULL,
+  base_name VARCHAR(64) DEFAULT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  searched INT NOT NULL DEFAULT 0,
+  kept INT NOT NULL DEFAULT 0,
+  current_name VARCHAR(96) DEFAULT NULL,
+  current_score DECIMAL(8,1) DEFAULT NULL,
+  message VARCHAR(255) DEFAULT NULL,
+  started_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  stopped_at DATETIME DEFAULT NULL,
+  PRIMARY KEY (id),
+  KEY idx_{table}_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+"""
+
+DDL_LOG = """
+CREATE TABLE IF NOT EXISTS {table} (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  session_id BIGINT UNSIGNED NOT NULL,
+  name VARCHAR(96) NOT NULL,
+  parent VARCHAR(96) DEFAULT NULL,
+  op VARCHAR(96) DEFAULT NULL,
+  rule JSON NOT NULL,
+  score DECIMAL(8,1) DEFAULT NULL,
+  prob DECIMAL(6,1) DEFAULT NULL,
+  avg_win DECIMAL(8,3) DEFAULT NULL,
+  avg_loss DECIMAL(8,3) DEFAULT NULL,
+  expct DECIMAL(8,3) DEFAULT NULL,
+  n_signals INT DEFAULT NULL,
+  kept TINYINT(1) NOT NULL DEFAULT 0,
+  reason VARCHAR(255) DEFAULT NULL,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_{table}_session (session_id, id DESC)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
+"""
+
+_ready = False
+
+
+class ExploreError(Exception):
+    """探索会话的对外错误（已经是中文，可以直接回给前端）。"""
+
+
+def _connect():
+    config = preset_store.db_config()
+    return preset_store.MysqlPresetStore(config)._connect()  # noqa: SLF001 - 复用同一套连接参数
+
+
+def ensure_schema() -> None:
+    global _ready
+    if _ready:
+        return
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(DDL_SESSION.format(table=SESSION_TABLE))
+        cur.execute(DDL_LOG.format(table=LOG_TABLE))
+    _ready = True
+
+
+# ------------------------------------------------------------------ 门槛
+
+
+def keepable(prob: Optional[float], n_signals: Optional[int],
+             expectancy: Optional[float]) -> bool:
+    """三条门槛是否同时满足。``None``（没算出来）一律不合格。"""
+    if prob is None or n_signals is None or expectancy is None:
+        return False
+    return prob >= KEEP_P and n_signals >= KEEP_N and expectancy > 0
+
+
+# ------------------------------------------------------------------ 会话
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now().replace(microsecond=0)
+
+
+def running_session() -> Optional[dict[str, Any]]:
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"select * from {SESSION_TABLE} where status = 'running' order by id desc limit 1"
+        )
+        return cur.fetchone()
+
+
+def start(*, base_name: Optional[str], start_date: str, end_date: str) -> dict[str, Any]:
+    """开一条搜索会话。已经在跑就报错（总共只有一条任务）。"""
+    ensure_schema()
+    current = running_session()
+    if current:
+        raise ExploreError(f"已经有一条搜索在跑（id={current['id']}），先停止它")
+    started = _now()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"insert into {SESSION_TABLE} (status, base_name, start_date, end_date, searched,"
+            " kept, started_at, updated_at) values ('running', %s, %s, %s, 0, 0, %s, %s)",
+            (base_name, start_date, end_date, started, started),
+        )
+        session_id = int(cur.lastrowid)
+    _spawn_worker(session_id)
+    return {"id": session_id, "status": "running", "started_at": started.isoformat(" ")}
+
+
+def stop() -> dict[str, Any]:
+    """停止搜索。worker 每轮开头看一次状态，所以要到下一轮才会真的退出。"""
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"select id from {SESSION_TABLE} where status = 'running' order by id desc limit 1")
+        row = cur.fetchone()
+        if not row:
+            raise ExploreError("现在没有在跑的搜索")
+        now = _now()
+        cur.execute(
+            f"update {SESSION_TABLE} set status = 'stopped', stopped_at = %s, updated_at = %s"
+            " where id = %s",
+            (now, now, row["id"]),
+        )
+    return {"id": int(row["id"]), "status": "stopped", "stopped_at": now.isoformat(" ")}
+
+
+def status() -> dict[str, Any]:
+    """最近一条会话 + 是否在跑。没有会话时 ``id`` 为 ``None``。"""
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"select * from {SESSION_TABLE} order by id desc limit 1")
+        row = cur.fetchone()
+        if not row:
+            return {"id": None, "running": False, "searched": 0, "kept": 0}
+        out = {
+            "id": int(row["id"]),
+            "running": row["status"] == "running",
+            "status": row["status"],
+            "base_name": row["base_name"],
+            "start_date": _date(row["start_date"]),
+            "end_date": _date(row["end_date"]),
+            "searched": int(row["searched"] or 0),
+            "kept": int(row["kept"] or 0),
+            "current_name": row["current_name"],
+            "current_score": _num(row["current_score"]),
+            "message": row["message"],
+            "started_at": _stamp(row["started_at"]),
+            "updated_at": _stamp(row["updated_at"]),
+            "stopped_at": _stamp(row["stopped_at"]),
+        }
+    return out
+
+
+def history(*, page: int = 1, size: int = 20) -> dict[str, Any]:
+    """搜过的条件（分页），新的在上。参照分析页分页：``page`` 从 1 开始。"""
+    ensure_schema()
+    page = max(1, int(page))
+    size = min(200, max(1, int(size)))
+    offset = (page - 1) * size
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"select count(*) as n from {LOG_TABLE}")
+        total = int((cur.fetchone() or {}).get("n") or 0)
+        cur.execute(
+            f"select id, session_id, name, parent, op, score, prob, avg_win, avg_loss, expct,"
+            f" n_signals, kept, reason, created_at from {LOG_TABLE} order by id desc"
+            " limit %s offset %s",
+            (size, offset),
+        )
+        rows = cur.fetchall() or []
+    items = [{
+        "id": int(row["id"]),
+        "session_id": int(row["session_id"]),
+        "name": row["name"],
+        "parent": row["parent"],
+        "op": row["op"],
+        "score": _num(row["score"]),
+        "prob": _num(row["prob"]),
+        "avg_win": _num(row["avg_win"]),
+        "avg_loss": _num(row["avg_loss"]),
+        "expectancy": _num(row["expct"]),
+        "n_signals": None if row["n_signals"] is None else int(row["n_signals"]),
+        "kept": bool(row["kept"]),
+        "reason": row["reason"],
+        "created_at": _stamp(row["created_at"]),
+    } for row in rows]
+    return {"page": page, "size": size, "total": total, "items": items}
+
+
+# ------------------------------------------------------------------ worker 记账
+
+
+def read_session(session_id: int) -> Optional[dict[str, Any]]:
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(f"select * from {SESSION_TABLE} where id = %s", (session_id,))
+        row = cur.fetchone()
+        return None if not row else dict(row)
+
+
+def update_session(session_id: int, **fields: Any) -> None:
+    """worker 更新进度。只允许白名单字段，避免拼出奇怪的 SQL。"""
+    allowed = {"status", "searched", "kept", "current_name", "current_score", "message"}
+    picked = {key: value for key, value in fields.items() if key in allowed}
+    if not picked:
+        return
+    picked["updated_at"] = _now()
+    columns = ", ".join(f"{key} = %s" for key in picked)
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"update {SESSION_TABLE} set {columns} where id = %s",
+            (*picked.values(), session_id),
+        )
+
+
+def log_result(*, session_id: int, name: str, parent: Optional[str], op: Optional[str],
+               rule: dict[str, Any], result: dict[str, Any], kept: bool,
+               reason: Optional[str]) -> int:
+    """记一条搜过的条件。**失败的候选也记** —— 历史里要能看到搜过什么。"""
+    ensure_schema()
+    prob = result.get("win_rate")
+    expct = result.get("expectancy")
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"insert into {LOG_TABLE} (session_id, name, parent, op, rule, score, prob,"
+            " avg_win, avg_loss, expct, n_signals, kept, reason, created_at)"
+            " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                session_id, name, parent, op, json.dumps(rule, ensure_ascii=False),
+                result.get("score"),
+                None if prob is None else round(float(prob) * 100, 2),
+                _pct(result.get("avg_win")),
+                _pct(result.get("avg_loss")),
+                _pct(expct),
+                result.get("signals"),
+                1 if kept else 0,
+                reason,
+                _now(),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+# ------------------------------------------------------------------ 格式工具
+
+
+def _num(value: Any) -> Optional[float]:
+    return None if value is None else float(value)
+
+
+def _pct(value: Any) -> Optional[float]:
+    """打分返回的是小数（0.1234），库里的列按百分数存（12.34）。"""
+    return None if value is None else round(float(value) * 100, 3)
+
+
+def _date(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _stamp(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value.strftime("%Y-%m-%d %H:%M:%S")
+    return str(value)
+
+
+def _worker_script() -> Path:
+    """找 ``scripts/explore_worker.py``：先看部署目录，再看仓库。"""
+    for base in (Path("/opt/PanWatch"), Path(__file__).resolve().parents[4]):
+        candidate = base / "scripts" / "explore_worker.py"
+        if candidate.exists():
+            return candidate
+    raise ExploreError("找不到 scripts/explore_worker.py，搜索无法启动")
+
+
+def _spawn_worker(session_id: int) -> None:
+    """后台起 worker。子进程独立会话，服务重启不会连带杀掉它。"""
+    script = _worker_script()
+    log_dir = Path(os.environ.get("PANWATCH_DATA_DIR") or "/opt/PanWatch/data")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"explore_{session_id}.log"
+    with open(log_path, "ab") as handle:
+        subprocess.Popen(  # noqa: S603 - 固定脚本路径 + 固定参数
+            [sys.executable, str(script), "--session", str(session_id)],
+            stdout=handle, stderr=subprocess.STDOUT,
+            start_new_session=True, close_fds=True,
+        )

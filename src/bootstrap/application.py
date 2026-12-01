@@ -33,6 +33,7 @@ from src.modules.market.api import (
     discovery,
     fork_analysis,
     fork_dsa,
+    fork_explore,
     fork_infer,
     fork_market,
     fork_predict,
@@ -117,6 +118,12 @@ app.include_router(
 # 路径 /api/stocks/screen；业务逻辑在 src/modules/market/fork_screen/。
 app.include_router(
     fork_screen.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork: 条件探索（分析页「条件探索」按钮 → /explore 新窗口）。一条任务：开始搜索 /
+# 停止搜索；搜索进程是独立进程（scripts/explore_worker.py），状态与历史落 MySQL。
+# 路径 /api/stocks/screen/explore/*，业务逻辑在 src/modules/market/fork_screen/explore.py。
+app.include_router(
+    fork_explore.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork: 数据分析（条件在历史上的准确率）。逐日复用 run_screen，结果落
 # data/analysis_runs/<条件>/<任务id>/，路径 /api/stocks/analysis/*。

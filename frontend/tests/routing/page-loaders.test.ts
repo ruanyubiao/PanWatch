@@ -18,6 +18,8 @@ describe('route page loaders', () => {
       'forkPredictDetail',
       // fork: 大盘复盘（/review，新窗口的独立页）
       'forkReview',
+      // fork: 条件探索（/explore，新窗口的独立页）
+      'forkExplore',
       'dashboard',
       'gettingStarted',
       'stocks',
@@ -56,6 +58,11 @@ describe('route page loaders', () => {
   it('resolves the fork review route', () => {
     expect(resolveRouteKey('/review')).toBe('forkReview')
     expect(resolveRouteKey('/review/')).toBe('forkReview')
+  })
+
+  it('resolves the fork explore route', () => {
+    expect(resolveRouteKey('/explore')).toBe('forkExplore')
+    expect(resolveRouteKey('/explore/')).toBe('forkExplore')
   })
 
   it('resolves the fork analysis route to the fork page', () => {

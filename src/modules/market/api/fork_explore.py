@@ -1,0 +1,94 @@
+"""「条件探索」接口：``/api/stocks/screen/explore/*``（用户 2026-12-01）。
+
+只有四个端点，对应页面上那条唯一的任务：
+
+====================================  ===================================
+POST .../explore/start                开始搜索（已在跑则 409）
+POST .../explore/stop                 停止搜索（没在跑则 409）
+GET  .../explore/status               会话状态（含「当前正在计算的条件」）
+GET  .../explore/history?page&size    搜过的条件（分页，参照分析页分页）
+====================================  ===================================
+
+为什么不是「创建任务 / 任务列表」
+--------------------------------
+用户明确要求去掉任务概念：总共只有一条任务，按钮只有开始 / 停止，不要
+「创建任务」按钮。所以这里没有 task id 的创建与选择，``start`` 直接开一条新会话，
+而 ``status`` 永远返回**最近一条**——页面不需要记 id。
+
+搜索本身在独立进程里跑（``scripts/explore_worker.py``），不占 web 进程内存：
+4C4G 的机器上把整份面板载进服务进程会把 PanWatch 挤爆。
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+from typing import Any, Optional
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..fork_screen import explore
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+def _bad(status: int, code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=status, detail={"code": code, "message": message})
+
+
+class StartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: 搜索基础条件：已保存条件的名字；不传 = 从空条件开始
+    base_name: Optional[str] = Field(default=None, max_length=64)
+    #: 起始时间默认 2020-01-01（用户 2026-12-01 定），结束时间默认今天
+    start_date: str = "2020-01-01"
+    end_date: Optional[str] = None
+
+
+@router.post("/screen/explore/start")
+def start(payload: StartRequest) -> dict[str, Any]:
+    try:
+        start_date = dt.date.fromisoformat(payload.start_date)
+    except ValueError as exc:
+        raise _bad(400, "explore_bad_date", f"起始时间不合法：{payload.start_date}") from exc
+    end_text = payload.end_date or dt.date.today().isoformat()
+    try:
+        end_date = dt.date.fromisoformat(end_text)
+    except ValueError as exc:
+        raise _bad(400, "explore_bad_date", f"结束时间不合法：{end_text}") from exc
+    if end_date <= start_date:
+        raise _bad(400, "explore_bad_date", "结束时间必须晚于起始时间")
+    try:
+        return explore.start(base_name=payload.base_name,
+                             start_date=start_date.isoformat(),
+                             end_date=end_date.isoformat())
+    except explore.ExploreError as exc:
+        raise _bad(409, "explore_running", str(exc)) from exc
+
+
+@router.post("/screen/explore/stop")
+def stop() -> dict[str, Any]:
+    try:
+        return explore.stop()
+    except explore.ExploreError as exc:
+        raise _bad(409, "explore_idle", str(exc)) from exc
+
+
+@router.get("/screen/explore/status")
+def status() -> dict[str, Any]:
+    try:
+        return explore.status()
+    except explore.ExploreError as exc:
+        raise _bad(503, "explore_unavailable", str(exc)) from exc
+
+
+@router.get("/screen/explore/history")
+def history(page: int = Query(1, ge=1), size: int = Query(20, ge=1, le=200)) -> dict[str, Any]:
+    try:
+        return explore.history(page=page, size=size)
+    except explore.ExploreError as exc:
+        raise _bad(503, "explore_unavailable", str(exc)) from exc

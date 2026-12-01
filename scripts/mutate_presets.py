@@ -55,123 +55,22 @@ from src.modules.market.fork_screen import scoring  # noqa: E402
 from src.modules.market.fork_screen.evaluator import validate_rule  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
 
-#: 可以「补进来」的因子白名单：只放参数简单、语义清楚、历史可用的条件。
-#: 参数默认值是保守的中间档，打分决定它值不值得留。
-FACTOR_TEMPLATES: list[tuple[str, dict]] = [
-    ("change_pct", {"n": 1, "min": 1.0, "max": 9.9}),
-    ("vol_ratio_single", {"n": 1, "min": 1.2, "max": 10.0, "window": 5}),
-    ("turnover_single", {"n": 1, "min": 1.0, "max": 5.0}),
-    ("amount_single", {"n": 1, "min": 0.0, "max": 3.0}),
-    ("market_cap", {"n": 2, "op": "lte", "value": 50.0}),
-    ("more_bullish_candles", {"m": 5, "n": 2}),
-    ("consecutive_rising", {"days": 2, "start": 1}),
-]
-
-#: 参数步长：百分数 0.5、天/周期 1、市值 5 亿（0.5 亿的差别几乎等价，白烧预算）
-_STEP = {
-    "min": 0.5, "max": 0.5, "value": 5.0, "days": 1.0, "start": 1.0,
-    "n": 1.0, "m": 1.0, "window": 1.0,
-}
-_INT_KEYS = {"days", "start", "n", "m", "window"}
-_SKIP_KEYS = {"op", "mode"}
-
-
-def _leaves(node: dict) -> list[dict]:
-    if node.get("type") == "condition":
-        return [node]
-    out: list[dict] = []
-    for child in node.get("children") or []:
-        out.extend(_leaves(child))
-    return out
-
-
-def _root_children(rule: dict) -> list[dict] | None:
-    """根节点的 children 列表（只有 AND 组才能安全追加条件）。"""
-    if rule.get("type") == "group" and rule.get("operator", "AND") == "AND":
-        return rule.setdefault("children", [])
-    return None
-
-
-def mutate_jitter(rule: dict, rng: random.Random) -> tuple[dict | None, str]:
-    """动阈值：随机挑一个数值参数，往上或往下走一步。"""
-    targets: list[tuple[dict, str]] = []
-    for leaf in _leaves(rule):
-        for key, value in (leaf.get("params") or {}).items():
-            if key in _SKIP_KEYS:
-                continue
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                targets.append((leaf, key))
-    if not targets:
-        return None, ""
-    leaf, key = rng.choice(targets)
-    params = leaf.setdefault("params", {})
-    current = float(params[key])
-    step = _STEP.get(key, 1.0)
-    sign = 1.0 if rng.random() < 0.5 else -1.0
-    value = current + sign * step
-    if key in _INT_KEYS:
-        value = max(1.0, round(value))
-        if float(value) == current:
-            value = current + step
-        params[key] = int(value)
-    else:
-        value = round(max(0.0, value), 2)
-        if value == current:
-            value = round(current + step, 2)
-        params[key] = value
-    return rule, f"阈值 {leaf.get('name')}.{key}: {current:g} → {params[key]:g}"
-
-
-def mutate_add(rule: dict, rng: random.Random) -> tuple[dict | None, str]:
-    """换因子之一：补一个当前没有的条件。"""
-    children = _root_children(rule)
-    if children is None:
-        return None, ""
-    used = {leaf.get("name") for leaf in _leaves(rule)}
-    choices = [(name, params) for name, params in FACTOR_TEMPLATES if name not in used]
-    if not choices:
-        return None, ""
-    name, params = rng.choice(choices)
-    children.append({"id": None, "type": "condition", "name": name,
-                     "params": dict(params)})
-    return rule, f"加条件 {name}"
-
-
-def mutate_swap(rule: dict, rng: random.Random) -> tuple[dict | None, str]:
-    """换因子之二：把某个条件整条换掉（去掉它、换成候选池里另一个）。
-
-    「换因子」和「动阈值」的区别就在这：一个是换判据本身，一个是改判据的门槛。
-    根节点第一个条件不换 —— 那是这条条件的立身之本，换掉等于换了另一条条件。
-    """
-    children = _root_children(rule)
-    if children is None or len(children) < 2:
-        return None, ""
-    index = rng.randrange(1, len(children))
-    removed = children[index]
-    if removed.get("type") != "condition":
-        return None, ""
-    used = {leaf.get("name") for leaf in _leaves(rule)}
-    choices = [(name, params) for name, params in FACTOR_TEMPLATES
-               if name not in used and name != removed.get("name")]
-    if not choices:
-        return None, ""
-    name, params = rng.choice(choices)
-    children[index] = {"id": None, "type": "condition", "name": name,
-                       "params": dict(params)}
-    return rule, f"换因子 {removed.get('name')} → {name}"
-
-
-OPERATORS = (mutate_jitter, mutate_add, mutate_swap)
+# 变异算子只有一份实现：``fork_screen/mutate.py``。这里 import 过来，不再复制 ——
+# 两处各写一份的话，「变异范围」会在某次改动后悄悄分叉，而本脚本是无人值守跑的，
+# 分叉了没人会发现。
+from src.modules.market.fork_screen.mutate import (  # noqa: E402
+    FACTOR_TEMPLATES,
+    OPERATORS,
+    mutate_add,
+    mutate_jitter,
+    mutate_swap,
+    name_for as _name_for_impl,
+)
+from src.modules.market.fork_screen.mutate import leaves as _leaves  # noqa: E402
 
 
 def _name_for(parent: str, taken: set[str], tag: int) -> str:
-    """新条件名：父名 + 版本号，不带分数（名字与分数已解耦）。"""
-    base = parent[:24]
-    candidate = f"{base}-v{tag}"
-    while candidate in taken:
-        tag += 1
-        candidate = f"{base}-v{tag}"
-    return candidate
+    return _name_for_impl(parent, taken, tag)
 
 
 def _backup(rows: list[dict], tag: str) -> Path:
