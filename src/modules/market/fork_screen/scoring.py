@@ -240,6 +240,40 @@ def usable_days(dataset: Any, horizon: int = H) -> list[int]:
     return [day for day in range(size) if day + horizon < size]
 
 
+#: 单次搜索最多保留的评分日数（超过就按每 N 天抽 1 天）。
+#:
+#: 定 1800：面板是「全股票 × 整天」的矩阵常驻内存，2020 起（1674 天）实测 worker RSS
+#: 约 870MB，离 1.5G 的内存看门狗还有余量；2000 起（约 6300 个交易日）约 3.3G，会
+#: 直接把面板自己撑死。用户 2026-12-03 把默认起点改到 2000-01-01，所以必须有这一层。
+MAX_SCORING_DAYS = 1800
+
+#: 一次**载入**的交易日上限（比评分上限更硬：它决定面板本身多大）。
+#:
+#: 抽稀只能减少「算多少天」，减不了「面板多大」—— 面板是整天 × 全股票的矩阵。
+#: 所以起点早于这个上限时，只保留最近 MAX_PANEL_DAYS 个交易日，并在会话 message 里
+#: 写明实际起点（页面上能看到），而不是悄悄跑不起来或被看门狗杀掉。
+MAX_PANEL_DAYS = 1800
+
+
+def panel_start_index(day_count: int, max_days: int = MAX_PANEL_DAYS) -> int:
+    """面板从第几天开始载（前面的日子丢掉），返回切片起点。"""
+    if max_days <= 0 or day_count <= max_days:
+        return 0
+    return day_count - max_days
+
+
+def sampling_every(day_count: int, every: int = 1, max_days: int = MAX_SCORING_DAYS) -> int:
+    """评分时「每 N 个交易日取 1 天」的 N（用户 2026-12-03 第 4 条带来的约束）。
+
+    窗口太长时自动抽稀，覆盖的年份不变，只降低采样密度 —— 否则默认 2000 起根本载不动。
+    抽稀比例会写进会话 message，页面上看得见，不是偷偷降精度。
+    """
+    step = max(1, int(every))
+    if max_days > 0 and day_count > max_days:
+        step = max(step, -(-day_count // max_days))   # ceil，避免 math 依赖
+    return step
+
+
 def build_baseline(dataset: Any, days: Sequence[int], *, markets: Sequence[str],
                    include_st: bool, horizon: int = H, progress=None) -> Baseline:
     """逐日算全截面截尾均值（含命中股）。一天一个浮点数，可直接落盘缓存。"""

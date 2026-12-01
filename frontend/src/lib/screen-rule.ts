@@ -328,7 +328,7 @@ export const SCREEN_TEXTS_ZH = {
   // 「新建条件」里的「选择已有条件」：选中即编辑，清空即新建
   buildConditionTitle: '选择已有条件',
   buildConditionHint: '选中一条即可在下面修改，保存会覆盖原条件；不选就是新建。',
-  buildHint: '在这个页面选时间、建/改条件，可以直接开始选股。',
+  // 「在这个页面选时间、建/改条件，可以直接开始选股。」这句 2026-12-03 已删（用户第 2 条）
   currentCondition: (name: string | null) => (name ? `当前条件：${name}` : '当前条件：尚未保存的草稿'),
   // ---- 条件列表 tab
   listHint: '全部已保存条件。编辑会在「新建条件」里打开它；复制会带着内容另存为新条件。',

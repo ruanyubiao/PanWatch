@@ -512,6 +512,21 @@ export function ScreenStocksDialog({
     onSelectPreset?.(null)
   }, [onSelectPreset])
 
+  /**
+   * 删除已保存条件（用户 2026-12-03 第 1 条）。
+   *
+   * 删掉的**正是**当前正在编辑的那条时，条件树要一起清空：否则下拉框已经指向一条
+   * 不存在的条件，下面却还挂着它的规则，用户会以为「删了但没删干净」。
+   * 删的是别人时不动表单 —— 手上正在改的东西不该因为删了另一条而消失。
+   */
+  const handleDeletePreset = useCallback(
+    (name: string) => {
+      if (name === editingName) clearPreset()
+      onDeletePreset?.(name)
+    },
+    [clearPreset, editingName, onDeletePreset],
+  )
+
   const conflict = useMemo(() => findConflictGroup(form.rule), [form.rule])
   const bars = useMemo(() => requiredBarsOf(request), [request])
   const conditions = countConditions(form.rule)
@@ -795,12 +810,14 @@ export function ScreenStocksDialog({
 
           {/* 新建条件：选时间 → 选/建条件 → 预览 → 保存 / 开始选股（合并后的单页） */}
           <TabsContent value="build" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
-            <div className="mb-2 text-[11px] text-muted-foreground" data-fork-screen-hint="build">
-              {T.buildHint}
-              {editingName ? (
-                <div className="mt-0.5">{SCREEN_PRESET_TEXTS_ZH.editingPreset(editingName)}</div>
-              ) : null}
-            </div>
+            {/* 「在这个页面选时间、建/改条件，可以直接开始选股。」这句已删（用户 2026-12-03
+                第 2 条）—— 三块设置就在眼前，不需要再解释一遍。只在编辑已保存条件时留
+                一行「正在编辑 xxx」，那是状态不是说明。 */}
+            {editingName ? (
+              <div className="mb-2 text-[11px] text-muted-foreground" data-fork-screen-hint="build">
+                {SCREEN_PRESET_TEXTS_ZH.editingPreset(editingName)}
+              </div>
+            ) : null}
 
             <fieldset disabled={formDisabled} className="space-y-2 disabled:opacity-60">
               {/* 选择时间 / 选择已有条件 / 基础筛选三块合并成一个框（用户 2026-12-02 第 1 条：
@@ -972,16 +989,20 @@ export function ScreenStocksDialog({
           </TabsContent>
 
           {/* 条件列表：全部已保存条件（名字 / 分数 / 创建时间 / 操作） */}
-          <TabsContent value="list" className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1">
-            <div className="text-[11px] text-muted-foreground" data-fork-screen-hint="list">
+          {/* 条件列表：整块高度跟着弹窗走（用户 2026-12-03 第 3 条）。
+              原来表格外层写死 max-h-[46vh]，视口一高就只占半截、下面空一大块，
+              视口一矮又超出弹窗。现在这一 tab 是 flex 列、表格外层 flex-1 + min-h-0，
+              剩余高度全给它，超出的行由表格自己滚（表头 sticky 不动）。 */}
+          <TabsContent value="list" className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden pr-1">
+            <div className="shrink-0 text-[11px] text-muted-foreground" data-fork-screen-hint="list">
               {T.listHint}
             </div>
-            <div className="mt-2 flex items-center justify-between">
+            <div className="mt-2 flex shrink-0 items-center justify-between">
               <span className="text-[11px] text-muted-foreground" data-fork-preset-count>
                 {T.listCount(presets.length)}
               </span>
             </div>
-            <div className="mt-2 max-h-[46vh] overflow-auto scrollbar rounded-md border border-border/60">
+            <div className="mt-2 min-h-0 flex-1 overflow-auto scrollbar rounded-md border border-border/60">
               <table className="w-full min-w-[880px] border-collapse text-[12px]" data-fork-preset-table>
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
@@ -1092,7 +1113,7 @@ export function ScreenStocksDialog({
                           className="px-1 text-[11px] text-destructive hover:underline disabled:opacity-40"
                           data-fork-preset-delete={preset.name}
                           disabled={!onDeletePreset}
-                          onClick={() => onDeletePreset?.(preset.name)}
+                          onClick={() => handleDeletePreset(preset.name)}
                         >
                           {T.listDelete}
                         </button>
@@ -1150,7 +1171,7 @@ export function ScreenStocksDialog({
                 disabled={!editingName || submitting || !onDeletePreset}
                 title={editingName ? undefined : SCREEN_PRESET_TEXTS_ZH.deleteDisabled}
                 onClick={() => {
-                  if (editingName && onDeletePreset) onDeletePreset(editingName)
+                  if (editingName && onDeletePreset) handleDeletePreset(editingName)
                 }}
                 data-fork-screen-delete-preset
               >

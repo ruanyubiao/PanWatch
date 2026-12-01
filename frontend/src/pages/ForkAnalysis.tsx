@@ -64,7 +64,6 @@ import {
 import { FOLLOWED_ON_BY_DEFAULT, StockFilterBar } from '@/components/fork/StockFilterBar'
 import { FollowedSwitch } from '@/components/fork/FollowedSwitch'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
-import { TOOLBAR_GAP_PX } from '@/components/fork/TablePagination'
 import { BuildMetaStrip, type BuildMeta } from '@/components/fork/BuildMetaStrip'
 import {
   StockMarketTable,
@@ -2320,6 +2319,21 @@ export default function StocksPage() {
    */
   const tableToolbarActions = (
     <div className="flex items-center gap-1.5">
+      {/* fork：「刷新」搬到第一行最左（用户 2026-12-03 第 5 条：移到「关注」前）。
+          原先它在第二行搜索框左边，和「关注 / 条件选股」这些列表级控件分家；
+          现在第一行是「刷新 → 关注 → 条件选股 → 添加股票 → 模型预测 → 大盘复盘」，
+          第二行只剩搜索框与筛选，行首也就不用再留那颗按钮的位置。 */}
+      <Button
+        data-tour="refresh-quotes"
+        variant="secondary"
+        size="sm"
+        className="h-7 px-2 text-[12px]"
+        onClick={handleRefresh}
+        disabled={loading || tableLoading || tour?.busy}
+      >
+        <RefreshCw className={`h-3.5 w-3.5 ${tableLoading ? 'animate-spin' : ''}`} />
+        {stockT('stocksPage.messages.refreshed')}
+      </Button>
       {/* fork：「关注」开关（用户 2026-12-02 第 4 条：从筛选栏搬到「条件选股」前面）。
           它改的是列表范围（自选 / 全市场），和筛选栏那几组细分不是同一层；
           搬出来之后「清空筛选」也不会再顺手把它关掉。 */}
@@ -2389,22 +2403,15 @@ export default function StocksPage() {
   /** 第一行右侧：数据同步时间 / 代码版本 / 代码提交时间（原先是筛选行的 trailing）。 */
   const tableToolbarMeta = <BuildMetaStrip build={buildMeta} />
 
-  /** 第二行左端：「刷新」+ 50px + 搜索框（「添加股票」已搬到「条件选股」后面）。 */
+  /**
+   * 第二行左端：搜索框（「刷新」已搬到第一行、关注前 —— 用户 2026-12-03 第 5 条；
+   * 「添加股票」早已在「条件选股」后面）。
+   *
+   * 行首这颗按钮撤掉之后，这一行从最左边就是搜索框，筛选组跟着它 —— 用户第 6 条要的
+   * 「行首顶格」靠的就是这里不再留空位（下面 filtersSlot 也去掉了缩进）。
+   */
   const tableToolbarLeading = (
-    <div className="flex items-center" style={{ columnGap: TOOLBAR_GAP_PX }}>
-      <div className="flex items-center gap-1.5">
-        <Button
-          data-tour="refresh-quotes"
-          variant="secondary"
-          size="sm"
-          className="h-7 px-2 text-[12px]"
-          onClick={handleRefresh}
-          disabled={loading || tableLoading || tour?.busy}
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${tableLoading ? 'animate-spin' : ''}`} />
-          {stockT('stocksPage.messages.refreshed')}
-        </Button>
-      </div>
+    <div className="flex items-center">
       <div className="w-[260px] shrink-0">
         <StockSearchBox value={stockQuery} onChange={setStockQuery} />
       </div>

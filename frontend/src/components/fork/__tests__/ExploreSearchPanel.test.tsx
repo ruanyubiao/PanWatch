@@ -118,10 +118,10 @@ describe('条件搜索面板', () => {
     expect(document.querySelector('[data-fork-explore-state="1"]')).toBeTruthy()
   })
 
-  it('起始时间默认 2021-01-04，结束时间显示「现在」', async () => {
+  it('起始时间默认 2000-01-01，结束时间显示「现在」', async () => {
     await renderPanel()
     const start = document.querySelector('[data-fork-explore-start]') as HTMLInputElement
-    expect(start.value).toBe('2021-01-04')
+    expect(start.value).toBe('2000-01-01')
     const end = document.querySelector('[data-fork-explore-end="1"]') as HTMLElement
     expect(end.textContent).toContain(T.rangeNow)
   })
@@ -150,7 +150,7 @@ describe('条件搜索面板', () => {
     await waitForReady(() => expect(startExplore).toHaveBeenCalledTimes(1))
     expect(startExplore.mock.calls[0][0]).toMatchObject({
       base_name: null,
-      start_date: '2021-01-04',
+      start_date: '2000-01-01',
       end_date: null,
     })
   })

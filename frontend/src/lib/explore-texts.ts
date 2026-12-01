@@ -32,7 +32,7 @@ export const EXPLORE_TEXTS_ZH = {
   rangeStart: '起始时间',
   rangeEnd: '结束时间',
   rangeNow: '现在',
-  startHint: '默认 2021-01-04，与已保存条件的评分基准一致，分数才能直接对比。',
+  startHint: '默认 2000-01-01；窗口太长时按每 N 个交易日抽 1 天打分（控制内存）。',
   endHint: '永远是现在，不能手填。',
 
   // ---- 动作
@@ -86,5 +86,9 @@ export const EXPLORE_TEXTS_ZH = {
   stateIdle: '空闲',
 }
 
-/** 起始时间默认值。改这里等于同时改前端默认与说明文案的口径。 */
-export const EXPLORE_DEFAULT_START = '2021-01-04'
+/** 起始时间默认值。改这里等于同时改前端默认与说明文案的口径。
+ *
+ *  2000-01-01（用户 2026-12-03 第 4 条）：库里最早日线是 1990-12-19，2000 起数据完整。
+ *  注意这跟已保存条件那个「2021-01-04 起」的评分基准**不同口径** —— 长窗口分数不能和
+ *  旧分直接比，比较时看区间。 */
+export const EXPLORE_DEFAULT_START = '2000-01-01'

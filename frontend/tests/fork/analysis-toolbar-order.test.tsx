@@ -29,13 +29,15 @@ describe('fork: 分析页工具条按钮顺序', () => {
     expect(addIndex).toBeGreaterThan(screenIndex)
   })
 
-  it('第二行（刷新 + 搜索框）不再出现「添加股票」', async () => {
+  it('第二行只剩搜索框：既没有「添加股票」，也没有「刷新」（2026-12-03 第 5、6 条）', async () => {
     const source = await readSource()
     const leadingStart = source.indexOf('const tableToolbarLeading')
     const leadingEnd = source.indexOf('return (', leadingStart)
     const leading = source.slice(leadingStart, leadingEnd)
-    expect(leading).toContain('data-tour="refresh-quotes"')
+    // 刷新已搬到第一行、关注前面 —— 第二行行首顶格
+    expect(leading).not.toContain('data-tour="refresh-quotes"')
     expect(leading).not.toContain('data-tour="add-stock"')
+    expect(leading).toContain('StockSearchBox')
   })
 
   it('「模型预测」紧跟在「添加股票」后面，且只开新窗口', async () => {

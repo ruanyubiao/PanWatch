@@ -88,11 +88,12 @@ def test_name_for_does_not_stack_version_suffix():
 # --------------------------------------------------------------- 接口默认
 
 
-def test_start_request_defaults_to_2021():
-    # 用户 2026-12-01：起始时间要与已保存条件的评分基准（2021-01-04）一致，
-    # 否则同一条件在「搜索」和「条件列表」里会给出两个不可比的分数。
+def test_start_request_defaults_to_2000():
+    # 用户 2026-12-03 第 4 条：起始时间默认 2000-01-01（库里最早日线 1990-12-19，
+    # 2000 起数据完整）。注意这跟已保存条件的评分基准（2021-01-04）不是同一口径 ——
+    # 长窗口的分数不能和旧分直接比，比较时以区间为准。
     payload = StartRequest()
-    assert payload.start_date == "2021-01-04"
+    assert payload.start_date == "2000-01-01"
     assert payload.base_name is None
     assert payload.end_date is None
 
@@ -284,3 +285,33 @@ def test_order_by_clause_keeps_id_as_second_key():
     # 同分的行必须靠第二键稳定，否则翻页会重复/漏行
     for key in ("score", "prob", "created", "result"):
         assert explore.order_by_clause(key, "desc").endswith(", id desc")
+
+
+# --------------------------------- 起点 2000-01-01 带来的面板上限（2026-12-03 第 4 条）
+
+def test_sampling_every_keeps_one_day_when_window_is_short():
+    from src.modules.market.fork_screen import scoring
+
+    assert scoring.sampling_every(500) == 1
+    assert scoring.sampling_every(1800) == 1
+
+
+def test_sampling_every_thins_long_windows():
+    from src.modules.market.fork_screen import scoring
+
+    # 2000 起约 6300 个交易日：窗口再长也不超过 1800 个评分日（内存上限）
+    step = scoring.sampling_every(6300)
+    assert step == 4
+    assert len(range(6300)) // step <= scoring.MAX_SCORING_DAYS + 1
+    # 调用方给的 every 更大时以调用方为准（手工抽稀更狠不会被压回去）
+    assert scoring.sampling_every(6300, every=10) == 10
+
+
+def test_panel_start_index_clips_only_overlong_windows():
+    from src.modules.market.fork_screen import scoring
+
+    assert scoring.panel_start_index(1200) == 0          # 不需要裁
+    assert scoring.panel_start_index(1800) == 0          # 正好等于上限，不裁
+    # 6300 天 → 从第 4500 天开始，保留最近 1800 天
+    assert scoring.panel_start_index(6300) == 6300 - scoring.MAX_PANEL_DAYS
+    assert scoring.MAX_PANEL_DAYS == 1800
