@@ -330,9 +330,12 @@ def _spawn_worker(session_id: int) -> None:
     log_dir = Path(os.environ.get("PANWATCH_DATA_DIR") or "/opt/PanWatch/data")
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"explore_{session_id}.log"
+    env = dict(os.environ)
+    # 内存看门狗的退出路径要知道自己在哪条会话里，才能把 failed + 原因写回去
+    env["EXPLORE_SESSION_ID"] = str(session_id)
     with open(log_path, "ab") as handle:
         subprocess.Popen(  # noqa: S603 - 固定脚本路径 + 固定参数
             [sys.executable, str(script), "--session", str(session_id)],
-            stdout=handle, stderr=subprocess.STDOUT,
+            stdout=handle, stderr=subprocess.STDOUT, env=env,
             start_new_session=True, close_fds=True,
         )
