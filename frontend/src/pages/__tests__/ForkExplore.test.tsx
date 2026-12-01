@@ -3,7 +3,8 @@
  *
  * 接口全 mock（真实搜索在服务端，跑一次 6 分钟，测试里不能真跑）。这里钉的是
  * 用户 2026-12-01 那九条要求里会随改动悄悄退化的部分：
- * - 起始时间默认 2020-01-01、结束时间显示「现在」；
+ * - 起始时间默认 2021-01-04（与已保存条件的评分基准一致）、结束时间显示「现在」；
+ * - 搜索设置铺满窗口，不是居中小卡片；
  * - 没有「创建任务」这个概念，按钮只有开始搜索 / 停止搜索；
  * - 两个 tab 叫「条件搜索」/「历史条件」；
  * - 搜索中按钮下一行显示**当前正在计算分数的条件**；
@@ -94,11 +95,11 @@ beforeEach(() => {
 })
 
 describe('条件探索页', () => {
-  it('起始时间默认 2020-01-01，结束时间显示「现在」', async () => {
+  it('起始时间默认 2021-01-04，结束时间显示「现在」', async () => {
     render(<ForkExplorePage />)
     await waitForReady(() => expect(getStatus).toHaveBeenCalled())
     const start = document.querySelector('[data-fork-explore-start="1"]') as HTMLInputElement
-    expect(start.value).toBe('2020-01-01')
+    expect(start.value).toBe('2021-01-04')
     // 结束时间不可编辑，卡片里写「现在」（可能带上后端给的最后交易日）
     const endCard = screen.getByText(EXPLORE_TEXTS_ZH.rangeEnd).parentElement as HTMLElement
     expect(endCard.textContent).toContain(EXPLORE_TEXTS_ZH.rangeNow)
@@ -157,7 +158,7 @@ describe('条件探索页', () => {
     await waitForReady(() => expect(startExplore).toHaveBeenCalled())
     expect(startExplore.mock.calls[0][0]).toMatchObject({
       base_name: null,
-      start_date: '2020-01-01',
+      start_date: '2021-01-04',
       end_date: null,
     })
   })
@@ -185,5 +186,17 @@ describe('条件探索页', () => {
     // 分页条与「分析页」同一套组件（TablePagination）：它有「共 N 条」与 aria-label 两个翻页按钮
     expect(screen.getByText('共 2 条')).toBeTruthy()
     expect(screen.getByLabelText('下一页')).toBeTruthy()
+  })
+
+  it('搜索设置铺满窗口：没有 max-w 居中容器，标题是「设置搜索条件」', async () => {
+    render(<ForkExplorePage />)
+    await waitForReady(() => expect(getStatus).toHaveBeenCalled())
+    const settings = document.querySelector('[data-fork-explore-settings="1"]') as HTMLElement
+    expect(settings).toBeTruthy()
+    // 用户 2026-12-01：不要中间小窗 —— 容器和它内部都不许再出现 max-w-3xl
+    expect(settings.className).not.toContain('max-w')
+    expect(settings.innerHTML).not.toContain('max-w-3xl')
+    expect(screen.getByText('设置搜索条件')).toBeTruthy()
+    expect(screen.queryByText('搜索条件设置')).toBeNull()
   })
 })

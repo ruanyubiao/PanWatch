@@ -44,8 +44,8 @@ class StartRequest(BaseModel):
 
     #: 搜索基础条件：已保存条件的名字；不传 = 从空条件开始
     base_name: Optional[str] = Field(default=None, max_length=64)
-    #: 起始时间默认 2020-01-01（用户 2026-12-01 定），结束时间默认今天
-    start_date: str = "2020-01-01"
+    #: 起始时间默认 2021-01-04（与已保存条件的评分基准一致），结束时间默认今天
+    start_date: str = "2021-01-04"
     end_date: Optional[str] = None
 
 

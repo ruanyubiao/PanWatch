@@ -8,8 +8,10 @@
  * 3. 去掉「任务」概念：总共只有一条任务，按钮只有「开始搜索 / 停止搜索」，
  *    没有「创建任务」按钮；
  * 4. 两个 tab：「条件搜索」/「历史条件」；
- * 5. 起始时间默认 2020-01-01，结束时间就是现在；
- * 6. 「创建条件分析任务」→「搜索条件设置」，「选股条件」→「搜索基础条件」；
+ * 5. 起始时间默认 2021-01-04（与已保存条件的评分基准一致，分数可直接对比），
+ *    结束时间就是现在；
+ * 6. 「创建条件分析任务」→「设置搜索条件」，「选股条件」→「搜索基础条件」；
+ *    搜索设置整块铺满窗口，不再是一个居中的小卡片（用户 2026-12-01）；
  * 7. 去掉「条件推理」复选框与「推演次数」（默认就是搜索、不限次数）；
  * 8. 搜索中按钮变「停止搜索」，按钮下一行显示**当前正在计算分数的条件**；
  * 9. 搜过的条件全部落库，历史条件分页显示（分页条与分析页同一套组件）。
@@ -39,7 +41,7 @@ export const EXPLORE_TEXTS_ZH = {
   subtitle: '给一个基础条件，机器不停地微调 → 打分，分数高的留下。只有一条任务，随时可停。',
   tabSearch: '条件搜索',
   tabHistory: '历史条件',
-  settings: '搜索条件设置',
+  settings: '设置搜索条件',
   base: '搜索基础条件',
   baseEmpty: '空条件（从零开始）',
   baseHint: '搜索会在这条条件上增删改，也可以什么都不选、直接从空条件开始。',
@@ -47,7 +49,7 @@ export const EXPLORE_TEXTS_ZH = {
   rangeStart: '起始时间',
   rangeEnd: '结束时间',
   rangeNow: '现在',
-  rangeHint: '默认从 2020-01-01 开始；结束时间永远是现在。',
+  rangeHint: '默认从 2021-01-04 开始（与已保存条件的评分基准一致，分数才能直接对比）；结束时间永远是现在。',
   start: '开始搜索',
   starting: '正在启动…',
   stop: '停止搜索',
@@ -66,12 +68,13 @@ export const EXPLORE_TEXTS_ZH = {
     name: '条件',
     parent: '父条件',
     op: '变异',
-    prob: '胜率',
-    win: '均盈',
-    loss: '均亏',
-    expect: '期望',
-    score: '分数',
-    samples: '样本',
+    // 表头统一格式（用户 2026-12-01）：胜率 p / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 n
+    prob: '胜率 p',
+    win: '平均盈利 W',
+    loss: '平均亏损 L',
+    expect: '期望 E',
+    score: '分数 S',
+    samples: '样本 n',
     result: '结果',
     created: '时间',
   },
@@ -92,7 +95,7 @@ export const EXPLORE_TEXTS_ZH = {
 type TabKey = 'search' | 'history'
 
 const POLL_MS = 5000
-const DEFAULT_START = '2020-01-01'
+const DEFAULT_START = '2021-01-04'
 
 function formatScore(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return EXPLORE_TEXTS_ZH.noValue
@@ -255,11 +258,13 @@ export function ForkExplorePage() {
 
         {/* ------------------------------------------------ 条件搜索 */}
         <TabsContent value="search" className="min-h-0 flex-1 overflow-y-auto scrollbar px-6 py-4">
-          <div className="mx-auto w-full max-w-3xl space-y-4">
-            <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+          {/* 用户 2026-12-01：不要中间那个小窗，整块铺满窗口（去掉 max-w 与卡片边框） */}
+          <div className="w-full space-y-4" data-fork-explore-settings="1">
+            <section className="w-full">
               <h2 className="text-sm font-medium text-slate-200">{T.settings}</h2>
 
-              <div className="mt-3 space-y-3">
+              {/* 铺满宽度：基础条件占剩余空间，起始/结束时间靠右；不再是 768px 的居中一栏 */}
+              <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-end">
                 <div className="block">
                   <span className="text-xs text-slate-400">{T.base}</span>
                   <Select
@@ -289,32 +294,27 @@ export function ForkExplorePage() {
                   <span className="mt-1 block text-[11px] text-slate-500">{T.baseHint}</span>
                 </div>
 
-                <div>
-                  <span className="text-xs text-slate-400">{T.range}</span>
-                  <div className="mt-1 flex flex-wrap items-end gap-3">
-                    <label className="block">
-                      <span className="text-[11px] text-slate-500">{T.rangeStart}</span>
-                      <input
-                        type="date"
-                        data-fork-explore-start="1"
-                        className="mt-1 block rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200"
-                        value={startDate}
-                        min="2010-01-01"
-                        onChange={event => setStartDate(event.target.value)}
-                        disabled={running}
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[11px] text-slate-500">{T.rangeEnd}</span>
-                      <div className="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-400">
-                        {T.rangeNow}
-                        {status?.end_date ? ` · ${status.end_date}` : ''}
-                      </div>
-                    </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-500">{T.rangeStart}</span>
+                  <input
+                    type="date"
+                    data-fork-explore-start="1"
+                    className="mt-1 block w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200"
+                    value={startDate}
+                    min="2010-01-01"
+                    onChange={event => setStartDate(event.target.value)}
+                    disabled={running}
+                  />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] text-slate-500">{T.rangeEnd}</span>
+                  <div className="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-400">
+                    {T.rangeNow}
+                    {status?.end_date ? ` · ${status.end_date}` : ''}
                   </div>
-                  <span className="mt-1 block text-[11px] text-slate-500">{T.rangeHint}</span>
-                </div>
+                </label>
               </div>
+              <span className="mt-2 block text-[11px] text-slate-500">{T.rangeHint}</span>
 
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 {running ? (
