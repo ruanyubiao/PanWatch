@@ -104,14 +104,22 @@ def test_swap_needs_at_least_two_children():
 
 
 def test_swap_refuses_when_no_replacement_left():
-    tiny = mp.FACTOR_TEMPLATES[:1]
-    original = mp.FACTOR_TEMPLATES
+    """候选池里没有可换的因子时必须拒绝。
+
+    注意 patch 的是**算子所在的模块**（``fork_screen.mutate``），不是脚本：
+    2026-12-01 起算子只有一份实现（脚本 import 它），脚本里的 ``FACTOR_TEMPLATES``
+    只是同一个对象的另一个名字 —— 改它不会影响算子读到的值，这条用例会假绿。
+    """
+    from src.modules.market.fork_screen import mutate as impl
+
+    tiny = impl.FACTOR_TEMPLATES[:1]
+    original = impl.FACTOR_TEMPLATES
     try:
-        mp.FACTOR_TEMPLATES = tiny
+        impl.FACTOR_TEMPLATES = tiny
         mutated, _ = mp.mutate_swap(copy.deepcopy(rule()), random.Random(2))
         assert mutated is None
     finally:
-        mp.FACTOR_TEMPLATES = original
+        impl.FACTOR_TEMPLATES = original
 
 
 def test_name_is_unique_and_without_score_suffix():
