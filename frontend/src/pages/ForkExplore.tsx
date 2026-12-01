@@ -1,0 +1,469 @@
+/**
+ * 「条件探索」页（`/explore`）—— 分析页「条件探索」按钮在新窗口打开。
+ *
+ * 和旧「条件分析」弹窗的区别（用户 2026-12-01 的九条要求）
+ * ----------------------------------------------------
+ * 1. 独立新窗口，没有导航、没有返回按钮（`fixed inset-0`，脱离上游布局流）；
+ * 2. 改名「条件探索」，目的是**找出评分高的条件**；
+ * 3. 去掉「任务」概念：总共只有一条任务，按钮只有「开始搜索 / 停止搜索」，
+ *    没有「创建任务」按钮；
+ * 4. 两个 tab：「条件搜索」/「历史条件」；
+ * 5. 起始时间默认 2020-01-01，结束时间就是现在；
+ * 6. 「创建条件分析任务」→「搜索条件设置」，「选股条件」→「搜索基础条件」；
+ * 7. 去掉「条件推理」复选框与「推演次数」（默认就是搜索、不限次数）；
+ * 8. 搜索中按钮变「停止搜索」，按钮下一行显示**当前正在计算分数的条件**；
+ * 9. 搜过的条件全部落库，历史条件分页显示（分页条与分析页同一套组件）。
+ *
+ * 一个容易误读的状态：`running` 但还没 `current_name` = 进程在载入行情面板
+ * （3-5 分钟）。页面写「正在载入行情面板」，不要显示成「正在计算」或卡死。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Play, RefreshCw, Search, Square, TrendingUp } from 'lucide-react'
+import { cn } from '@panwatch/base-ui'
+import { Button } from '@panwatch/base-ui/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@panwatch/base-ui/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@panwatch/base-ui/components/ui/select'
+import { TablePagination } from '@/components/fork/TablePagination'
+import {
+  getExploreHistory,
+  getExploreStatus,
+  startExplore,
+  stopExplore,
+  type ExploreHistoryItem,
+  type ExploreStatus,
+} from '@/lib/explore-api'
+import { listPresets, type ScreenPreset } from '@/lib/screen-presets'
+
+export const EXPLORE_TEXTS_ZH = {
+  title: '条件探索',
+  subtitle: '给一个基础条件，机器不停地微调 → 打分，分数高的留下。只有一条任务，随时可停。',
+  tabSearch: '条件搜索',
+  tabHistory: '历史条件',
+  settings: '搜索条件设置',
+  base: '搜索基础条件',
+  baseEmpty: '空条件（从零开始）',
+  baseHint: '搜索会在这条条件上增删改，也可以什么都不选、直接从空条件开始。',
+  range: '搜索区间',
+  rangeStart: '起始时间',
+  rangeEnd: '结束时间',
+  rangeNow: '现在',
+  rangeHint: '默认从 2020-01-01 开始；结束时间永远是现在。',
+  start: '开始搜索',
+  starting: '正在启动…',
+  stop: '停止搜索',
+  stopping: '正在停止…',
+  searched: (n: number) => `已搜索 ${n} 条`,
+  kept: (n: number) => `保留 ${n} 条`,
+  current: '当前正在计算分数的条件',
+  idle: '现在没有在跑搜索。',
+  loadingPanel: '正在载入行情面板（约 3~5 分钟），载入完就开始算第一条。',
+  noCurrent: '正在准备下一条候选…',
+  gate: '保留门槛：胜率 ≥ 60%、样本 ≥ 300、期望 > 0，且分数高于父条件。',
+  scoreNote: '分数 = 期望值 × 10（0 分 = 不赚不赔，负分照实显示）。',
+  historyHint: '搜过的条件全部记在这里，包括被淘汰的。点列头可分辨留还是删。',
+  historyEmpty: '还没有搜索记录。开始一次搜索，这里就会出现每条候选的结果。',
+  columns: {
+    name: '条件',
+    parent: '父条件',
+    op: '变异',
+    prob: '胜率',
+    win: '均盈',
+    loss: '均亏',
+    expect: '期望',
+    score: '分数',
+    samples: '样本',
+    result: '结果',
+    created: '时间',
+  },
+  keptTag: '保留',
+  rejectedTag: '淘汰',
+  noValue: '—',
+  pct: (v: number) => `${v.toFixed(1)}%`,
+  pp: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}%`,
+  score: (v: number) => v.toFixed(1),
+  loadFailed: (message: string) => `读取失败：${message}`,
+  startFailed: (message: string) => `启动失败：${message}`,
+  stopFailed: (message: string) => `停止失败：${message}`,
+  refresh: '刷新',
+  stateRunning: '搜索中',
+  stateIdle: '空闲',
+}
+
+type TabKey = 'search' | 'history'
+
+const POLL_MS = 5000
+const DEFAULT_START = '2020-01-01'
+
+function formatScore(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return EXPLORE_TEXTS_ZH.noValue
+  return EXPLORE_TEXTS_ZH.score(value)
+}
+
+export function ForkExplorePage() {
+  const T = EXPLORE_TEXTS_ZH
+  const [tab, setTab] = useState<TabKey>('search')
+  const [status, setStatus] = useState<ExploreStatus | null>(null)
+  const [statusError, setStatusError] = useState<string | null>(null)
+  const [presets, setPresets] = useState<ScreenPreset[]>([])
+  const [baseName, setBaseName] = useState<string>('')
+  const [startDate, setStartDate] = useState<string>(DEFAULT_START)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+
+  // 历史条件
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [items, setItems] = useState<ExploreHistoryItem[]>([])
+  const [total, setTotal] = useState(0)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+
+  const timer = useRef<number | null>(null)
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const data = await getExploreStatus()
+      setStatus(data)
+      setStatusError(null)
+      return data
+    } catch (error) {
+      setStatusError(error instanceof Error ? error.message : String(error))
+      return null
+    }
+  }, [])
+
+  const loadHistory = useCallback(async (nextPage: number, nextSize: number) => {
+    try {
+      const data = await getExploreHistory(nextPage, nextSize)
+      setItems(data.items ?? [])
+      setTotal(data.total ?? 0)
+      setHistoryError(null)
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : String(error))
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadStatus()
+    listPresets()
+      .then(rows => setPresets(rows))
+      .catch(() => setPresets([]))
+  }, [loadStatus])
+
+  // 搜索在跑时每 5 秒刷一次状态：当前条件会一直变，人也需要看到进度在动
+  useEffect(() => {
+    if (timer.current) {
+      window.clearInterval(timer.current)
+      timer.current = null
+    }
+    if (!status?.running) return
+    timer.current = window.setInterval(() => {
+      void loadStatus()
+    }, POLL_MS)
+    return () => {
+      if (timer.current) window.clearInterval(timer.current)
+      timer.current = null
+    }
+  }, [status?.running, loadStatus])
+
+  // 历史在跑到时也跟着刷（每搜完一条就多一行）；切到那个 tab 才拉
+  useEffect(() => {
+    if (tab !== 'history') return
+    void loadHistory(page, pageSize)
+  }, [tab, page, pageSize, loadHistory, status?.searched])
+
+  const running = Boolean(status?.running)
+  // Radix 的 Select 不允许 value=""（空串=未选），所以空条件用一个哨兵值，提交前映射回 None
+  const EMPTY_BASE = '__empty__'
+  const baseValue = baseName || EMPTY_BASE
+
+  const onStart = async () => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await startExplore({
+        base_name: baseName || null,
+        start_date: startDate || DEFAULT_START,
+        end_date: null,
+      })
+      await loadStatus()
+    } catch (error) {
+      setActionError(`${T.startFailed(error instanceof Error ? error.message : String(error))}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onStop = async () => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await stopExplore()
+      await loadStatus()
+    } catch (error) {
+      setActionError(T.stopFailed(error instanceof Error ? error.message : String(error)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const currentLine = useMemo(() => {
+    if (!running) return T.idle
+    if (!status?.current_name) return T.loadingPanel
+    const score = status.current_score
+    return score === null || score === undefined
+      ? `${status.current_name}`
+      : `${status.current_name} · ${formatScore(score)} 分`
+  }, [running, status?.current_name, status?.current_score, T])
+
+  return (
+    <div
+      data-fork-explore-root="1"
+      className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200"
+    >
+      <header className="shrink-0 border-b border-slate-800/80 px-6 py-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-100">
+              <Search className="h-5 w-5 text-cyan-400" />
+              {T.title}
+            </h1>
+            <p className="mt-1 text-xs text-slate-400">{T.subtitle}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-3">
+            <span className={cn(
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px]',
+              running ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700/40 text-slate-400',
+            )}>
+              <span className={cn('h-1.5 w-1.5 rounded-full', running ? 'bg-emerald-400' : 'bg-slate-500')} />
+              {running ? T.stateRunning : T.stateIdle}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => void loadStatus()}>
+              <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+              {T.refresh}
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <Tabs value={tab} onValueChange={value => setTab(value as TabKey)} className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0 px-6 pt-3">
+          <TabsList>
+            <TabsTrigger value="search" data-fork-explore-tab="search">{T.tabSearch}</TabsTrigger>
+            <TabsTrigger value="history" data-fork-explore-tab="history">{T.tabHistory}</TabsTrigger>
+          </TabsList>
+        </div>
+
+        {/* ------------------------------------------------ 条件搜索 */}
+        <TabsContent value="search" className="min-h-0 flex-1 overflow-y-auto scrollbar px-6 py-4">
+          <div className="mx-auto w-full max-w-3xl space-y-4">
+            <section className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
+              <h2 className="text-sm font-medium text-slate-200">{T.settings}</h2>
+
+              <div className="mt-3 space-y-3">
+                <div className="block">
+                  <span className="text-xs text-slate-400">{T.base}</span>
+                  <Select
+                    value={baseValue}
+                    onValueChange={value => setBaseName(value === EMPTY_BASE ? '' : value)}
+                    disabled={running}
+                  >
+                    <SelectTrigger
+                      data-fork-explore-base="1"
+                      aria-label={T.base}
+                      className="mt-1 w-full text-[13px]"
+                    >
+                      <SelectValue placeholder={T.baseEmpty} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__empty__" className="text-[13px]">{T.baseEmpty}</SelectItem>
+                      {presets.map(preset => (
+                        <SelectItem key={preset.name} value={preset.name} className="text-[13px]">
+                          {preset.name}
+                          {preset.score === null || preset.score === undefined
+                            ? ''
+                            : `（${formatScore(preset.score)} 分）`}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span className="mt-1 block text-[11px] text-slate-500">{T.baseHint}</span>
+                </div>
+
+                <div>
+                  <span className="text-xs text-slate-400">{T.range}</span>
+                  <div className="mt-1 flex flex-wrap items-end gap-3">
+                    <label className="block">
+                      <span className="text-[11px] text-slate-500">{T.rangeStart}</span>
+                      <input
+                        type="date"
+                        data-fork-explore-start="1"
+                        className="mt-1 block rounded-md border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200"
+                        value={startDate}
+                        min="2010-01-01"
+                        onChange={event => setStartDate(event.target.value)}
+                        disabled={running}
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="text-[11px] text-slate-500">{T.rangeEnd}</span>
+                      <div className="mt-1 rounded-md border border-slate-800 bg-slate-950/60 px-3 py-2 text-sm text-slate-400">
+                        {T.rangeNow}
+                        {status?.end_date ? ` · ${status.end_date}` : ''}
+                      </div>
+                    </label>
+                  </div>
+                  <span className="mt-1 block text-[11px] text-slate-500">{T.rangeHint}</span>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                {running ? (
+                  <Button
+                    data-fork-explore-action="stop"
+                    variant="destructive"
+                    onClick={() => void onStop()}
+                    disabled={busy}
+                  >
+                    <Square className="mr-1.5 h-4 w-4" />
+                    {busy ? T.stopping : T.stop}
+                  </Button>
+                ) : (
+                  <Button
+                    data-fork-explore-action="start"
+                    onClick={() => void onStart()}
+                    disabled={busy}
+                  >
+                    <Play className="mr-1.5 h-4 w-4" />
+                    {busy ? T.starting : T.start}
+                  </Button>
+                )}
+                <span className="text-xs text-slate-400">
+                  {T.searched(status?.searched ?? 0)}
+                  <span className="mx-1 text-slate-600">·</span>
+                  {T.kept(status?.kept ?? 0)}
+                </span>
+              </div>
+
+              {/* 用户第 8 条：按钮下一行必须显示当前正在计算分数的条件 */}
+              <div
+                data-fork-explore-current="1"
+                className={cn(
+                  'mt-3 rounded-lg border px-3 py-2 text-sm',
+                  running
+                    ? 'border-cyan-700/40 bg-cyan-500/5 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950/40 text-slate-400',
+                )}
+              >
+                <div className="text-[11px] uppercase tracking-wide text-slate-500">{T.current}</div>
+                <div className="mt-0.5 break-all">{currentLine}</div>
+                {running && status?.message ? (
+                  <div className="mt-1 text-[11px] text-slate-500">{status.message}</div>
+                ) : null}
+              </div>
+
+              {actionError ? (
+                <p className="mt-2 text-xs text-rose-400">{actionError}</p>
+              ) : null}
+              {statusError ? (
+                <p className="mt-2 text-xs text-amber-400">{T.loadFailed(statusError)}</p>
+              ) : null}
+            </section>
+
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              {T.gate}
+              <br />
+              {T.scoreNote}
+            </p>
+          </div>
+        </TabsContent>
+
+        {/* ------------------------------------------------ 历史条件 */}
+        <TabsContent value="history" className="min-h-0 flex-1 overflow-y-auto scrollbar px-6 py-4">
+          <div className="space-y-3">
+            <p className="text-[11px] text-slate-500">{T.historyHint}</p>
+            {historyError ? (
+              <p className="text-xs text-rose-400">{T.loadFailed(historyError)}</p>
+            ) : items.length === 0 ? (
+              <p className="rounded-lg border border-slate-800 bg-slate-900/40 px-4 py-8 text-center text-sm text-slate-500">
+                {T.historyEmpty}
+              </p>
+            ) : (
+              <div className="scrollbar overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full min-w-[900px] text-left text-xs">
+                  <thead className="bg-slate-900/60 text-[11px] text-slate-400">
+                    <tr>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.name}</th>
+                      <th className="whitespace-nowrap px-2 py-2 font-medium">{T.columns.op}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.prob}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.win}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.loss}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.expect}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.score}</th>
+                      <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.samples}</th>
+                      <th className="whitespace-nowrap px-2 py-2 font-medium">{T.columns.result}</th>
+                      <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.created}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map(item => (
+                      <tr key={item.id} data-fork-explore-row="1" className="border-t border-slate-800/70">
+                        <td className="whitespace-nowrap px-3 py-1.5 text-slate-200">{item.name}</td>
+                        <td className="max-w-[220px] truncate px-2 py-1.5 text-slate-500" title={item.op ?? ''}>
+                          {item.op || T.noValue}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-slate-300">
+                          {item.prob === null || item.prob === undefined ? T.noValue : T.pct(item.prob)}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-emerald-300">
+                          {item.avg_win === null || item.avg_win === undefined ? T.noValue : T.pp(item.avg_win)}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-rose-300">
+                          {item.avg_loss === null || item.avg_loss === undefined ? T.noValue : T.pp(-Math.abs(item.avg_loss))}
+                        </td>
+                        <td className={cn(
+                          'px-2 py-1.5 text-right tabular-nums',
+                          (item.expectancy ?? 0) > 0 ? 'text-cyan-300' : 'text-slate-400',
+                        )}>
+                          {item.expectancy === null || item.expectancy === undefined ? T.noValue : T.pp(item.expectancy)}
+                        </td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-slate-200">{formatScore(item.score)}</td>
+                        <td className="px-2 py-1.5 text-right tabular-nums text-slate-400">
+                          {item.n_signals === null || item.n_signals === undefined ? T.noValue : item.n_signals}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <span className={cn(
+                            'rounded px-1.5 py-0.5 text-[11px]',
+                            item.kept ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700/40 text-slate-400',
+                          )} title={item.reason ?? ''}>
+                            {item.kept ? T.keptTag : T.rejectedTag}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 text-slate-500">{item.created_at || T.noValue}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <TablePagination
+              total={total}
+              page={page}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={size => {
+                setPageSize(size)
+                setPage(1)
+              }}
+            />
+          </div>
+        </TabsContent>
+      </Tabs>
+    </div>
+  )
+}
+
+export default ForkExplorePage
+
+/** 图标导出给测试与别处复用，避免再引一次 lucide。 */
+export const EXPLORE_ICONS = { Play, Square, Search, TrendingUp, RefreshCw }

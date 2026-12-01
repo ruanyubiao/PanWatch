@@ -32,6 +32,8 @@ const {
   ForkPredictDetailPage,
   // fork：大盘复盘（每日列表 + 当日详情，新窗口）
   ForkReviewPage,
+  // fork：条件探索（一条任务：开始/停止搜索 + 历史条件，新窗口）
+  ForkExplorePage,
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
@@ -170,7 +172,10 @@ function App() {
     location.pathname.startsWith('/predict/') ||
     // fork：大盘复盘是新窗口里的独立页（左列列表 + 右侧详情，无导航）
     location.pathname === '/review' ||
-    location.pathname === '/review/'
+    location.pathname === '/review/' ||
+    // fork：条件探索是新窗口里的独立页（无导航、无返回按钮）
+    location.pathname === '/explore' ||
+    location.pathname === '/explore/'
 
   // 登录页面不显示导航
   if (location.pathname === '/login') {
@@ -369,6 +374,8 @@ function App() {
               <Route path="/predict/:code" element={<ForkPredictDetailPage />} />
               {/* fork：大盘复盘（每日列表 + 当日详情，新窗口打开；无导航） */}
               <Route path="/review" element={<ForkReviewPage />} />
+              {/* fork：条件探索（一条任务：开始/停止搜索 + 历史条件；新窗口打开，无导航） */}
+              <Route path="/explore" element={<ForkExplorePage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />

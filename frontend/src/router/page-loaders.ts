@@ -15,6 +15,8 @@ export const pageLoaders = {
   forkPredictDetail: () => import('@/pages/ForkPredictDetail'),
   // fork：大盘复盘（/review，左列每日列表 + 右侧详情，新窗口打开）
   forkReview: () => import('@/pages/ForkMarketReview'),
+  // fork：条件探索（/explore，一条任务：开始/停止搜索 + 历史条件分页）
+  forkExplore: () => import('@/pages/ForkExplore'),
   dashboard: () => import('@/pages/Dashboard'),
   gettingStarted: () => import('@/pages/GettingStarted'),
   stocks: () => import('@/pages/Stocks'),
@@ -45,6 +47,8 @@ export const routePages = {
   ForkPredictDetailPage: lazy(pageLoaders.forkPredictDetail),
   // fork：大盘复盘
   ForkReviewPage: lazy(pageLoaders.forkReview),
+  // fork：条件探索
+  ForkExplorePage: lazy(pageLoaders.forkExplore),
   DashboardPage: lazy(pageLoaders.dashboard),
   GettingStartedPage: lazy(pageLoaders.gettingStarted),
   StocksPage: lazy(pageLoaders.stocks),
@@ -86,6 +90,7 @@ const routeMatchers: Array<{ key: RouteKey; matches: (pathname: string) => boole
   { key: 'forkPredict', matches: pathname => pathname === '/predict' || pathname === '/predict/' },
   // fork：大盘复盘（新窗口的独立页，不吃主布局）
   { key: 'forkReview', matches: pathname => pathname === '/review' || pathname === '/review/' },
+  { key: 'forkExplore', matches: pathname => pathname === '/explore' || pathname === '/explore/' },
   { key: 'analysisDetail', matches: pathname => pathname.startsWith('/analysis/') },
 ]
 

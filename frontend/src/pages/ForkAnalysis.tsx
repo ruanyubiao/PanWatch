@@ -7,6 +7,7 @@ import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window, getDsaBadges, isBeijingCode, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
+import { openExploreWindow } from '@/lib/explore-api'
 import {
   getPredictScores,
   openPredictWindow,
@@ -77,7 +78,6 @@ import {
 import { StockListToolbar } from '@/components/fork/StockListToolbar'
 import { StockSearchBox } from '@/components/fork/StockSearchBox'
 import { BatchAddStocksDialog } from '@/components/fork/BatchAddStocksDialog'
-import { AnalysisDialog, ANALYSIS_DIALOG_TEXTS_ZH } from '@/components/fork/AnalysisDialog'
 import { ScreenStocksDialog } from '@/components/fork/ScreenStocksDialog'
 import { ScreenResultBanner } from '@/components/fork/ScreenResultBanner'
 import { SaveConditionDialog } from '@/components/fork/SaveConditionDialog'
@@ -328,6 +328,8 @@ const FORK_ANALYSIS_TEXTS_ZH = {
   predict: '模型预测',
   /** 「模型预测」后面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
   review: '大盘复盘',
+  /** 「条件选股」后面那颗按钮：新窗口打开条件探索（一条任务：开始/停止搜索） */
+  explore: '条件探索',
   searchPlaceholder: '搜索代码或名称',
   noMatch: '没有匹配的股票',
   prevPage: '上一页',
@@ -567,7 +569,6 @@ export default function StocksPage() {
      「退出选股」只把 screenResult 置空 —— 表格自己留着全量数据，不重新请求。 */
   const [screenOpen, setScreenOpen] = useState(false)
   /* fork：条件分析弹窗（条件在历史上的准确率）。三态文案全在弹窗自己内部。 */
-  const [analysisOpen, setAnalysisOpen] = useState(false)
   const [screenResult, setScreenResult] = useState<{
     request: ScreenRequest
     response: ScreenResponse
@@ -2334,18 +2335,19 @@ export default function StocksPage() {
         <Filter className="h-3.5 w-3.5" />
         {screenResult ? SCREEN_TEXTS_ZH.buttonActive : SCREEN_TEXTS_ZH.button}
       </Button>
-      {/* fork：条件分析入口。排在「条件选股」**后面**（用户 2026-11-30 改口，
-          原 2026-10-22 是放在前面）：先选股、再拿条件去回测历史。 */}
+      {/* fork：条件探索入口（2026-12-01 改）。原来是「条件分析」弹窗（一个任务
+          = 一次回测），现在改成独立页 /explore：总共只有一条任务，按钮只有
+          开始搜索 / 停止搜索，分数高的条件自动留下。点它只开新窗口、不发请求。 */}
       <Button
-        data-tour="analyze-condition"
+        data-tour="explore"
         size="sm"
         variant="secondary"
         className="h-7 px-2 text-[12px]"
-        onClick={() => setAnalysisOpen(true)}
-        data-fork-analysis-button
+        onClick={() => openExploreWindow()}
+        data-fork-explore-button="1"
       >
         <BarChart3 className="h-3.5 w-3.5" />
-        {ANALYSIS_DIALOG_TEXTS_ZH.button}
+        {FORK_ANALYSIS_TEXTS_ZH.explore}
       </Button>
       {/* 已保存条件的下拉已搬进条件选股弹窗（用户 2026-11-04 第 1 条），
           旁边的「编辑」按钮一并去掉 —— 选中即编辑。 */}
@@ -2551,15 +2553,6 @@ export default function StocksPage() {
         onSavePreset={(request, name) => void handleSaveFromDialog(request, name)}
         onResult={(response, request) => setScreenResult({ request, response })}
         onRefreshPresets={() => void reloadPresets()}
-      />
-
-      {/* fork：条件分析弹窗（三态：未开始 / 进行中 / 已完成）。条件列表与表格的
-          数据截止日都从页面传进去，弹窗自己不重复请求这两样。 */}
-      <AnalysisDialog
-        open={analysisOpen}
-        onOpenChange={setAnalysisOpen}
-        presets={presets}
-        asof={marketAsof}
       />
 
       {/* fork：保存条件（名字 = 服务器上的文件名，最长 10 个字符） */}

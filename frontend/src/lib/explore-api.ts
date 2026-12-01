@@ -1,0 +1,88 @@
+/**
+ * 「条件探索」接口（`/api/stocks/screen/explore/*`）。
+ *
+ * 和旧「条件分析」最大的区别：**没有任务 id**。总共只有一条任务 —— 开始搜索 /
+ * 停止搜索，`status` 永远返回最近一条会话，历史是「搜过的条件」而不是「跑过的任务」。
+ *
+ * 一个必须区分的状态：`running = true` 但 `current_name` 为空，表示进程刚起、还在载入
+ * 行情面板（约 3-5 分钟）。这不是卡死，页面要写「正在载入面板」而不是「计算中」。
+ */
+import { fetchAPI } from '@panwatch/api'
+
+export interface ExploreStatus {
+  id: number | null
+  running: boolean
+  status?: string
+  base_name?: string | null
+  start_date?: string | null
+  end_date?: string | null
+  searched?: number
+  kept?: number
+  /** 当前正在计算分数的那条条件（用户明确要求显示在按钮下方） */
+  current_name?: string | null
+  current_score?: number | null
+  message?: string | null
+  started_at?: string | null
+  updated_at?: string | null
+  stopped_at?: string | null
+}
+
+export interface ExploreHistoryItem {
+  id: number
+  session_id: number
+  name: string
+  parent?: string | null
+  op?: string | null
+  score?: number | null
+  /** 胜率百分数（60 = 60%） */
+  prob?: number | null
+  avg_win?: number | null
+  avg_loss?: number | null
+  expectancy?: number | null
+  n_signals?: number | null
+  kept: boolean
+  reason?: string | null
+  created_at?: string | null
+}
+
+export interface ExploreHistoryPage {
+  page: number
+  size: number
+  total: number
+  items: ExploreHistoryItem[]
+}
+
+export async function getExploreStatus(): Promise<ExploreStatus> {
+  return fetchAPI<ExploreStatus>('/api/stocks/screen/explore/status')
+}
+
+export async function startExplore(payload: {
+  base_name?: string | null
+  start_date: string
+  end_date?: string | null
+}): Promise<{ id: number; status: string }> {
+  return fetchAPI('/api/stocks/screen/explore/start', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function stopExplore(): Promise<{ id: number; status: string }> {
+  return fetchAPI('/api/stocks/screen/explore/stop', { method: 'POST' })
+}
+
+export async function getExploreHistory(page: number, size: number): Promise<ExploreHistoryPage> {
+  return fetchAPI<ExploreHistoryPage>(
+    `/api/stocks/screen/explore/history?page=${page}&size=${size}`,
+  )
+}
+
+/** 条件探索独立页的地址（新窗口打开，不带任何参数）。 */
+export function explorePath(): string {
+  return '/explore'
+}
+
+/** 新窗口打开条件探索页（无导航、无返回按钮）。 */
+export function openExploreWindow(): void {
+  window.open(explorePath(), '_blank', 'noopener,noreferrer')
+}
