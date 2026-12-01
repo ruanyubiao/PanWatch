@@ -9,7 +9,7 @@ import { EMPTY_MARKET_FILTERS, type MarketTableFilters } from '@/lib/market-filt
  *
  * 钉住这几件事：
  *   1. 板块是**单选下拉**（选项顺序 = 全部 / 上证 / 深证 / **创业** / **科创** / ST，带计数），
- *      触发器宽度从 208 减到 **138**（第 3 条：减 70px）
+ *      触发器宽度 128（原 208 → 138 → 2026-12-02 第 5 条再减 10）
  *   2. **指标**（原「状态」，第 4 条改名）与市值、状态都是**多选下拉**
  *   3. 新增的「全部状态」（交易日状态：正常 / 停牌 / ST …）排在「全部市值」**后面**（第 6 条）
  *   4. 「清空筛选」连**市场**一起复位，且位置**紧跟在下拉菜单后面**
@@ -30,7 +30,6 @@ const COUNTS = { all: 5577, sh: 1632, sz: 1421, cyb: 1369, kcb: 605, st: 201 }
 function renderBar(over: Partial<React.ComponentProps<typeof StockFilterBar>> = {}) {
   const onBoardChange = vi.fn()
   const onFiltersChange = vi.fn()
-  const onFollowedOnlyChange = vi.fn()
   render(
     <StockFilterBar
       board="all"
@@ -38,13 +37,11 @@ function renderBar(over: Partial<React.ComponentProps<typeof StockFilterBar>> = 
       counts={COUNTS}
       filters={EMPTY_MARKET_FILTERS}
       onFiltersChange={onFiltersChange}
-      followedOnly={false}
-      onFollowedOnlyChange={onFollowedOnlyChange}
       indicatorOptions={INDICATOR_OPTIONS}
       {...over}
     />,
   )
-  return { onBoardChange, onFiltersChange, onFollowedOnlyChange }
+  return { onBoardChange, onFiltersChange }
 }
 
 afterEach(() => cleanup())
@@ -73,15 +70,15 @@ describe('fork: 分析页筛选行', () => {
     ])
   })
 
-  it('市场触发器宽度减到 138px（208 − 70），其余几组仍是 104', () => {
+  it('六组触发器宽度各减 10px（市场 128 / 其余 94 / 换手率 110）', () => {
     renderBar()
-    expect(screen.getByLabelText('全部市场').className).toContain('w-[138px]')
-    expect(screen.getByLabelText('全部涨跌').className).toContain('w-[104px]')
-    expect(screen.getByLabelText('全部指标').className).toContain('w-[104px]')
-    expect(screen.getByLabelText('全部市值').className).toContain('w-[104px]')
-    expect(screen.getByLabelText('全部状态').className).toContain('w-[104px]')
-    // 「全部换手率」5 个字，104px 会被压成「全部换…」→ 只有这一组 120px
-    expect(screen.getByLabelText('全部换手率').className).toContain('w-[120px]')
+    expect(screen.getByLabelText('全部市场').className).toContain('w-[128px]')
+    expect(screen.getByLabelText('全部涨跌').className).toContain('w-[94px]')
+    expect(screen.getByLabelText('全部指标').className).toContain('w-[94px]')
+    expect(screen.getByLabelText('全部市值').className).toContain('w-[94px]')
+    expect(screen.getByLabelText('全部状态').className).toContain('w-[94px]')
+    // 「全部换手率」5 个字，94px 会被压成「全部换…」→ 只有这一组 110px
+    expect(screen.getByLabelText('全部换手率').className).toContain('w-[110px]')
   })
 
   it('市场下拉里「全部市场」就是不限（board=all），触发器也显示这个文案', () => {
@@ -249,37 +246,17 @@ describe('fork: 分析页筛选行', () => {
   })
 })
 
-describe('fork: 「关注」开关（2026-11-11）', () => {
-  it('默认不选中，文案是「关注」，位置在「全部状态」后面', () => {
+describe('fork: 「关注」开关已搬出筛选行（2026-12-02 第 4 条）', () => {
+  it('筛选行里不再有这颗开关', () => {
     renderBar()
-    const toggle = screen.getByRole('switch', { name: '关注' })
-    expect(toggle.getAttribute('aria-checked')).toBe('false')
-
-    // DOM 顺序：状态下拉的触发器 → 关注开关 → 清空筛选（未生效时不渲染）
-    const labels = screen.getAllByRole('combobox')
-    const lastSelect = labels[labels.length - 1]
-    expect(lastSelect.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: '关注' })).toBeNull()
+    expect(document.querySelector('[data-fork-followed-switch]')).toBeNull()
   })
 
-  it('点一下把 true 交给页面（状态由页面持有）', async () => {
-    const user = userEvent.setup()
-    const { onFollowedOnlyChange } = renderBar()
-    await user.click(screen.getByRole('switch', { name: '关注' }))
-    expect(onFollowedOnlyChange).toHaveBeenCalledWith(true)
-  })
-
-  it('选中态：开关打开、文案高亮，并出现「清空筛选」', () => {
-    renderBar({ followedOnly: true })
-    expect(screen.getByRole('switch', { name: '关注' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText('清空筛选')).toBeTruthy()
-  })
-
-  it('「清空筛选」把关注开关一起复位', async () => {
-    const user = userEvent.setup()
-    const { onFollowedOnlyChange, onFiltersChange, onBoardChange } = renderBar({ followedOnly: true })
-    await user.click(screen.getByText('清空筛选'))
-    expect(onFollowedOnlyChange).toHaveBeenCalledWith(false)
-    expect(onFiltersChange).toHaveBeenCalledWith(EMPTY_MARKET_FILTERS)
-    expect(onBoardChange).toHaveBeenCalledWith('all')
+  it('开关开着也**不会**因此冒出「清空筛选」（两者互不影响）', () => {
+    // 以前状态是「有筛选生效 or 关注开着」→ 显示清空筛选。现在只看筛选本身：
+    // 关注迁移到了工具条，清空筛选不该再被它点亮，更不该反过来把它关掉。
+    renderBar()
+    expect(screen.queryByRole('button', { name: '清空筛选' })).toBeNull()
   })
 })

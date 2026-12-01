@@ -11,7 +11,10 @@
  * ----------
  * - 搜索过的条件全部列出（含判定无效的），分页条与分析页同一套组件；
  * - 「结果」一列是「合格 / 无效」，合格绿色；
- * - 每行一个「保存」按钮，把候选存成正式选股条件（同名后端回 409，不覆盖）。
+ * - 每行一个「保存」按钮，把候选存成正式选股条件（同名后端回 409，不覆盖）；
+ * - 表头可排序（2026-12-02 第 2 条）：三态 未排 → 降序 → 升序 → 取消，排序在后端做
+ *   （这一页是分页的，只排当前 20 行等于没排）；表头下方那行说明写的是**判定规则**，
+ *   不再是「怎么用这一页」。
  *
  * 为什么还留着 15 秒轮询：搜索可以在另一个窗口一直跑，这一页可能被单独开着看结果；
  * 每搜完一条就多一行，没有轮询就得手动刷 —— 而用户明确说过不要刷新按钮。
@@ -34,9 +37,67 @@ export { EXPLORE_TEXTS_ZH } from '@/lib/explore-texts'
 /** 列表轮询间隔：搜索在别的窗口跑，这一页要自己长出新行。 */
 const LIST_POLL_MS = 15000
 
+/** 可排序的列（键 = 后端的白名单键，见 explore.SORT_COLUMNS）。 */
+type SortKey = 'name' | 'op' | 'prob' | 'win' | 'loss' | 'expect' | 'score' | 'samples' | 'result' | 'created'
+type SortDir = 'asc' | 'desc'
+interface SortState {
+  key: SortKey
+  dir: SortDir
+}
+
 function formatScore(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return T.noValue
   return T.score(value)
+}
+
+/**
+ * 可排序表头（用户 2026-12-02 第 2 条）。
+ *
+ * 三态：未排 → 降序 → 升序 → 取消（回到「新的在上」）。第一次点给降序，因为这一页
+ * 真正想看的是「分数最高的几条」；点两次才升序，避免一上手就排成最差的在最上面。
+ */
+function SortableTh({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  align = 'left',
+  className = '',
+}: {
+  label: string
+  sortKey: SortKey
+  sort: SortState | null
+  onSort: (key: SortKey) => void
+  align?: 'left' | 'right'
+  className?: string
+}) {
+  const active = sort?.key === sortKey ? sort.dir : null
+  return (
+    <th
+      className={cn(
+        'whitespace-nowrap px-2 py-2 font-medium',
+        align === 'right' ? 'text-right' : 'text-left',
+        className,
+      )}
+      aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}
+    >
+      <button
+        type="button"
+        data-fork-explore-sort={sortKey}
+        title={T.sortTitle(label, active)}
+        onClick={() => onSort(sortKey)}
+        className={cn(
+          'inline-flex items-center gap-1 transition-colors hover:text-cyan-300',
+          active ? 'text-cyan-300' : '',
+        )}
+      >
+        {label}
+        <span aria-hidden className="text-[9px] leading-none opacity-70">
+          {active === 'asc' ? '▲' : active === 'desc' ? '▼' : '↕'}
+        </span>
+      </button>
+    </th>
+  )
 }
 
 export function ForkExplorePage() {
@@ -49,28 +110,53 @@ export function ForkExplorePage() {
   const [savingId, setSavingId] = useState<number | null>(null)
   const [savedIds, setSavedIds] = useState<number[]>([])
   const [saveError, setSaveError] = useState<string | null>(null)
+  /** 当前排序；null = 后端默认（新的在上） */
+  const [sort, setSort] = useState<SortState | null>(null)
 
-  const loadHistory = useCallback(async (nextPage: number, nextSize: number) => {
-    try {
-      const data = await getExploreHistory(nextPage, nextSize)
-      setItems(data.items ?? [])
-      setTotal(data.total ?? 0)
-      setHistoryError(null)
-    } catch (error) {
-      setHistoryError(error instanceof Error ? error.message : String(error))
-    }
-  }, [])
+  const loadHistory = useCallback(
+    async (nextPage: number, nextSize: number, nextSort: SortState | null) => {
+      try {
+        const data = await getExploreHistory(
+          nextPage,
+          nextSize,
+          nextSort?.key ?? null,
+          nextSort?.dir ?? 'desc',
+        )
+        setItems(data.items ?? [])
+        setTotal(data.total ?? 0)
+        setHistoryError(null)
+      } catch (error) {
+        setHistoryError(error instanceof Error ? error.message : String(error))
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
-    void loadHistory(page, pageSize)
-  }, [page, pageSize, loadHistory])
+    void loadHistory(page, pageSize, sort)
+  }, [page, pageSize, sort, loadHistory])
 
   useEffect(() => {
     const timer = window.setInterval(() => {
-      void loadHistory(page, pageSize)
+      void loadHistory(page, pageSize, sort)
     }, LIST_POLL_MS)
     return () => window.clearInterval(timer)
-  }, [page, pageSize, loadHistory])
+  }, [page, pageSize, sort, loadHistory])
+
+  /**
+   * 点表头：未排 → 降序 → 升序 → 取消。
+   *
+   * 每次换排序都回到第 1 页 —— 排序键变了还停在第 7 页，看到的是「新顺序里的第 7 页」，
+   * 很容易被当成没排。
+   */
+  const onSort = (key: SortKey) => {
+    setSort(current => {
+      if (!current || current.key !== key) return { key, dir: 'desc' }
+      if (current.dir === 'desc') return { key, dir: 'asc' }
+      return null
+    })
+    setPage(1)
+  }
 
   const onSave = async (item: ExploreHistoryItem) => {
     setSavingId(item.id)
@@ -116,16 +202,16 @@ export function ForkExplorePage() {
               <table className="w-full min-w-[990px] text-left text-xs" data-fork-explore-table="1">
                 <thead className="bg-slate-900/60 text-[11px] text-slate-400">
                   <tr>
-                    <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.name}</th>
-                    <th className="whitespace-nowrap px-2 py-2 font-medium">{T.columns.op}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.prob}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.win}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.loss}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.expect}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.score}</th>
-                    <th className="whitespace-nowrap px-2 py-2 text-right font-medium">{T.columns.samples}</th>
-                    <th className="whitespace-nowrap px-2 py-2 font-medium">{T.columns.result}</th>
-                    <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.created}</th>
+                    <SortableTh label={T.columns.name} sortKey="name" sort={sort} onSort={onSort} className="px-3" />
+                    <SortableTh label={T.columns.op} sortKey="op" sort={sort} onSort={onSort} />
+                    <SortableTh label={T.columns.prob} sortKey="prob" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.win} sortKey="win" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.loss} sortKey="loss" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.expect} sortKey="expect" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.score} sortKey="score" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.samples} sortKey="samples" sort={sort} onSort={onSort} align="right" />
+                    <SortableTh label={T.columns.result} sortKey="result" sort={sort} onSort={onSort} />
+                    <SortableTh label={T.columns.created} sortKey="created" sort={sort} onSort={onSort} className="px-3" />
                     <th className="whitespace-nowrap px-3 py-2 font-medium">{T.columns.action}</th>
                   </tr>
                 </thead>

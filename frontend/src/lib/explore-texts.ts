@@ -19,7 +19,11 @@ export const EXPLORE_TEXTS_ZH = {
   tabSearch: '条件搜索',
   /** 面板里打开历史条件页的按钮 */
   historyButton: '历史条件',
-  historyHint: '搜过的条件全部记在这里，包括判定无效的。分页查看，可把任意一条保存成正式条件。',
+  historyHint:
+    '判定规则：胜率 P ≥ 60%、样本 N ≥ 300、期望 E > 0，且分数 S 高于父条件 → 合格；否则无效。',
+  /** 可排序表头的悬停文案（三态：未排 → 降序 → 升序 → 取消） */
+  sortTitle: (label: string, dir: 'asc' | 'desc' | null) =>
+    dir === 'desc' ? `${label}：当前降序，点击改升序` : dir === 'asc' ? `${label}：当前升序，点击取消排序` : `${label}：点击按降序排序`,
 
   // ---- 搜索设置（每个设置一行：标题 → 控件 → 说明）
   base: '条件',

@@ -62,6 +62,7 @@ import {
   type MarketTableFilters,
 } from '@/lib/market-filters'
 import { FOLLOWED_ON_BY_DEFAULT, StockFilterBar } from '@/components/fork/StockFilterBar'
+import { FollowedSwitch } from '@/components/fork/FollowedSwitch'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
 import { TOOLBAR_GAP_PX } from '@/components/fork/TablePagination'
 import { BuildMetaStrip, type BuildMeta } from '@/components/fork/BuildMetaStrip'
@@ -2319,6 +2320,10 @@ export default function StocksPage() {
    */
   const tableToolbarActions = (
     <div className="flex items-center gap-1.5">
+      {/* fork：「关注」开关（用户 2026-12-02 第 4 条：从筛选栏搬到「条件选股」前面）。
+          它改的是列表范围（自选 / 全市场），和筛选栏那几组细分不是同一层；
+          搬出来之后「清空筛选」也不会再顺手把它关掉。 */}
+      <FollowedSwitch value={followedOnly} onChange={setFollowedOnly} />
       {/* fork：条件选股入口（需求规格 §5.1），排在工具条最左边（用户 2026-11-30：
           条件选股在前、条件分析在后，原来顺序反了）。
           结果生效时显示激活态 —— 否则用户看不出「现在看到的不是全市场」。 */}
@@ -3132,8 +3137,6 @@ export default function StocksPage() {
                   counts={boardCounts}
                   filters={marketFilters}
                   onFiltersChange={setMarketFilters}
-                  followedOnly={followedOnly}
-                  onFollowedOnlyChange={setFollowedOnly}
                   indicatorOptions={indicatorFilterOptions}
                 />
               }

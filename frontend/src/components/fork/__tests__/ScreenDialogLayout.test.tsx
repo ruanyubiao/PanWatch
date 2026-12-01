@@ -1,0 +1,126 @@
+/**
+ * 条件选股弹窗的版式（用户 2026-12-02 第 1 条）。
+ *
+ * 钉住四件事（都是「切了 tab 就变样」这类回归）：
+ * - 弹窗高度固定（h-[680px] + flex-col），切 tab 不改窗口大小；
+ * - 三个 tab 的内容各自在内部滚动（min-h-0 flex-1 overflow-y-auto）；
+ * - 「选择时间」「选择已有条件」「基础筛选」合并成**一个**框，且每行是「标题 → 控件 → 说明」
+ *   同一行（标题是行内 span，不再是控件上面单独一行）；
+ * - 条件组合那块自己有滚动区，条件多了不撑大弹窗。
+ */
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+
+import { ScreenStocksDialog } from '../ScreenStocksDialog'
+
+const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 15000 })
+
+vi.mock('@/lib/explore-api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/explore-api')>('@/lib/explore-api')
+  return {
+    ...actual,
+    getExploreStatus: async () => ({
+      id: null, running: false, status: 'idle', searched: 0, kept: 0,
+      current_name: null, current_score: null, end_date: '2026-12-02',
+    }),
+  }
+})
+
+vi.mock('@/lib/screen-presets', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/screen-presets')>('@/lib/screen-presets')
+  return { ...actual, listPresets: async () => [], listScoreJobs: async () => ({}) }
+})
+
+// toast 的 mock 必须返回**稳定的**函数：弹窗「条件列表」那个 4 秒轮询的 effect 把
+// toast 放进依赖数组，每次 render 都给新函数 → effect 重跑 → setJobs → 再 render，
+// 变成无限循环，测试会挂死（不是失败，是不结束）。
+const toastFn = vi.fn()
+vi.mock('@panwatch/base-ui/components/ui/toast', () => ({ useToast: () => ({ toast: toastFn }) }))
+vi.mock('@panwatch/base-ui/components/ui/confirm-dialog', () => ({ useConfirm: () => async () => true }))
+
+function renderDialog() {
+  return render(
+    <ScreenStocksDialog
+      open
+      onOpenChange={() => {}}
+      asof="2026-12-02"
+      presets={[]}
+      onResult={() => {}}
+      onRefreshPresets={() => {}}
+    />,
+  )
+}
+
+const dialogRoot = () => document.querySelector('[data-fork-screen-dialog]') as HTMLElement
+
+describe('条件选股弹窗版式', () => {
+  it('高度固定、纵向排布，切 tab 不变', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    const before = dialogRoot().className
+    expect(before).toContain('h-[680px]')
+    expect(before).toContain('flex-col')
+
+    await user.click(screen.getByRole('tab', { name: '条件列表' }))
+    expect(dialogRoot().className).toBe(before)
+
+    await user.click(screen.getByRole('tab', { name: '条件搜索' }))
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-panel="1"]')).toBeTruthy())
+    expect(dialogRoot().className).toBe(before)
+  })
+
+  it('三个 tab 的内容各自内部滚动', () => {
+    renderDialog()
+    const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+    expect(panels.length).toBeGreaterThan(0)
+    for (const panel of panels) {
+      expect(panel.className).toContain('overflow-y-auto')
+      expect(panel.className).toContain('min-h-0')
+    }
+  })
+
+  it('选择时间 / 选择已有条件 / 基础筛选合并成一个框', () => {
+    renderDialog()
+    expect(document.querySelectorAll('[data-fork-screen-merged]')).toHaveLength(1)
+    const merged = document.querySelector('[data-fork-screen-merged]') as HTMLElement
+    // 三块都在这一个框里
+    expect(merged.querySelector('[data-fork-screen-asof]')).toBeTruthy()
+    expect(merged.querySelector('[data-fork-screen-preset-picker]')).toBeTruthy()
+    expect(merged.querySelector('[data-fork-screen-base]')).toBeTruthy()
+    // 而且这三块的上一级就是这个框（没有各自的带边框小窗）
+    for (const selector of ['[data-fork-screen-asof]', '[data-fork-screen-preset-picker]', '[data-fork-screen-base]']) {
+      const node = merged.querySelector(selector) as HTMLElement
+      expect(node.parentElement).toBe(merged)
+      expect(node.className).not.toContain('border')
+    }
+  })
+
+  it('「选择时间」标题和控件在同一行', () => {
+    renderDialog()
+    const asof = document.querySelector('[data-fork-screen-asof]') as HTMLElement
+    expect(asof.className).toContain('flex')
+    // 第一个孩子是标题的 span（不是「标题自己占一行」的 div）
+    const first = asof.firstElementChild as HTMLElement
+    expect(first.tagName).toBe('SPAN')
+    expect(first.textContent).toContain('选择')
+  })
+
+  it('「选择已有条件」的标题、控件、说明在同一行', () => {
+    renderDialog()
+    const picker = document.querySelector('[data-fork-screen-preset-picker]') as HTMLElement
+    expect(picker.className).toContain('flex')
+    // 标题、下拉、说明都是这个 flex 行的直接子元素
+    const texts = Array.from(picker.children).map(child => child.className)
+    expect(texts.some(name => name.includes('w-24'))).toBe(true)
+    expect(picker.querySelector('[data-fork-preset-select]')).toBeTruthy()
+  })
+
+  it('条件组合区域自己滚，不撑大弹窗', () => {
+    renderDialog()
+    const scroll = document.querySelector('[data-fork-screen-rule-scroll]') as HTMLElement
+    expect(scroll).toBeTruthy()
+    expect(scroll.className).toContain('overflow-y-auto')
+    expect(scroll.className).toContain('max-h-')
+  })
+})

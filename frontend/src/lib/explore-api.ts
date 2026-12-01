@@ -76,10 +76,19 @@ export async function stopExplore(): Promise<{ id: number; status: string }> {
   return fetchAPI('/stocks/screen/explore/stop', { method: 'POST' })
 }
 
-export async function getExploreHistory(page: number, size: number): Promise<ExploreHistoryPage> {
-  return fetchAPI<ExploreHistoryPage>(
-    `/stocks/screen/explore/history?page=${page}&size=${size}`,
-  )
+export async function getExploreHistory(
+  page: number,
+  size: number,
+  sort?: string | null,
+  order: 'asc' | 'desc' = 'desc',
+): Promise<ExploreHistoryPage> {
+  const params = new URLSearchParams({ page: String(page), size: String(size) })
+  // 不带 sort = 后端默认（新的在上）。带上才追加，避免默认请求里出现无意义的空参数。
+  if (sort) {
+    params.set('sort', sort)
+    params.set('order', order)
+  }
+  return fetchAPI<ExploreHistoryPage>(`/stocks/screen/explore/history?${params.toString()}`)
 }
 
 /**

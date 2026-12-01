@@ -200,18 +200,57 @@ def status() -> dict[str, Any]:
     return out
 
 
-def history(*, page: int = 1, size: int = 20) -> dict[str, Any]:
-    """搜过的条件（分页），新的在上。参照分析页分页：``page`` 从 1 开始。"""
+#: 「历史条件」表可排序的列（用户 2026-12-02 第 2 条）。
+#:
+#: 白名单，不是把前端传来的字符串直接拼进 SQL —— ``order by`` 后面拼用户输入就是注入。
+#: 键用前端那一列的名字，值是库里的真实列名。
+SORT_COLUMNS: dict[str, str] = {
+    "name": "name",
+    "op": "op",
+    "prob": "prob",
+    "win": "avg_win",
+    "loss": "avg_loss",
+    "expect": "expct",
+    "score": "score",
+    "samples": "n_signals",
+    "result": "kept",
+    "created": "id",
+}
+
+
+def order_by_clause(sort: Optional[str], order: str = "desc") -> str:
+    """把「排序键 + 方向」翻成 ``order by`` 子句（唯一出处，方便不起库就测）。
+
+    白名单之外的一律退回默认（新的在上），绝不把入参拼进 SQL：``order by`` 后面
+    拼用户输入就是注入。空值排最后（``col is null`` 先排 0/1），否则「没评分」的行
+    会把降序第一页占满。第二键固定 ``id desc``，否则同分的行翻页会重复或漏行。
+    """
+    column = SORT_COLUMNS.get(str(sort or "").strip())
+    if not column:
+        return "id desc"
+    direction = "asc" if str(order or "").strip().lower() == "asc" else "desc"
+    return f"{column} is null, {column} {direction}, id desc"
+
+
+def history(
+    *, page: int = 1, size: int = 20, sort: Optional[str] = None, order: str = "desc"
+) -> dict[str, Any]:
+    """搜过的条件（分页）。默认新的在上；``sort`` 给了就按那一列排。
+
+    ``page`` 从 1 开始（参照分析页分页）。排序一定要带 ``id desc`` 当第二键：分数相同的
+    行（搜索会产出大量同分的微调版）在翻页时不加第二键会重复或漏行。
+    """
     ensure_schema()
     page = max(1, int(page))
     size = min(200, max(1, int(size)))
     offset = (page - 1) * size
+    order_by = order_by_clause(sort, order)
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(f"select count(*) as n from {LOG_TABLE}")
         total = int((cur.fetchone() or {}).get("n") or 0)
         cur.execute(
             f"select id, session_id, name, parent, op, score, prob, avg_win, avg_loss, expct,"
-            f" n_signals, kept, reason, created_at from {LOG_TABLE} order by id desc"
+            f" n_signals, kept, reason, created_at from {LOG_TABLE} order by {order_by}"
             " limit %s offset %s",
             (size, offset),
         )
