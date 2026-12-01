@@ -60,7 +60,7 @@ import {
   INDICATOR_FILTER_KEYS,
   type MarketTableFilters,
 } from '@/lib/market-filters'
-import { StockFilterBar } from '@/components/fork/StockFilterBar'
+import { FOLLOWED_ON_BY_DEFAULT, StockFilterBar } from '@/components/fork/StockFilterBar'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
 import { TOOLBAR_GAP_PX } from '@/components/fork/TablePagination'
 import { BuildMetaStrip, type BuildMeta } from '@/components/fork/BuildMetaStrip'
@@ -601,8 +601,11 @@ export default function StocksPage() {
    * fork：「关注」开关（2026-11-11）。选中后表格只显示已关注（自选）的股票。
    * 与五组筛选分开存：它不是一个「档位」，而是**数据范围**的切换，所以不塞进
    * ``MarketTableFilters``（那个结构被条件选股弹窗复用，塞进去会串味）。
+   *
+   * 默认**选中**（用户 2026-12-01）：进页面先看自选，想看全市场再关掉。
+   * 「清空筛选」仍会把它关掉 —— 那个按钮的意思是「别筛我，全看」。
    */
-  const [followedOnly, setFollowedOnly] = useState(false)
+  const [followedOnly, setFollowedOnly] = useState(FOLLOWED_ON_BY_DEFAULT)
   /* fork：筛选行右端那三项元信息 —— 数据时间/版本/提交时间全部来自
      /stocks/market-meta（数据时间＝行情库最后一次同步，不是页面载入时刻） */
   const [buildMeta, setBuildMeta] = useState<BuildMeta | null>(null)
