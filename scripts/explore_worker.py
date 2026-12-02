@@ -65,8 +65,9 @@ EMPTY_RULE = {
                   "params": {"n": 1, "min": -9.9, "max": 9.9}}],
 }
 
-MARKETS = ["sh", "sz", "cyb", "kcb"]
-TRADING_DAYS = 30
+MARKETS = list(explore.EVAL_MARKETS)
+TRADING_DAYS = explore.EVAL_TRADING_DAYS
+INCLUDE_ST = explore.EVAL_INCLUDE_ST
 
 
 def _rss_bytes() -> int:
@@ -254,7 +255,7 @@ def main() -> int:
         request = ScreenRequest.model_validate({
             "trading_days": TRADING_DAYS,
             "markets": MARKETS,
-            "include_st": False,
+            "include_st": INCLUDE_ST,
             "rule": mutated,
         })
 

@@ -315,3 +315,92 @@ def test_panel_start_index_clips_only_overlong_windows():
     # 6300 天 → 从第 4500 天开始，保留最近 1800 天
     assert scoring.panel_start_index(6300) == 6300 - scoring.MAX_PANEL_DAYS
     assert scoring.MAX_PANEL_DAYS == 1800
+
+
+# ------------------------------------- 历史条件带规则 JSON（2026-12-03 名字列 tooltip）
+
+class _HistoryCursor:
+    """history() 的假游标：第一句 count(*)，第二句取一页行。"""
+
+    def __init__(self, total: int, rows: list[dict]) -> None:
+        self._total = total
+        self._rows = rows
+        self.sql: list[str] = []
+
+    def execute(self, sql, params=None):  # noqa: ANN001 - 仿 DB-API
+        self.sql.append(sql)
+
+    def fetchone(self):
+        return {"n": self._total}
+
+    def fetchall(self):
+        return self._rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):  # noqa: ANN002
+        return False
+
+
+class _HistoryConn:
+    def __init__(self, cursor: _HistoryCursor) -> None:
+        self._cursor = cursor
+
+    def cursor(self):
+        return self._cursor
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):  # noqa: ANN002
+        return False
+
+
+def _history_row(**over):
+    row = {
+        "id": 9, "session_id": 1, "name": "p11030829-v3", "parent": "p11030829",
+        "op": "阈值 min: 1 → 1.5",
+        # JSON 列在驱动里可能回成字符串，必须也能解析
+        "rule": '{"type": "group", "operator": "AND", "children": []}',
+        "score": 201.7, "prob": 87.8, "avg_win": 24.27, "avg_loss": 9.28,
+        "expct": 20.17, "n_signals": 736, "kept": 1, "reason": "合格",
+        "created_at": None,
+    }
+    row.update(over)
+    return row
+
+
+def test_history_carries_rule_and_eval_scope_for_tooltip(monkeypatch):
+    """「历史条件」的名字列 tooltip = 规则预览，所以每行必须带规则 + 执行口径。
+
+    口径值（30 个交易日 / 四个市场 / 不含 ST）只允许有一份，就在 explore 里；
+    前端拿到这三个值再自己拼文案 —— 前端不许写死 30，后端也不许拼中文。
+    """
+    cursor = _HistoryCursor(1, [_history_row()])
+    monkeypatch.setattr(explore, "ensure_schema", lambda: None)
+    monkeypatch.setattr(explore, "_connect", lambda: _HistoryConn(cursor))
+
+    page = explore.history(page=1, size=20)
+
+    item = page["items"][0]
+    assert item["rule"] == {"type": "group", "operator": "AND", "children": []}
+    assert item["trading_days"] == explore.EVAL_TRADING_DAYS == 30
+    assert item["markets"] == ["sh", "sz", "cyb", "kcb"]
+    assert item["include_st"] is False
+    # select 里必须真的有 rule 这一列 —— 忘了选，tooltip 会静默退化成名字
+    assert " rule," in cursor.sql[1]
+
+
+def test_history_rule_that_cannot_be_parsed_degrades_to_none(monkeypatch):
+    """一条坏数据只该让那一格退回名字，不能让整页表格炸掉。"""
+    cursor = _HistoryCursor(2, [
+        _history_row(id=9, rule="{not json"),
+        _history_row(id=8, rule=None),
+    ])
+    monkeypatch.setattr(explore, "ensure_schema", lambda: None)
+    monkeypatch.setattr(explore, "_connect", lambda: _HistoryConn(cursor))
+
+    items = explore.history(page=1, size=20)["items"]
+
+    assert [row["rule"] for row in items] == [None, None]

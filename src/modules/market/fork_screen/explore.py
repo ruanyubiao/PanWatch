@@ -47,6 +47,16 @@ LOG_TABLE = "screen_explore_log"
 KEEP_P = 0.60
 KEEP_N = 300
 
+#: 搜索时固定使用的执行口径（统计窗口 / 市场 / 是否含 ST）。
+#:
+#: ``explore_worker`` 从这三个常量取，历史接口也把它们回给前端 —— 「历史条件」和
+#: 「条件列表」的名字列 tooltip 是规则预览，拼的就是「30 个交易日 · 全部市场 ·
+#: 不含 ST AND …」。前端不许自己写一份 30 / 四个市场，否则两边一旦有一边改了，
+#: tooltip 就会描述一条和实际执行不一样的条件（比没有 tooltip 更糟）。
+EVAL_TRADING_DAYS = 30
+EVAL_MARKETS = ("sh", "sz", "cyb", "kcb")
+EVAL_INCLUDE_ST = False
+
 DDL_SESSION = """
 CREATE TABLE IF NOT EXISTS {table} (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -249,7 +259,7 @@ def history(
         cur.execute(f"select count(*) as n from {LOG_TABLE}")
         total = int((cur.fetchone() or {}).get("n") or 0)
         cur.execute(
-            f"select id, session_id, name, parent, op, score, prob, avg_win, avg_loss, expct,"
+            f"select id, session_id, name, parent, op, rule, score, prob, avg_win, avg_loss, expct,"
             f" n_signals, kept, reason, created_at from {LOG_TABLE} order by {order_by}"
             " limit %s offset %s",
             (size, offset),
@@ -261,6 +271,13 @@ def history(
         "name": row["name"],
         "parent": row["parent"],
         "op": row["op"],
+        # 规则 JSON 跟着行走：「历史条件」名字列的 tooltip 是规则预览（用户
+        # 2026-12-03），前端拿它 + 下面三个执行口径自己拼，后端不拼文案
+        # （条件文案在一处：前端的 formatRule，后端再写一份必然分叉）。
+        "rule": _rule(row.get("rule")),
+        "trading_days": EVAL_TRADING_DAYS,
+        "markets": list(EVAL_MARKETS),
+        "include_st": EVAL_INCLUDE_ST,
         "score": _num(row["score"]),
         "prob": _num(row["prob"]),
         "avg_win": _num(row["avg_win"]),
@@ -417,6 +434,21 @@ def log_result(*, session_id: int, name: str, parent: Optional[str], op: Optiona
 
 
 # ------------------------------------------------------------------ 格式工具
+
+
+def _rule(value: Any) -> Optional[dict[str, Any]]:
+    """规则 JSON 列可能是 dict、字符串或 bytes（驱动不同写法），统一成 dict。
+
+    解析不出来时返回 ``None``：前端据此退化成「只显示名字」，绝不因为一条坏数据
+    让整页表格炸掉。
+    """
+    rule = value
+    if isinstance(rule, (str, bytes)):
+        try:
+            rule = json.loads(rule)
+        except (TypeError, ValueError):
+            return None
+    return rule if isinstance(rule, dict) and rule else None
 
 
 def _num(value: Any) -> Optional[float]:
