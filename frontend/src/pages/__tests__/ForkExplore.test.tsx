@@ -45,6 +45,14 @@ const historyPage = {
       op: '阈值 min: 1 → 1.5', score: 201.7, prob: 87.8, avg_win: 24.27,
       avg_loss: 9.28, expectancy: 20.17, n_signals: 736, kept: true,
       reason: '合格：三条门槛全过', created_at: '2026-12-01 10:02:11',
+      // 规则 JSON + 执行口径：名字列 tooltip = 规则预览（用户 2026-12-03）
+      rule: {
+        type: 'group', id: 'g', operator: 'AND',
+        children: [
+          { type: 'condition', id: 'c1', name: 'consecutive_bullish', params: { start: 1, days: 4 } },
+        ],
+      },
+      trading_days: 30, markets: ['sh', 'sz', 'cyb', 'kcb'], include_st: false,
     },
     {
       id: 8, session_id: 1, name: 'p11030829-v2', parent: 'p11030829',
@@ -170,5 +178,20 @@ describe('历史条件页', () => {
     expect(T.historyHint).toContain('判定规则')
     expect(T.historyHint).toContain('60%')
     expect(T.historyHint).toContain('300')
+  })
+
+  it('名字列的 tooltip 是规则预览；没带规则的老记录退回名字（用户 2026-12-03）', async () => {
+    await renderPage()
+    const withRule = document.querySelector('[data-fork-explore-name="9"]') as HTMLElement
+    expect(withRule).toBeTruthy()
+    const tip = withRule.getAttribute('title') ?? ''
+    expect(tip).toContain('统计窗口 30 个交易日')
+    expect(tip).toContain('市场')
+    expect(tip).not.toBe('p11030829-v3')
+    // 名字照常显示在格子里，tooltip 只是附加信息
+    expect(withRule.textContent).toBe('p11030829-v3')
+
+    const noRule = document.querySelector('[data-fork-explore-name="8"]') as HTMLElement
+    expect(noRule.getAttribute('title')).toBe('p11030829-v2')
   })
 })

@@ -30,6 +30,7 @@ import {
   type ExploreHistoryItem,
 } from '@/lib/explore-api'
 import { EXPLORE_TEXTS_ZH as T } from '@/lib/explore-texts'
+import { rulePreviewText } from '@/lib/rule-preview'
 import { listPresets } from '@/lib/screen-presets'
 
 export { EXPLORE_TEXTS_ZH } from '@/lib/explore-texts'
@@ -218,7 +219,11 @@ export function ForkExplorePage() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.id} data-fork-explore-row="1" className="border-t border-slate-800/70">
-                      <td className="whitespace-nowrap px-3 py-1.5 text-slate-200">{item.name}</td>
+                      <td
+                        className="max-w-[180px] truncate whitespace-nowrap px-3 py-1.5 text-slate-200"
+                        title={rulePreviewText(item, item.name)}
+                        data-fork-explore-name={item.id}
+                      >{item.name}</td>
                       <td className="max-w-[220px] truncate px-2 py-1.5 text-slate-500" title={item.op ?? ''}>
                         {item.op || T.noValue}
                       </td>

@@ -13,6 +13,7 @@
  * POST 落到 nginx 的静态文件上返回 405（页面报「启动失败: Method Not Allowed」）。
  */
 import { fetchAPI } from '@panwatch/api'
+import type { GroupNode } from './screen-rule'
 
 export interface ExploreStatus {
   id: number | null
@@ -38,6 +39,16 @@ export interface ExploreHistoryItem {
   name: string
   parent?: string | null
   op?: string | null
+  /**
+   * 条件树 + 三个执行口径（用户 2026-12-03：名字列 tooltip = 规则预览）。
+   *
+   * 后端不拼文案：条件的中文描述只有一处（前端的 `formatRule`），后端再写一份
+   * 必然分叉。口径值（30 / 四个市场 / 是否含 ST）由后端给，前端不许自己写死。
+   */
+  rule?: GroupNode | null
+  trading_days?: number | null
+  markets?: string[] | null
+  include_st?: boolean | null
   score?: number | null
   /** 胜率百分数（60 = 60%） */
   prob?: number | null

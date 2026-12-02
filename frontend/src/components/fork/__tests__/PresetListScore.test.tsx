@@ -159,4 +159,25 @@ describe('条件列表的打分列与打勾按钮', () => {
       expect(toast).toHaveBeenCalledWith(expect.stringContaining('同时只跑一条'), 'info'),
     )
   })
+
+  it('名字列的 tooltip 是规则预览，不是名字本身（用户 2026-12-03）', async () => {
+    renderDialog([preset()])
+    await openList()
+    const cell = document.querySelector('[data-fork-preset-name="p11040240"]') as HTMLElement
+    expect(cell).toBeTruthy()
+    const tip = cell.getAttribute('title') ?? ''
+    // 规则预览的固定开头（统计窗口当条件显示）+ 条件本身的描述
+    expect(tip).toContain('统计窗口 30 个交易日')
+    expect(tip).toContain('市场')
+    expect(tip).not.toBe('p11040240')
+    // 名字仍要照常显示，tooltip 只多不少
+    expect(cell.textContent).toBe('p11040240')
+  })
+
+  it('规则拼不出来时 tooltip 退回名字，不让整格空掉', async () => {
+    renderDialog([preset({ request: { ...REQUEST, rule: { type: 'group', operator: 'AND', children: null } } })])
+    await openList()
+    const cell = document.querySelector('[data-fork-preset-name="p11040240"]') as HTMLElement
+    expect(cell.getAttribute('title')).toBe('p11040240')
+  })
 })

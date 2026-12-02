@@ -35,7 +35,6 @@ import {
   findConflictGroup,
   findNode,
   fillDefaultParams,
-  formatRule,
   formatScopedRule,
   migrateLegacyMarketCap,
   removeNode,
@@ -53,6 +52,7 @@ import {
   type ValidationIssue,
 } from '@/lib/screen-rule'
 import { cleanNumeric } from '@/components/fork/ScreenNumberField'
+import { rulePreviewText } from '@/lib/rule-preview'
 import {
   ScreenStepButtons,
   STEP_INPUT_CLASSES,
@@ -764,8 +764,11 @@ export function ScreenStocksDialog({
                 key={preset.name}
                 value={preset.name}
                 className="text-[12px]"
-                // 悬停看完整规则，免得同名前缀的两个条件分不清
-                title={formatRule(preset.request.rule, preset.request.trading_days)}
+                // 悬停看完整规则，免得同名前缀的两个条件分不清。
+                // 走 rulePreviewText 而不是直接 formatRule：一是口径与「条件列表 /
+                // 历史条件」的名字列 tooltip 一致（含「统计窗口 / 市场」前缀），二是
+                // 条件树来自数据库，形状不对时它回退成名字，不会让下拉整块渲染失败。
+                title={rulePreviewText(preset.request, preset.name)}
               >
                 {preset.name}
               </SelectItem>
@@ -1090,7 +1093,8 @@ export function ScreenStocksDialog({
                     >
                       <td
                         className="max-w-[140px] truncate whitespace-nowrap px-2 py-1.5 text-foreground"
-                        title={preset.name}
+                        title={rulePreviewText(preset.request, preset.name)}
+                        data-fork-preset-name={preset.name}
                       >
                         {preset.name}
                       </td>
