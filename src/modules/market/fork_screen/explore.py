@@ -753,9 +753,23 @@ def _stamp(value: Any) -> Optional[str]:
     return str(value)
 
 
+#: 找 worker 脚本的候选根目录，**顺序有意义**（见 :func:`_worker_script`）。
+WORKER_SCRIPT_BASES: tuple[Path, ...] = (
+    Path("/opt/PanWatch/app"),
+    Path("/opt/PanWatch"),
+    Path(__file__).resolve().parents[4],
+)
+
+
 def _worker_script() -> Path:
-    """找 ``scripts/explore_worker.py``：先看部署目录，再看仓库。"""
-    for base in (Path("/opt/PanWatch"), Path(__file__).resolve().parents[4]):
+    """找 ``scripts/explore_worker.py``：**先看部署目录 app/，再看 /opt/PanWatch**。
+
+    顺序不能反（2026-12-03 踩过）：``deploy/10-publish.sh`` 只铺 ``/opt/PanWatch/app``，
+    不碰 ``/opt/PanWatch/scripts``。原来这里先找后者，于是每次发版跑的都是上一次手工
+    拷过去的那份 worker —— 后端已经支持断点续跑，worker 还是旧版，续跑等于从 0 重来，
+    而且**一点报错都没有**。让部署目录优先，发布一次就同步一次。
+    """
+    for base in WORKER_SCRIPT_BASES:
         candidate = base / "scripts" / "explore_worker.py"
         if candidate.exists():
             return candidate
