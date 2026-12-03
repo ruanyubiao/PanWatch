@@ -103,6 +103,9 @@ CREATE TABLE IF NOT EXISTS {table} (
 
 _ready = False
 
+#: 「running 但这么久没更新」就当 worker 已经死了，自动收尾（见 ``_reap_stale_session``）。
+STALE_MINUTES = 20
+
 
 class ExploreError(Exception):
     """探索会话的对外错误（已经是中文，可以直接回给前端）。"""
@@ -183,6 +186,7 @@ def running_session() -> Optional[dict[str, Any]]:
 def start(*, base_name: Optional[str], start_date: str, end_date: str) -> dict[str, Any]:
     """开一条搜索会话。已经在跑就报错（总共只有一条任务）。"""
     ensure_schema()
+    _reap_stale_session()
     current = running_session()
     if current:
         raise ExploreError(f"已经有一条搜索在跑（id={current['id']}），先停止它")
@@ -216,8 +220,16 @@ def stop() -> dict[str, Any]:
 
 
 def status() -> dict[str, Any]:
-    """最近一条会话 + 是否在跑。没有会话时 ``id`` 为 ``None``。"""
+    """最近一条会话 + 是否在跑。没有会话时 ``id`` 为 ``None``。
+
+    先做一次**僵尸会话收尾**：``status='running'`` 但 ``updated_at`` 已经很久没动，
+    说明 worker 进程不在了（被 kill、机器重启、发布时清目录都算）。不收尾的话页面
+    会永远显示「搜索中」，而 ``start()`` 又因为「已有一条在跑」拒绝新搜索 —— 用户
+    看到的是一台卡死的机器。20 分钟是「载入面板 5 分钟 + 一条候选 6~8 分钟」的
+    两倍余量。
+    """
     ensure_schema()
+    _reap_stale_session()
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(f"select * from {SESSION_TABLE} order by id desc limit 1")
         row = cur.fetchone()
@@ -394,6 +406,27 @@ def save_as_preset(log_id: int) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ worker 记账
+
+
+def _reap_stale_session() -> None:
+    """把「标着 running、其实 worker 早就不在了」的会话收尾成 stopped。
+
+    判据只看 ``updated_at``：worker 每算完一条都会写一次，跑着的时候不会沉默 20 分钟。
+    真要有候选跑了超过 20 分钟（极端行情 + 超大池子），最坏结果也只是「多收尾一次」，
+    用户重开搜索即可 —— 比永久卡死强。
+    """
+    cutoff = _now() - dt.timedelta(minutes=STALE_MINUTES)
+    try:
+        with _connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                f"update {SESSION_TABLE} set status = 'stopped', stopped_at = %s,"
+                " message = %s where status = 'running' and updated_at < %s",
+                (_now(), f"worker 已不在（{STALE_MINUTES} 分钟没有更新），自动收尾", cutoff),
+            )
+            if cur.rowcount:
+                logger.warning("条件探索：收尾了 %s 条僵尸会话", cur.rowcount)
+    except Exception:  # noqa: BLE001 - 收尾失败不该让「看状态」也失败
+        logger.exception("条件探索：收尾僵尸会话失败")
 
 
 def read_session(session_id: int) -> Optional[dict[str, Any]]:
