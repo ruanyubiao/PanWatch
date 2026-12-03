@@ -84,20 +84,28 @@ describe('条件选股弹窗版式', () => {
     }
   })
 
-  it('选择时间 / 选择已有条件 / 基础筛选合并成一个框', () => {
+  it('选择时间 / 选择已有条件在一个框里，统计窗口与市场搬进条件块（2026-12-03 第 3、4 条）', () => {
     renderDialog()
     expect(document.querySelectorAll('[data-fork-screen-merged]')).toHaveLength(1)
     const merged = document.querySelector('[data-fork-screen-merged]') as HTMLElement
-    // 三块都在这一个框里
     expect(merged.querySelector('[data-fork-screen-asof]')).toBeTruthy()
     expect(merged.querySelector('[data-fork-screen-preset-picker]')).toBeTruthy()
-    expect(merged.querySelector('[data-fork-screen-base]')).toBeTruthy()
-    // 而且这三块的上一级就是这个框（没有各自的带边框小窗）
-    for (const selector of ['[data-fork-screen-asof]', '[data-fork-screen-preset-picker]', '[data-fork-screen-base]']) {
-      const node = merged.querySelector(selector) as HTMLElement
-      expect(node.parentElement).toBe(merged)
-      expect(node.className).not.toContain('border')
+    // 「基础筛选」这个标题块已经删掉
+    expect(merged.querySelector('[data-fork-screen-base]')).toBeNull()
+    expect(document.body.textContent).not.toContain('先在数据库层过滤')
+    // 统计窗口 / 市场搬进了条件树那块（和根条件组同一个框、同一套小字样式）
+    const ruleScroll = document.querySelector('[data-fork-screen-rule-scroll]') as HTMLElement
+    const box = ruleScroll.parentElement as HTMLElement
+    const win = document.querySelector('[data-fork-screen-window-row]') as HTMLElement
+    const mkt = document.querySelector('[data-fork-screen-market-row]') as HTMLElement
+    expect(win.parentElement).toBe(box)
+    expect(mkt.parentElement).toBe(box)
+    for (const row of [win, mkt]) {
+      expect(row.className).toContain('py-1')
+      expect(row.className).not.toContain('border')
     }
+    // 「条件组合」这个标题也删掉了
+    expect(box.textContent).not.toContain('条件组合')
   })
 
   it('「选择时间」标题和控件在同一行', () => {

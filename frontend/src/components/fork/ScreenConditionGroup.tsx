@@ -160,7 +160,20 @@ export function ScreenConditionGroup({
         )}
       </div>
 
-      {collapsed ? null : (
+      {collapsed ? (
+        /*
+         * 折叠后必须**留下可见的一行**（用户 2026-12-03 第 1 条：点第 2 层的箭头后
+         * 整棵树在 UI 上不见了）。原来折叠只渲染表头那一行，表头又很矮，
+         * 树一收起、下面全是空白，看起来就像整棵树被删掉了。
+         * 这里补一行「已折叠」，并把条数写出来，保证任何时候都有东西可看、可点。
+         */
+        <div
+          className="pb-1 pl-1 text-[11px] text-muted-foreground/80"
+          data-fork-screen-collapsed-summary={node.id}
+        >
+          {T.collapsedSummary(node.children.length)}
+        </div>
+      ) : (
         <div className="space-y-1 pb-1">
           {node.children.length === 0 ? (
             <div

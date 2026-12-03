@@ -143,7 +143,8 @@ def test_注册了_high_low_取数列():
 def test_默认参数就是标定值():
     p = BoxParams()
     assert (p.n, p.f, p.amp_min, p.amp_max) == (60, 0, 3.0, 35.0)
-    assert (p.tol_zone, p.swing, p.min_touch) == (20.0, 3, 2)
+    # 2026-12-03 收紧：容差 20% → 15%，插针 1% → 0.5%（命中率 129 只/日 → 30 只/日）
+    assert (p.tol_zone, p.swing, p.min_touch) == (15.0, 3, 2)
     assert p.mode == "strict"
 
 

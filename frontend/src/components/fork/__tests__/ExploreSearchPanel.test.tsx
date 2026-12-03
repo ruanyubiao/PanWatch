@@ -140,7 +140,33 @@ describe('条件搜索面板', () => {
     expect(screen.getByText(T.stateRunning)).toBeTruthy()
     const box = document.querySelector('[data-fork-explore-current="1"]') as HTMLElement
     expect(box.textContent).toContain('p11030829-v3')
-    expect(box.textContent).toContain('201.7')
+    // 三行结构（用户 2026-12-03 第 4 条）：开始时间 / 正在计算 / 条件预览
+    expect(box.querySelector('[data-fork-explore-started="1"]')?.textContent).toBeTruthy()
+    expect(box.querySelector('[data-fork-explore-computing="1"]')?.textContent).toContain('p11030829-v3')
+    const preview = box.querySelector('[data-fork-explore-preview="1"]')?.textContent ?? ''
+    expect(preview).toContain(T.preview)
+  })
+
+  it('开始时间来自会话的 started_at，刷新不会变成「现在」', async () => {
+    getStatus.mockResolvedValue({
+      ...runningStatus,
+      started_at: '2020-10-11 12:10:10',
+      current_op: '阈值 vol_ratio_single.window: 4 → 3',
+      current_rule: {
+        type: 'group',
+        id: 'root',
+        operator: 'AND',
+        children: [{ type: 'condition', id: 'c1', name: 'change_pct', params: { n: 1, min: 2.5, max: 9.9 } }],
+      },
+    })
+    await renderPanel()
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-started="1"]')).toBeTruthy())
+    const started = document.querySelector('[data-fork-explore-started="1"]') as HTMLElement
+    expect(started.textContent).toContain('2020-10-11 12:10:10')
+    const computing = document.querySelector('[data-fork-explore-computing="1"]') as HTMLElement
+    expect(computing.textContent).toContain('vol_ratio_single.window')
+    const preview = document.querySelector('[data-fork-explore-preview="1"]') as HTMLElement
+    expect(preview.textContent).toContain('统计窗口30个交易日')
   })
 
   it('点「开始搜索」把默认区间传给接口，没选基础条件就是空条件', async () => {

@@ -270,6 +270,7 @@ def main() -> int:
             continue
 
         explore.update_session(sid, current_name=name, current_score=None,
+                               current_rule=mutated, current_op=op_text,
                                message=f"正在计算 {name}（{op_text}）")
         t0 = time.time()
         try:

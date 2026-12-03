@@ -185,8 +185,8 @@ describe('历史条件页', () => {
     const withRule = document.querySelector('[data-fork-explore-name="9"]') as HTMLElement
     expect(withRule).toBeTruthy()
     const tip = withRule.getAttribute('title') ?? ''
-    expect(tip).toContain('统计窗口 30 个交易日')
-    expect(tip).toContain('市场')
+    expect(tip).toContain('统计窗口30个交易日')
+    expect(tip).toContain('·不含ST')
     expect(tip).not.toBe('p11030829-v3')
     // 名字照常显示在格子里，tooltip 只是附加信息
     expect(withRule.textContent).toBe('p11030829-v3')

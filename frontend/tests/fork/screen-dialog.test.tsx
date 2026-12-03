@@ -106,7 +106,7 @@ describe('条件选股弹窗', () => {
     expect(marketButton('全部').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText('未添加技术条件：将仅按基础筛选选股')).toBeTruthy()
     expect(document.querySelector('[data-fork-screen-preview]')?.textContent).toBe(
-      '统计窗口 30 个交易日 AND 市场 全部 · 不含 ST AND （无技术条件）',
+      '统计窗口30个交易日 AND 全部·不含ST AND （无技术条件）',
     )
     // footer 显示数据截止日与预计读取根数（空树 → 0 根）
     expect(screen.getByText(/数据截至 2026-10-16/)).toBeTruthy()
@@ -195,7 +195,7 @@ describe('条件选股弹窗', () => {
     // 阴阳线计数现在带按日参数（倒数第 N 日 / 终点 M），所以先展开参数表单再确定
     await userEvent.click(await screen.findByRole('button', { name: '确定' }))
     await waitFor(() => expect(condRows()).toHaveLength(1))
-    expect(condRows()[0].textContent).toContain('倒数第30～1日 阳线多于阴线')
+    expect(condRows()[0].textContent).toContain('倒数第30日～第1日 阳线多于阴线')
 
     // 取消确认 → 子树还在
     mocks.confirm.mockResolvedValueOnce(false)
@@ -330,9 +330,9 @@ describe('条件选股弹窗', () => {
     expect(marketButton('深证').getAttribute('aria-pressed')).toBe('false')
     expect(marketButton('科创').getAttribute('aria-pressed')).toBe('true')
     expect(marketButton('全部').getAttribute('aria-pressed')).toBe('mixed')
-    expect(screen.getAllByText('倒数第3～1天连续3日阳线').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('倒数第3日～第1日连续 3 个交易日阳线').length).toBeGreaterThan(0)
     expect(document.querySelector('[data-fork-screen-preview]')?.textContent).toBe(
-      '统计窗口 45 个交易日 AND 市场 上证/科创 · 含 ST AND 倒数第3～1天连续3日阳线',
+      '统计窗口45个交易日 AND 上证/科创·含ST AND 倒数第3日～第1日连续 3 个交易日阳线',
     )
     const radios = screen.getAllByRole('radio')
     expect(within(radios[0].parentElement as HTMLElement).getAllByRole('radio')).toHaveLength(2)
@@ -361,7 +361,8 @@ describe('条件选股弹窗', () => {
     // 选条件下拉也在这一页（合并后只剩一份）
     expect(document.querySelectorAll('[data-fork-screen-preset-picker]')).toHaveLength(1)
 
-    const baseSection = document.querySelector('[data-fork-screen-base]') as HTMLElement
+    // 2026-12-03：基础筛选这个标题块删了，统计窗口 / 市场搬进条件树那一块
+    const baseSection = document.querySelector('[data-fork-screen-window-row]') as HTMLElement
     expect(baseSection).not.toBeNull()
     expect(baseSection.querySelector('[data-screen-field="asof"]')).toBeNull()
 
@@ -524,7 +525,7 @@ describe('条件选股弹窗', () => {
     )
     // 起点 5 + 连续 4 天 → 覆盖倒数第 8～5 天（用户第 4 条要求的写法）
     expect(document.querySelector('[data-fork-screen-preview]')?.textContent).toBe(
-      '统计窗口 30 个交易日 AND 市场 全部 · 不含 ST AND 倒数第8～5天连续4日阳线',
+      '统计窗口30个交易日 AND 全部·不含ST AND 倒数第8日～第5日连续 4 个交易日阳线',
     )
   })
 
@@ -547,7 +548,7 @@ describe('条件选股弹窗', () => {
       expect(document.querySelectorAll('[data-fork-screen-condition]')).toHaveLength(1),
     )
     expect(document.querySelector('[data-fork-screen-preview]')?.textContent).toBe(
-      '统计窗口 30 个交易日 AND 市场 全部 · 不含 ST AND 倒数第3～1天连续3日上涨',
+      '统计窗口30个交易日 AND 全部·不含ST AND 倒数第3日～第1日连续 3 个交易日上涨',
     )
   })
 
@@ -591,7 +592,7 @@ describe('条件选股弹窗', () => {
     await userEvent.click(await screen.findByText('连续阳线（收盘 > 开盘）'))
 
     const start = document.querySelector<HTMLInputElement>('[data-screen-param-field="start"]')!
-    const up = screen.getByRole('button', { name: '倒数第几个交易日 +1' }) as HTMLButtonElement
+    const up = screen.getByRole('button', { name: '倒数第 N 日 +1' }) as HTMLButtonElement
     expect(start.value).toBe('1')
     await userEvent.click(up)
     expect(start.value).toBe('2')

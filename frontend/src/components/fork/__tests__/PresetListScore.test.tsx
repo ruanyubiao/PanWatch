@@ -167,8 +167,9 @@ describe('条件列表的打分列与打勾按钮', () => {
     expect(cell).toBeTruthy()
     const tip = cell.getAttribute('title') ?? ''
     // 规则预览的固定开头（统计窗口当条件显示）+ 条件本身的描述
-    expect(tip).toContain('统计窗口 30 个交易日')
-    expect(tip).toContain('市场')
+    // 2026-12-03 统一格式：窗口不带空格、「市场」二字去掉、· 两侧不留空格
+    expect(tip).toContain('统计窗口30个交易日')
+    expect(tip).toContain('·不含ST')
     expect(tip).not.toBe('p11040240')
     // 名字仍要照常显示，tooltip 只多不少
     expect(cell.textContent).toBe('p11040240')

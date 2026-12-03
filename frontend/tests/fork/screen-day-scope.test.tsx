@@ -37,16 +37,16 @@ describe('按日定位：摘要', () => {
 
   it('区间形态：写成「倒数第 M～N 日」（M 更早）', () => {
     expect(def('ma_bullish_all').summary(params('ma_bullish_all', { n: 1, m: 5 }))).toBe(
-      '倒数第5～1日 每天均线多头排列(5/10/20/60)',
+      '倒数第5日～第1日 每天均线多头排列(5/10/20/60)',
     )
     expect(def('ma_bullish_any').summary(params('ma_bullish_any', { n: 2, m: 6 }))).toBe(
-      '倒数第6～2日 任意一天均线多头排列(5/10/20/60)',
+      '倒数第6日～第2日 任意一天均线多头排列(5/10/20/60)',
     )
     expect(def('close_above_ma_all').summary(params('close_above_ma_all', { n: 1, m: 3 }))).toBe(
-      '倒数第3～1日 每天收盘价站上 MA5',
+      '倒数第3日～第1日 每天收盘价站上 MA5',
     )
     expect(def('ma_golden_cross_any').summary(params('ma_golden_cross_any', { n: 1, m: 5 }))).toBe(
-      '倒数第5～1日 任意一天均线金叉：MA5 / MA10',
+      '倒数第5日～第1日 任意一天均线金叉：MA5 / MA10',
     )
   })
 
@@ -54,15 +54,15 @@ describe('按日定位：摘要', () => {
     // 2026-10-25 第 3 条：范围条件不能只显示「阳线多于阴线」，要把区间写出来。
     // 知道统计窗口（30）时，M=0 这个哨兵 = 倒数第 30 日。
     expect(def('more_bullish_candles').summary(params('more_bullish_candles'), 30)).toBe(
-      '倒数第30～1日 阳线多于阴线',
+      '倒数第30日～第1日 阳线多于阴线',
     )
     // 不知道窗口长度时退回「（统计窗口内）」，绝不写「倒数第1日」这种假区间
     expect(def('more_bullish_candles').summary(params('more_bullish_candles'))).toBe('阳线多于阴线（统计窗口内）')
     expect(def('more_bullish_candles').summary(params('more_bullish_candles', { n: 1, m: 3 }))).toBe(
-      '倒数第3～1日 阳线多于阴线',
+      '倒数第3日～第1日 阳线多于阴线',
     )
     expect(def('more_bearish_candles').summary(params('more_bearish_candles', { n: 4, m: 6 }))).toBe(
-      '倒数第6～4日 阴线多于阳线',
+      '倒数第6日～第4日 阴线多于阳线',
     )
   })
 })
@@ -108,8 +108,9 @@ describe('按日定位：校验', () => {
   it('提示文案里的跨度上限跟着统计窗口走（不是常数 30）', () => {
     expect(METRIC_TEXTS_ZH.hintRange(60)).toContain('跨度不超过 60 个交易日')
     // 2026-10-25 第 2 条：日期范围统一用大写 N（更近）和 F（更早），不再混用小写 n / f
-    expect(METRIC_TEXTS_ZH.hintRange(60)).toContain('起点 N')
-    expect(METRIC_TEXTS_ZH.hintRange(60)).toContain('终点 F')
+    // 2026-12-03 统一：N、F 都写「倒数第几日」，并明说 N 更近、F 更早
+    expect(METRIC_TEXTS_ZH.hintRange(60)).toContain('倒数第几日')
+    expect(METRIC_TEXTS_ZH.hintRange(60)).toContain('N 更近、F 更早')
     expect(METRIC_TEXTS_ZH.hintRange(60)).not.toContain('起点 n')
     expect(METRIC_TEXTS_ZH.startLabel).toBe('起点 N')
     expect(METRIC_TEXTS_ZH.endLabel).toBe('终点 F')

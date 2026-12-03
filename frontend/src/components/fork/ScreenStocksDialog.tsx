@@ -856,14 +856,9 @@ export function ScreenStocksDialog({
             value="build"
             className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1 data-[state=inactive]:hidden"
           >
-            {/* 「在这个页面选时间、建/改条件，可以直接开始选股。」这句已删（用户 2026-12-03
-                第 2 条）—— 三块设置就在眼前，不需要再解释一遍。只在编辑已保存条件时留
-                一行「正在编辑 xxx」，那是状态不是说明。 */}
-            {editingName ? (
-              <div className="mb-2 text-[11px] text-muted-foreground" data-fork-screen-hint="build">
-                {SCREEN_PRESET_TEXTS_ZH.editingPreset(editingName)}
-              </div>
-            ) : null}
+            {/* 「正在编辑已保存条件「xxx」：改完点「开始选股」查看结果。」整行已删
+                （用户 2026-12-03 第 3 条）。编辑中这个名字在下拉框里已经选着，
+                不必再用一行文字重复一遍。 */}
 
             <fieldset disabled={formDisabled} className="space-y-2 disabled:opacity-60">
               {/* 选择时间 / 选择已有条件 / 基础筛选三块合并成一个框（用户 2026-12-02 第 1 条：
@@ -910,17 +905,18 @@ export function ScreenStocksDialog({
                 </div>
 
                 {presetPicker}
+              </div>
 
-                {/* 基础筛选：先在 MySQL 里过滤，和条件树是「且」。统计窗口 / 市场在这里，
-                    但预览里会作为条件显示（用户 2026-11-04 第 2 条）。 */}
-                <div className="flex flex-wrap items-baseline gap-2" data-fork-screen-base>
-                  <span className="w-24 shrink-0 text-[12px] font-medium text-foreground">{T.baseTitle}</span>
-                  <span className="text-[10px] text-muted-foreground">{T.baseHint}</span>
-                </div>
-                <div className="space-y-2">
-                  {/* 统计窗口：标题与控件同一行（用户反馈） */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="w-24 shrink-0 text-[11px] text-muted-foreground">{T.tradingDays}</span>
+              {/* 统计窗口 / 市场 + 条件树（用户 2026-12-03 第 3、4 条）：
+                  - 「基础筛选」这个标题和它的说明删掉；
+                  - 「条件组合」这个大标题也删掉；
+                  - 统计窗口、市场搬进这一块，样式与「根条件组」那一行一致
+                    （text-[11px] + py-1 的普通行，不再有自己的小框）。
+                  它们本来就是这套判定每天都要用的执行口径，和根条件组同一层，
+                  单独摆一个标题框会让人以为「另外一个设置」。 */}
+              <div className="rounded-lg border border-border/60 p-3">
+                <div className="flex flex-wrap items-center gap-2 py-1" data-fork-screen-window-row>
+                  <span className="w-24 shrink-0 text-[11px] text-muted-foreground">{T.tradingDays}</span>
                     <BaseNumberInput
                       screenField="trading_days"
                       ariaLabel={T.tradingDays}
@@ -931,11 +927,10 @@ export function ScreenStocksDialog({
                       className="w-20"
                       onText={next => setForm(current => ({ ...current, daysText: next }))}
                     />
-                    <span className="text-[11px] text-muted-foreground">{T.tradingDaysSuffix}</span>
-                  </div>
+                  <span className="text-[11px] text-muted-foreground">{T.tradingDaysSuffix}</span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 py-1" data-fork-screen-market-row>
                   <span className="w-24 shrink-0 text-[11px] text-muted-foreground">{T.market}</span>
                   <div className="flex flex-wrap items-center gap-1" role="group" aria-label={T.market}>
                     <button
@@ -1009,14 +1004,9 @@ export function ScreenStocksDialog({
                     <span className="text-[11px] text-muted-foreground">{T.includeSt}</span>
                   </div>
                 </div>
-              </div>
 
-              {/* 条件树：条数变多时**区域内部滚动**（用户 2026-12-02 第 1 条：窗口大小固定，
-                  条件组合变大不要撑大弹窗，只让这块自己滚）。 */}
-              <div className="rounded-lg border border-border/60 p-3">
-                <div className="mb-1 text-[12px] font-medium text-foreground">{T.ruleTitle}</div>
                 <div
-                  className="max-h-[220px] overflow-y-auto scrollbar pr-1"
+                  className="mt-1 max-h-[220px] overflow-y-auto scrollbar border-t border-border/40 pt-1 pr-1"
                   data-fork-screen-rule-scroll
                 >
                   <ScreenConditionGroup
