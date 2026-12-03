@@ -67,6 +67,11 @@ class BarExtras:
     turnover: "_array | None"  # 百分数（管道已算好）
     #: 当日总市值（元）。只给总市值类条件用；停牌日也有值（停牌不改股本）
     mcap: "_array | None" = None
+    #: 当日后复权最高价 / 最低价。只给「箱体」这类结构条件用（2026-12-03 新增）。
+    #: 复权口径与 ``Bar.c_adj`` 一致：``high × adj_factor``，否则除权日会在箱体
+    #: 中间凭空出现一个跳空缺口，把上下沿算歪。
+    high: "_array | None" = None
+    low: "_array | None" = None
 
     @classmethod
     def empty_for(cls, columns: "frozenset[str]") -> "BarExtras":
@@ -79,6 +84,8 @@ class BarExtras:
             amount=maybe("amount"),
             turnover=maybe("turnover_rate"),
             mcap=maybe("total_market_cap"),
+            high=maybe("high"),
+            low=maybe("low"),
         )
 
 
@@ -1611,6 +1618,38 @@ class LookbackParams(_Strict):
     n: int = 1
 
 
+class BoxParams(_Strict):
+    """箱体（矩形）结构判定。参数全部可调，默认值来自 2026-12-03 的历史命中率校准。
+
+    窗口 ``[n 根 .. 倒数第 f 日]``（``f=0`` 表示含今天）；上沿取最高价 95 分位、
+    下沿取最低价 5 分位（用分位而不是极值，一根插针不会把箱体撑大）。
+    """
+
+    #: 箱体窗口（交易日）
+    n: int = 60
+    #: 终点偏移：0 = 含今天，1 = 到昨天为止
+    f: int = 0
+    #: 振幅下限 / 上限（%）。低于下限是没成交的死票，不是吸筹箱体
+    amp_min: float = 3.0
+    amp_max: float = 35.0
+    #: 触碰 / 摆动点的容差（占箱体高度的百分比）
+    tol_zone: float = 20.0
+    #: 摆动点左右各看几根
+    swing: int = 3
+    #: 上沿、下沿各至少几次触碰
+    min_touch: int = 2
+    #: 中段（去掉上下各 20%）收盘占比下限（%）
+    mid_ratio: float = 50.0
+    #: 首尾收盘净位移上限（%）
+    max_disp: float = 20.0
+    #: 回归斜率上限（窗口涨幅口径，%）
+    max_slope: float = 10.0
+    #: 越界插针容差（%）：窗口内最高价不得超过上沿这么多，0 = 关闭
+    spike_pct: float = 1.0
+    #: strict = 另要求摆动点确认；base = 只看触碰与形状
+    mode: Literal["strict", "base"] = "strict"
+
+
 class MaCrossParams(_Strict):
     """金叉 / 死叉：``fast``、``slow`` + 倒数第 ``n`` 日（范围变体用 ``m``）。"""
 
@@ -1657,6 +1696,128 @@ def _extreme(series: StockSeries, params: LookbackParams, ctx: EvalContext, high
         ctx.insufficient = True
         return False
     return result
+
+
+def _quantile(values: list[float], q: float) -> float:
+    """线性插值分位数，与 ``numpy.quantile`` 默认口径一致（回测脚本用的就是它）。"""
+    ordered = sorted(values)
+    pos = q * (len(ordered) - 1)
+    lo = int(math.floor(pos))
+    hi = min(lo + 1, len(ordered) - 1)
+    weight = pos - lo
+    return ordered[lo] * (1 - weight) + ordered[hi] * weight
+
+
+def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
+    """箱体（矩形）结构判定，见 :class:`BoxParams` 的字段说明。
+
+    用**后复权**的最高价 / 最低价，与 ``c_adj`` 同一口径；停牌日（``high`` 为 NaN）
+    直接剔除，剔除后不足窗口 80% 判数据不足。
+
+    为什么上/下沿用分位而不是极值：一根插针能把 20 日箱体撑成 40%，之后所有
+    「触碰」判定都会失真。分位把那一根挡在外面，再用 ``spike_pct`` 单独约束
+    「不允许有越过上沿太多的插针」。
+    """
+    extras = series.extras
+    if extras is None or extras.high is None or extras.low is None:
+        ctx.insufficient = True
+        return False
+    n = int(params.n)
+    end = len(series.bars) - 1 - int(params.f)
+    start = end - n + 1
+    if end < 0 or start < 0:
+        ctx.insufficient = True
+        return False
+
+    highs: list[float] = []
+    lows: list[float] = []
+    closes: list[float] = []
+    for i in range(start, end + 1):
+        high = extras.high[i]
+        low = extras.low[i]
+        if not (high == high and low == low) or high <= 0 or low <= 0:
+            continue
+        highs.append(high)
+        lows.append(low)
+        closes.append(series.bars[i].c_adj)
+    m = len(highs)
+    if m < n * 0.8:
+        ctx.insufficient = True
+        return False
+
+    upper = _quantile(highs, 0.95)
+    lower = _quantile(lows, 0.05)
+    height = upper - lower
+    if height <= 0 or lower <= 0:
+        return False
+
+    rate = height / lower * 100.0
+    if rate < float(params.amp_min) or rate > float(params.amp_max):
+        return False
+
+    mean_close = sum(closes) / m
+    if mean_close <= 0:
+        return False
+    zone = height * float(params.tol_zone) / 100.0
+
+    # 触碰：上沿 / 下沿各至少 min_touch 次，且最早与最晚一次相隔 >= 5 根
+    up_touch = [i for i, high in enumerate(highs) if high >= upper - zone]
+    lo_touch = [i for i, low in enumerate(lows) if low <= lower + zone]
+    if len(up_touch) < int(params.min_touch) or len(lo_touch) < int(params.min_touch):
+        return False
+    if up_touch[-1] - up_touch[0] < 5 or lo_touch[-1] - lo_touch[0] < 5:
+        return False
+
+    if params.mode == "strict":
+        k = int(params.swing)
+        if m <= 2 * k:
+            ctx.insufficient = True
+            return False
+        swing_high = 0
+        swing_low = 0
+        for i in range(k, m - k):
+            high = highs[i]
+            if high >= upper - zone and all(
+                high >= highs[i - j] and high >= highs[i + j] for j in range(1, k + 1)
+            ):
+                swing_high += 1
+            low = lows[i]
+            if low <= lower + zone and all(
+                low <= lows[i - j] and low <= lows[i + j] for j in range(1, k + 1)
+            ):
+                swing_low += 1
+        # 上下各要两个摆动点：只碰到不算，碰完还拐头才算一条被验证过的边
+        if swing_high < 2 or swing_low < 2:
+            return False
+
+    # 净位移：必须是横盘，不能是缓慢阴跌或上升通道
+    move = abs(closes[-1] - closes[0])
+    if move / height > 0.5:
+        return False
+    if move / mean_close * 100.0 > float(params.max_disp):
+        return False
+    t_mean = (m - 1) / 2.0
+    t_var = sum((i - t_mean) ** 2 for i in range(m))
+    slope = sum((i - t_mean) * (c - mean_close) for i, c in enumerate(closes)) / t_var
+    if abs(slope) * m / mean_close * 100.0 > float(params.max_slope):
+        return False
+
+    # 中段要有货：排除「贴下沿走一段 + 贴上沿走一段」的假矩形
+    band_low = lower + 0.2 * height
+    band_high = upper - 0.2 * height
+    middle = sum(1 for c in closes if band_low <= c <= band_high)
+    if middle / m * 100.0 < float(params.mid_ratio):
+        return False
+
+    # 单根异常：被一根大阳 / 大阴主宰的窗口不是箱体
+    if sum(1 for i in range(m) if (highs[i] - lows[i]) / mean_close > 0.6 * height) > 1:
+        return False
+
+    # 越界插针
+    spike = float(params.spike_pct)
+    if spike > 0 and max(highs) > upper * (1 + spike / 100.0):
+        return False
+    return True
 
 
 def new_high(series: StockSeries, params: LookbackParams, ctx: EvalContext) -> bool:
@@ -1760,6 +1921,38 @@ def consecutive_shrinking(series: StockSeries, params: Any, ctx: EvalContext) ->
     return _consecutive_value(series, params, ctx, "vol_ratio")
 
 
+def _validate_box(params: BoxParams, trading_days: int) -> list[str]:
+    """箱体参数校验。
+
+    窗口上限固定 250，**不跟** ``trading_days``（统计窗口）走：``box`` 的
+    ``required_bars`` 会自己把取数根数顶到 n+f+1（见
+    ``evaluator.required_bars_of_group``），所以「统计窗口 30 天 + 箱体 60 天」
+    是合法组合，不该被 W 卡住。
+    """
+    errors: list[str] = []
+    if not 20 <= int(params.n) <= 250:
+        errors.append("箱体窗口需为 20 至 250 个交易日")
+    if not 0 <= int(params.f) <= 60:
+        errors.append("终点偏移需为 0 至 60")
+    if not 0.5 <= float(params.amp_min) < float(params.amp_max) <= 100:
+        errors.append("振幅下限需小于上限，且都在 0.5% 至 100% 之间")
+    if not 1 <= float(params.tol_zone) <= 50:
+        errors.append("触碰容差需为箱体高度的 1% 至 50%")
+    if not 1 <= int(params.swing) <= 10:
+        errors.append("摆动窗口需为 1 至 10 根")
+    if not 1 <= int(params.min_touch) <= 5:
+        errors.append("最少触碰次数需为 1 至 5")
+    if not 0 <= float(params.mid_ratio) <= 100:
+        errors.append("中段占比需为 0% 至 100%")
+    if not 1 <= float(params.max_disp) <= 100:
+        errors.append("净位移上限需为 1% 至 100%")
+    if not 0 <= float(params.max_slope) <= 100:
+        errors.append("斜率上限需为 0% 至 100%")
+    if not 0 <= float(params.spike_pct) <= 20:
+        errors.append("越界插针容差需为 0% 至 20%")
+    return errors
+
+
 def _validate_lookback(params: LookbackParams, trading_days: int) -> list[str]:
     limit = min(max(1, int(trading_days)), 250)
     errors: list[str] = []
@@ -1819,6 +2012,14 @@ CONDITIONS.update(
             required_bars=lambda p, w: (int(p.n) - 1) + int(p.m) + 1,
             validate=_validate_lookback,
             evaluate=new_high,
+        ),
+        "box": ConditionSpec(
+            name="box",
+            params_model=BoxParams,
+            required_bars=lambda p, w: int(p.n) + int(p.f) + 1,
+            validate=_validate_box,
+            evaluate=box,
+            extras_columns=("high", "low"),
         ),
         "new_low": ConditionSpec(
             name="new_low",

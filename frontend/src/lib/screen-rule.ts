@@ -36,6 +36,33 @@ export interface MetricSingleParams {
   min: number
   max: number
 }
+/** 箱体参数：与后端 ``BoxParams`` 一一对应（多传/少传都会被 extra=forbid 拒）。 */
+export interface BoxParams {
+  /** 箱体窗口（交易日，20–250） */
+  n: number
+  /** 终点偏移：0 = 含今天，1 = 到昨天为止 */
+  f: number
+  /** 振幅下限 / 上限（%） */
+  amp_min: number
+  amp_max: number
+  /** 触碰与摆动点的容差（占箱体高度的百分比） */
+  tol_zone: number
+  /** 摆动点左右各看几根 */
+  swing: number
+  /** 上沿、下沿各至少几次触碰 */
+  min_touch: number
+  /** 中段（去掉上下各 20%）收盘占比下限（%） */
+  mid_ratio: number
+  /** 首尾收盘净位移上限（%） */
+  max_disp: number
+  /** 回归斜率上限（%，窗口涨幅口径） */
+  max_slope: number
+  /** 越界插针容差（%），0 = 关闭 */
+  spike_pct: number
+  /** strict = 另要求摆动点确认；base = 只看触碰与形状 */
+  mode: 'strict' | 'base'
+}
+
 /** 区间形状的参数（倒数第 n ～ m 日，n 更近）。 */
 export interface MetricRangeParams {
   n: number
@@ -165,6 +192,8 @@ export interface ConditionParamsMap {
   market_cap_all: MetricRangeParams
   /** 范围内任意一天总市值 */
   market_cap_any: MetricRangeParams
+  /** 箱体（矩形横盘）：窗口 / 振幅 / 触碰容差 / 摆动点 / 中段占比全部可调 */
+  box: BoxParams
 }
 export type ConditionName = keyof ConditionParamsMap
 
@@ -516,6 +545,7 @@ export type ParamEditorKind =
   | 'ma-cross'
   | 'text'
   | 'market-cap-op'
+  | 'box'
 
 /** 条件分类（选择列表按这个分组，顺序见 `CONDITION_CATEGORIES`）。 */
 export type ConditionCategory =
@@ -1350,6 +1380,60 @@ function candleDef<K extends ConditionName>(name: K, bullish: boolean): Conditio
 }
 
 export const CONDITION_DEFS_ZH: ConditionDefMap = {
+  box: {
+    name: 'box',
+    label: '箱体（矩形横盘）',
+    category: 'K 线',
+    description:
+      '判断最近 N 个交易日是不是一个矩形箱体：上沿取最高价 95 分位、下沿取最低价 5 分位，' +
+      '要求上下沿各被触碰至少 2 次、上下各至少 2 个摆动点（碰到后真的拐头），' +
+      '首尾收盘净位移不超过 20%、中段收盘占比不低于 50%，并且不允许有越过上沿太多的插针。' +
+      '默认参数（60 日 / 容差 20% 箱高 / 摆动窗口 3 根）在 2024-06 至 2026-11 的历史上' +
+      '平均每天筛出 83 只（约占全市场 1.6%）。',
+    defaults: {
+      n: 60,
+      f: 0,
+      amp_min: 3,
+      amp_max: 35,
+      tol_zone: 20,
+      swing: 3,
+      min_touch: 2,
+      mid_ratio: 50,
+      max_disp: 20,
+      max_slope: 10,
+      spike_pct: 1,
+      mode: 'strict',
+    },
+    summary: p => {
+      const end = p.f > 0 ? `（截至倒数第 ${p.f} 日）` : ''
+      const swing = p.mode === 'strict' ? `摆动点 ${p.swing} 根` : '只看触碰'
+      return `箱体 ${p.n} 日${end} · 振幅 ${p.amp_min}–${p.amp_max}% · 容差 ${p.tol_zone}% 箱高 · ${swing}`
+    },
+    requiredBars: p => Math.max(1, Math.trunc(p.n)) + Math.max(0, Math.trunc(p.f)) + 1,
+    validate: (p, tradingDays) => {
+      const errors: string[] = []
+      // 窗口上限固定 250，不受「统计窗口」限制：后端 required_bars 会自己多取
+      void tradingDays
+      if (!Number.isInteger(p.n) || p.n < 20 || p.n > 250) {
+        errors.push('箱体窗口需为 20 至 250 个交易日')
+      }
+      if (!Number.isInteger(p.f) || p.f < 0 || p.f > 60) errors.push('终点偏移需为 0 至 60')
+      if (!(p.amp_min >= 0.5 && p.amp_min < p.amp_max && p.amp_max <= 100)) {
+        errors.push('振幅下限需小于上限，且都在 0.5% 至 100% 之间')
+      }
+      if (!(p.tol_zone >= 1 && p.tol_zone <= 50)) errors.push('触碰容差需为箱体高度的 1% 至 50%')
+      if (!Number.isInteger(p.swing) || p.swing < 1 || p.swing > 10) errors.push('摆动窗口需为 1 至 10 根')
+      if (!Number.isInteger(p.min_touch) || p.min_touch < 1 || p.min_touch > 5) {
+        errors.push('最少触碰次数需为 1 至 5')
+      }
+      if (!(p.mid_ratio >= 0 && p.mid_ratio <= 100)) errors.push('中段占比需为 0% 至 100%')
+      if (!(p.max_disp >= 1 && p.max_disp <= 100)) errors.push('净位移上限需为 1% 至 100%')
+      if (!(p.max_slope >= 0 && p.max_slope <= 100)) errors.push('斜率上限需为 0% 至 100%')
+      if (!(p.spike_pct >= 0 && p.spike_pct <= 20)) errors.push('越界插针容差需为 0% 至 20%')
+      return errors
+    },
+    editor: 'box',
+  },
   ma_bullish: maOrderDef('ma_bullish', 'day', true),
   ma_bullish_all: maOrderDef('ma_bullish_all', 'all', true),
   ma_bullish_any: maOrderDef('ma_bullish_any', 'any', true),

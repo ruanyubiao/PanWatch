@@ -126,7 +126,7 @@ LIMIT %(k)s
 #    所以「多取一列都是钱」，不能图省事固定取全。
 _BASE_COLUMNS = ("symbol", "trade_date", "open", "close", "pre_close", "adj_factor")
 #: 额外列在 SELECT 里的固定顺序（``build_series`` 按下标取值，两边必须一致）
-_EXTRAS_ORDER = ("traded", "volume", "amount", "turnover_rate", "total_market_cap")
+_EXTRAS_ORDER = ("traded", "volume", "amount", "turnover_rate", "total_market_cap", "high", "low")
 
 
 def extras_select(extras: "Iterable[str]") -> tuple[str, ...]:
