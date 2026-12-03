@@ -496,6 +496,13 @@ def build_series(
             if extras.mcap is not None:
                 # 总市值（元）：停牌日也有值，缺失记 NaN
                 extras.mcap.append(number(row[index_of["total_market_cap"]]))
+            if extras.high is not None:
+                # 后复权最高价：与 c_adj 同口径，否则除权日的跳空会把箱体算歪
+                value = number(row[index_of["high"]])
+                extras.high.append(value * factor if value == value else float("nan"))
+            if extras.low is not None:
+                value = number(row[index_of["low"]])
+                extras.low.append(value * factor if value == value else float("nan"))
     if not bars:
         return None
     return StockSeries.build(symbol, bars, extras)

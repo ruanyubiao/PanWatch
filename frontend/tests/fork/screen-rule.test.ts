@@ -429,6 +429,7 @@ describe('条件选股 / 注册表', () => {
 
   it('条件齐全（原有 + 量价 + 总市值 + 第二批 + 按日变体），分类与默认值符合规格', () => {
     expect(Object.keys(CONDITION_DEFS_ZH)).toEqual([
+      'box',
       'ma_bullish',
       'ma_bullish_all',
       'ma_bullish_any',
@@ -479,7 +480,7 @@ describe('条件选股 / 注册表', () => {
       'stock_name',
       'market_cap',
     ])
-    expect(Object.keys(CONDITION_DEFS_ZH)).toHaveLength(49)
+    expect(Object.keys(CONDITION_DEFS_ZH)).toHaveLength(50)
     expect(CONDITION_DEFS_ZH.ma_bullish.defaults).toEqual({ periods: [5, 10, 20, 60], n: 1, m: 1 })
     expect(CONDITION_DEFS_ZH.close_above_ma.defaults).toEqual({ period: 5, n: 1, m: 1 })
     expect(CONDITION_DEFS_ZH.consecutive_bullish.defaults).toEqual({ start: 1, days: 4 })

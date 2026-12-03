@@ -579,6 +579,61 @@ function MetricParamFields({
     </div>
   )
 
+  if (editor === 'box') {
+    // 箱体：参数全部可调，默认值就是历史校准过的那一套（60 日 / 20% 箱高 / 摆动 3 根）
+    const mode = draft.mode === 'base' ? 'base' : 'strict'
+    return (
+      <div className="space-y-2" data-fork-screen-metric-editor="box">
+        <div className="text-[11px] leading-4 text-muted-foreground">
+          上沿=最高价 95 分位、下沿=最低价 5 分位。振幅、容差、摆动窗口三个参数直接决定能筛出多少只，
+          默认值在 2024-06 至 2026-11 上平均每天筛出 83 只。
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {field('n', '箱体窗口', 20, 250)}
+          {field('f', '终点偏移', 0, 60)}
+          {field('swing', '摆动窗口', 1, 10)}
+          {field('amp_min', '振幅下限 %', 0.5, 100, false)}
+          {field('amp_max', '振幅上限 %', 0.5, 100, false)}
+          {field('tol_zone', '容差 % 箱高', 1, 50, false)}
+          {field('min_touch', '最少触碰', 1, 5)}
+          {field('mid_ratio', '中段占比 %', 0, 100, false)}
+          {field('max_disp', '净位移 %', 1, 100, false)}
+          {field('max_slope', '斜率上限 %', 0, 100, false)}
+          {field('spike_pct', '插针容差 %', 0, 20, false)}
+        </div>
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] text-muted-foreground">确认方式</span>
+          {(
+            [
+              ['strict', '摆动点确认'],
+              ['base', '只看触碰'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              data-fork-screen-box-mode={value}
+              onClick={() => onPatch({ mode: value })}
+              className={`rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+                mode === value
+                  ? 'border-primary/60 bg-primary/10 text-primary'
+                  : 'border-border text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+          <div>容差按「箱体高度」算，不按价格：5% 高的箱子容差 20% 就是 1% 价，不会因为箱子矮就变松。</div>
+          <div>终点偏移填 0 = 含今天；做「突破前一天」的判定时填 1。</div>
+          <div>只看触碰时容差再大也几乎人人都过 —— 分位边界会让上下沿自动各有 3 根触碰，所以默认要摆动点确认。</div>
+        </div>
+      </div>
+    )
+  }
+
   if (editor === 'text') {
     // 三个文本条件共用这个编辑器，标题/占位/说明按条件分开说
     const isCode = name === 'stock_code'
