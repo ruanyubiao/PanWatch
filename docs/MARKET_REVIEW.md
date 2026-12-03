@@ -40,7 +40,10 @@
 
 ## 生成与调度
 
-- cron：`0,10,20,30 19 * * 1-5` 跑 `scripts/market_review_tick.py`；
+- cron：`20,30,40,50 17 * * 1-5` 跑 `scripts/market_review_tick.py`（17:20 起，最多重试到 17:50）；
+- 为什么 17:20 就够：17:00 的统一同步在前 25 秒就把当日 `index_daily` / `stock_daily` 落库，
+  后面十几分钟是均线/技术指标/预测，不影响复盘读的表；当日数据没落库时 `data.build()`
+  抛 `ReviewDataUnavailable`，本轮记 failed 等下一次 tick，不会拿昨天的数字生成今天的复盘；
 - 幂等：今天已有 `done` 就退出、正在跑也退出、不是交易日（`trade_calendar` 无记录）直接退出；
 - 失败重试就是那 4 次 cron，脚本里不 sleep；
 - `--backfill N` 回补最近 N 个交易日的**数字骨架**（不调模型）；
