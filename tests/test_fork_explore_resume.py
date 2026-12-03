@@ -194,6 +194,22 @@ def test_继续时已有搜索在跑就拒绝(monkeypatch):
         raise AssertionError("应当拒绝")
 
 
+def test_worker_脚本优先用部署目录里的那份(monkeypatch, tmp_path):
+    """发版只铺 /opt/PanWatch/app，不碰 /opt/PanWatch/scripts。
+
+    如果这里先找 /opt/PanWatch，跑的就是上一次手工拷过去的旧 worker —— 后端支持续跑、
+    worker 不支持，续跑等于从 0 重来，且没有任何报错（2026-12-03 实测踩到）。
+    """
+    (tmp_path / "app" / "scripts").mkdir(parents=True)
+    (tmp_path / "root" / "scripts").mkdir(parents=True)
+    (tmp_path / "app" / "scripts" / "explore_worker.py").write_text("# app")
+    (tmp_path / "root" / "scripts" / "explore_worker.py").write_text("# root")
+    monkeypatch.setattr(
+        explore, "WORKER_SCRIPT_BASES", (tmp_path / "app", tmp_path / "root")
+    )
+    assert explore._worker_script() == tmp_path / "app" / "scripts" / "explore_worker.py"
+
+
 def test_ensure_started_只注册一次(monkeypatch):
     calls: list[int] = []
     threads: list[object] = []
