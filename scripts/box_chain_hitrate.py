@@ -43,15 +43,19 @@ from src.modules.market.fork_screen.evaluator import (  # noqa: E402
     required_bars_of_group,
 )
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
+from src.modules.market.fork_screen.repository import extras_select  # noqa: E402
 
 SQL = """
-SELECT symbol, trade_date, open, close, pre_close, adj_factor,
-       traded, amount, total_market_cap, high, low
+SELECT trade_date, open, close, pre_close, adj_factor,
+       traded, amount, total_market_cap, high, low, symbol
 FROM stock_daily
 WHERE trade_date BETWEEN %s AND %s
   AND (symbol LIKE 'sh6%%' OR symbol LIKE 'sz0%%' OR symbol LIKE 'sz3%%')
 ORDER BY symbol, trade_date
 """
+#: 列顺序刻意与 ``build_series`` 的期望一致（日期/OHLC/复权 + 量价列），
+#: 这样 ``rows[i-k+1:i+1]`` 可以原样喂给引擎；``symbol`` 放最后只为分组。
+SYMBOL_COL = 10
 
 
 def payload(params: dict | None = None) -> ScreenRequest:
@@ -86,6 +90,65 @@ def _has_big_up_day(chg: list[float | None], lo: int, hi: int, threshold: float)
     return False
 
 
+def judge_symbol(
+    compiled: object,
+    k: int,
+    extras: tuple[str, ...],
+    data: list[tuple],
+    start_day: dt.date,
+    retest_days: int,
+    brk_chg_min: float,
+    counts: dict[dt.date, int],
+    evaluated: set[dt.date],
+) -> int:
+    """判一只股票的全部可评估交易日，返回「建了多少次序列」（预筛后）。
+
+    抽成函数是为了能在本地用合成行跑通（不起数据库也能验证列序与预筛），
+    否则列序这种错误只有真跑一次云端才发现 —— 一次 5 分钟。
+    """
+    n = len(data)
+    if n < k:
+        return 0
+
+    def num(value: object) -> float:
+        return float(value) if value is not None else float("nan")  # type: ignore[arg-type]
+
+    # 预筛用的原始数组（未复权，只用于「涨幅 / 收阳」两个门槛）。
+    # 停牌行 open/close 为 NULL —— 用 NaN 占位，并在下面显式跳过。
+    closes = [num(row[2]) for row in data]
+    opens = [num(row[1]) for row in data]
+    chg: list[float | None] = [None] * n
+    for i, row in enumerate(data):
+        pre = row[3]
+        if pre:
+            chg[i] = (closes[i] / float(pre) - 1.0) * 100.0
+
+    built = 0
+    for i in range(k - 1, n):
+        day = data[i][0]
+        if isinstance(day, dt.datetime):
+            day = day.date()
+        if day < start_day:
+            continue
+        evaluated.add(day)
+        if closes[i] != closes[i]:  # 停牌
+            continue
+        if not (closes[i] > opens[i]):
+            continue
+        if not _has_big_up_day(chg, max(0, i - retest_days), i, brk_chg_min):
+            continue
+        built += 1
+        window = data[i - k + 1 : i + 1]
+        series = build_series(str(data[i][-1]), window, extras)
+        if series is None:
+            continue
+        calendar = [bar.trade_date for bar in reversed(series.bars)]
+        ctx = EvalContext(calendar=calendar, trading_days=30)
+        if evaluate_node(compiled, series, ctx):  # type: ignore[arg-type]
+            counts[day] += 1
+    return built
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--from", dest="start", default="2024-06-03")
@@ -97,7 +160,7 @@ def main() -> int:
     compiled = compile_rule(rule)
     k = required_bars_of_group(compiled, 30)
     box_params = BoxParams()
-    extras = tuple(CONDITIONS["box"].extras_columns)
+    extras = extras_select(CONDITIONS["box"].extras_columns)
     print(f"K={k} 根（前置+箱体+回踩），量价列={','.join(extras)}", flush=True)
     brk_chg_min = float(box_params.brk_chg_pct)
     retest_days = int(box_params.retest_days)
@@ -114,50 +177,48 @@ def main() -> int:
     # 多取一段：最后一天也要有 K 根历史
     warmup_start = (dt.date.fromisoformat(args.start) - dt.timedelta(days=k * 2 + 30)).isoformat()
 
-    cur = conn.cursor()
+    # 流式读：ORDER BY symbol，凑齐一只股票就判一只，只留当前这只的行。
+    # （一次性把 3 年 × 5500 只装进 dict 要 600MB+，云上只有 1GB 可用）
+    cur = conn.cursor(pymysql.cursors.SSCursor)
     cur.execute(SQL, (warmup_start, end))
-    per_symbol: dict[str, list[tuple]] = defaultdict(list)
-    for row in cur:
-        per_symbol[row[0]].append(row)
-    conn.close()
-    print(f"载入 {len(per_symbol)} 只股票", flush=True)
-
     start_day = dt.date.fromisoformat(args.start)
     counts: dict[dt.date, int] = defaultdict(int)
     evaluated: set[dt.date] = set()
     candidates = 0
-    for symbol, rows in per_symbol.items():
-        n = len(rows)
-        if n < k:
-            continue
-        # 预筛用的原始数组（未复权，只用于「涨幅 / 收阳」两个门槛）
-        closes = [float(r[3]) for r in rows]
-        opens = [float(r[2]) for r in rows]
-        chg: list[float | None] = [None] * n
-        for i, r in enumerate(rows):
-            pre = r[4]
-            if pre:
-                chg[i] = (closes[i] / float(pre) - 1.0) * 100.0
-        for i in range(k - 1, n):
-            day = rows[i][1]
-            if isinstance(day, dt.datetime):
-                day = day.date()
-            if day < start_day:
-                continue
-            evaluated.add(day)
-            if closes[i] <= opens[i]:
-                continue
-            if not _has_big_up_day(chg, max(0, i - retest_days), i, brk_chg_min):
-                continue
-            candidates += 1
-            window = rows[i - k + 1 : i + 1]
-            series = build_series(symbol, window, extras)
-            if series is None:
-                continue
-            calendar = [bar.trade_date for bar in reversed(series.bars)]
-            ctx = EvalContext(calendar=calendar, trading_days=30)
-            if evaluate_node(compiled, series, ctx):
-                counts[day] += 1
+    stocks = 0
+    current = ""
+    rows: list[tuple] = []
+
+    def flush(stock: str, data: list[tuple]) -> None:
+        nonlocal candidates, stocks
+        if len(data) < k:
+            return
+        stocks += 1
+        if stocks % 500 == 0:
+            print(f"  …已判 {stocks} 只，命中样本 {sum(counts.values())} 个", flush=True)
+        candidates += judge_symbol(
+            compiled,
+            k,
+            extras,
+            data,
+            start_day,
+            retest_days,
+            brk_chg_min,
+            counts,
+            evaluated,
+        )
+
+    for row in cur:
+        symbol = row[SYMBOL_COL]
+        if symbol != current:
+            if current:
+                flush(current, rows)
+            current, rows = symbol, []
+        rows.append(row)
+    if current:
+        flush(current, rows)
+    conn.close()
+    print(f"载入 {stocks} 只股票（含够 {k} 根的）", flush=True)
 
     # 抽样：把 evaluated 排序后每 every 天取一天
     days = sorted(evaluated)
