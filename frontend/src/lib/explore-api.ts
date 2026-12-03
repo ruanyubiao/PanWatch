@@ -91,6 +91,19 @@ export async function stopExplore(): Promise<{ id: number; status: string }> {
   return fetchAPI('/stocks/screen/explore/stop', { method: 'POST' })
 }
 
+/**
+ * 继续上一次被中断的搜索（服务重启 / 进程被杀之后）。
+ *
+ * 与「开始搜索」的区别：不新建会话，**从断点接着算** —— 已经算过的候选不会重算
+ * （断点来自 screen_explore_log）。用户 2026-12-03 第 3 条。
+ */
+export async function resumeExplore(
+  sessionId?: number | null,
+): Promise<{ id: number; status: string; searched?: number; kept?: number }> {
+  const query = sessionId ? `?session_id=${sessionId}` : ''
+  return fetchAPI(`/stocks/screen/explore/resume${query}`, { method: 'POST' })
+}
+
 export async function getExploreHistory(
   page: number,
   size: number,

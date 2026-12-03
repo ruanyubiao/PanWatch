@@ -24,12 +24,12 @@ PanWatch 常驻只剩几百 MB，把面板塞进服务进程会把站点挤爆�
 from __future__ import annotations
 
 import argparse
-import atexit
 import copy
 import datetime as dt
 import json
 import os
 import random
+import signal
 import sys
 import threading
 import time
@@ -128,17 +128,10 @@ def _base_rule(base_name: str | None) -> tuple[dict, str, float | None]:
     return copy.deepcopy(EMPTY_RULE), base_name or "空条件", None
 
 
-def _strip_ids(node):
-    if isinstance(node, dict):
-        out = {k: _strip_ids(v) for k, v in node.items() if k != "id"}
-        return out
-    if isinstance(node, list):
-        return [_strip_ids(item) for item in node]
-    return node
-
-
 def _canon(rule: dict) -> str:
-    return json.dumps(_strip_ids(rule), sort_keys=True, ensure_ascii=False)
+    # 唯一实现放在 explore.canon：续跑时要靠它把「已经搜过哪些」从库里重建出来，
+    # 两边各写一份迟早会分叉，分叉的后果是重复烧 6~8 分钟一条的算力。
+    return explore.canon(rule)
 
 
 def main() -> int:
@@ -165,10 +158,18 @@ def main() -> int:
         return 0
 
     sid = args.session
-    # 进程无论如何退出，都要把会话收尾成 stopped —— 否则页面永远显示「搜索中」，
-    # 新搜索还会被「已有一条在跑」挡住（2026-12-02 线上事故）。finish 是幂等的，
-    # 用户点停止时已经写过 stopped，这里不会覆盖。
-    atexit.register(lambda: explore.finish(sid, "搜索结束"))
+    # **不再**在退出时无条件把会话写成 stopped（用户 2026-12-03 第 3 条：服务重启后要
+    # 接着上一次继续跑）。发布 / 重启时 systemd 会给整个 cgroup 发 SIGTERM，worker 被
+    # 连带杀掉是常态；那时如果写 stopped，巡检就不会再把它拉起来，搜索就永久停了。
+    # 现在只有两种终止：用户点停止（status 已经是 stopped，worker 自己看到就退出）、
+    # 以及不可恢复的失败（内存超限 → failed）。其余退出路径一律保持 running，
+    # 交给 explore.supervise() 续跑，续跑次数由 MAX_RESUMES 封顶。
+    try:
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        signal.signal(signal.SIGINT, lambda *_: sys.exit(0))
+    except (ValueError, OSError):  # 非主线程 / 不支持的平台
+        pass
+    explore.update_session(sid, worker_pid=os.getpid())
     start = dt.date.fromisoformat(str(session["start_date"]))
     end = dt.date.fromisoformat(str(session["end_date"]))
     rule, parent_name, parent_score = _base_rule(session.get("base_name"))
@@ -212,12 +213,22 @@ def main() -> int:
     _log(f"评分日 {len(days)}（可用 {len(usable)}，every={every}，clipped={clipped}）")
 
     rng = random.Random()
-    seen: set[str] = set()
-    tag = 0
-    kept_rules: list[tuple[float, str, dict]] = []   # (分数, 名字, 规则)
-    searched = 0
-    kept = 0
+    # 断点续跑：从 screen_explore_log 重建「已经搜过哪些 / 已保留哪些 / 名字用到第几号」。
+    # 服务重启后 worker 会重新载入面板（本来就要 5 分钟），但不会把已经算过的候选再算
+    # 一遍 —— 一条 6~8 分钟，重算几十条就是几个小时白烧。
+    progress = explore.resume_progress(sid)
+    seen: set[str] = progress["seen"]
+    tag = progress["tag"]
+    kept_rules: list[tuple[float, str, dict]] = progress["kept_rules"]
+    searched = progress["searched"]
+    kept = progress["kept"]
     best = parent_score
+    if seen:
+        explore.update_session(
+            sid, searched=searched, kept=kept,
+            message=f"已从断点继续：之前搜过 {searched} 条、保留 {kept} 条",
+        )
+        _log(f"断点续跑：已搜 {searched} 条、保留 {kept} 条，最大版本号 v{tag}")
 
     while True:
         state = explore.read_session(sid)

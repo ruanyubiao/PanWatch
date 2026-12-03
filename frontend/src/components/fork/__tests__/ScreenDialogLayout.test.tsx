@@ -1,12 +1,13 @@
 /**
- * 条件选股弹窗的版式（用户 2026-12-02 第 1 条）。
+ * 条件选股弹窗的版式（用户 2026-12-02 第 1 条 / 2026-12-03 第 2 条）。
  *
- * 钉住四件事（都是「切了 tab 就变样」这类回归）：
- * - 弹窗高度固定（h-[680px] + flex-col），切 tab 不改窗口大小；
+ * 钉住五件事（都是「切了 tab 就变样」这类回归）：
+ * - 弹窗尺寸固定（h-[780px] / max-w-[1168px] + flex-col），切 tab 不改窗口大小；
  * - 三个 tab 的内容各自在内部滚动（min-h-0 flex-1 overflow-y-auto）；
  * - 「选择时间」「选择已有条件」「基础筛选」合并成**一个**框，且每行是「标题 → 控件 → 说明」
  *   同一行（标题是行内 span，不再是控件上面单独一行）；
- * - 条件组合那块自己有滚动区，条件多了不撑大弹窗。
+ * - 新建条件 tab 只有**一个**滚动条（条件树不再自己滚一层）；
+ * - 根条件组也有折叠箭头。
  */
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -59,7 +60,8 @@ describe('条件选股弹窗版式', () => {
     const user = userEvent.setup()
     renderDialog()
     const before = dialogRoot().className
-    expect(before).toContain('h-[680px]')
+    expect(before).toContain('h-[780px]')
+    expect(before).toContain('max-w-[1168px]')
     expect(before).toContain('flex-col')
 
     await user.click(screen.getByRole('tab', { name: '条件列表' }))
@@ -147,11 +149,37 @@ describe('条件选股弹窗版式', () => {
     expect(document.body.textContent).not.toContain('复制会带着内容另存为新条件')
   })
 
-  it('条件组合区域自己滚，不撑大弹窗', () => {
+  it('新建条件 tab 只有一个滚动条：外层滚，条件树自己不再滚', () => {
     renderDialog()
-    const scroll = document.querySelector('[data-fork-screen-rule-scroll]') as HTMLElement
-    expect(scroll).toBeTruthy()
-    expect(scroll.className).toContain('overflow-y-auto')
-    expect(scroll.className).toContain('max-h-')
+    const panel = document.querySelector('[role="tabpanel"][data-state="active"]') as HTMLElement
+    const outer = panel.querySelector('[data-fork-screen-build-scroll]') as HTMLElement
+    expect(outer).toBeTruthy()
+    expect(outer.className).toContain('overflow-y-auto')
+    // 条件树那层只是普通内容：再有 overflow 就是第二层滚动条（用户 2026-12-03 第 2 条）
+    const tree = panel.querySelector('[data-fork-screen-rule-scroll]') as HTMLElement
+    expect(tree.className).not.toContain('overflow-y-auto')
+    expect(tree.className).not.toContain('max-h-')
+    // 整个 build 面板里 overflow-y-auto 只出现一次
+    const scrollers = Array.from(panel.querySelectorAll('*')).filter((node) =>
+      (node as HTMLElement).className?.toString?.().includes('overflow-y-auto'),
+    )
+    expect(scrollers).toHaveLength(1)
+  })
+
+  it('根条件组也有折叠箭头，点一下能展开回来', async () => {
+    const user = userEvent.setup()
+    renderDialog()
+    const rootGroup = document.querySelector('[data-fork-screen-group]') as HTMLElement
+    const toggle = rootGroup.querySelector('[data-fork-screen-toggle]') as HTMLElement
+    expect(toggle).toBeTruthy()
+    // 默认是展开态
+    expect(rootGroup.textContent).not.toContain('已折叠')
+    await user.click(toggle)
+    // 折叠后留下可见的一行，箭头还在（用户 2026-12-03 第 1 条：不能点了就再也展不开）
+    expect(rootGroup.textContent).toContain('已折叠')
+    const toggleAgain = rootGroup.querySelector('[data-fork-screen-toggle]') as HTMLElement
+    expect(toggleAgain).toBeTruthy()
+    await user.click(toggleAgain)
+    expect(rootGroup.textContent).not.toContain('已折叠')
   })
 })

@@ -30,8 +30,11 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -71,6 +74,8 @@ CREATE TABLE IF NOT EXISTS {table} (
   current_rule JSON DEFAULT NULL,
   current_op VARCHAR(160) DEFAULT NULL,
   message VARCHAR(255) DEFAULT NULL,
+  worker_pid INT DEFAULT NULL,
+  resume_count INT NOT NULL DEFAULT 0,
   started_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   stopped_at DATETIME DEFAULT NULL,
@@ -103,8 +108,17 @@ CREATE TABLE IF NOT EXISTS {table} (
 
 _ready = False
 
-#: 「running 但这么久没更新」就当 worker 已经死了，自动收尾（见 ``_reap_stale_session``）。
-STALE_MINUTES = 20
+#: 服务重启 / 进程被杀之后的自动续跑次数上限。必须有限：一个每次起来就崩的候选
+#: 不能让机器无限重试（每条候选本身还要吃 800MB 内存）。
+MAX_RESUMES = 20
+
+#: 巡检间隔（秒）。一分钟一次足够：worker 载入面板都要 5 分钟，晚一分钟接上没有感觉。
+SUPERVISE_SECONDS = 60
+
+#: 起 worker 的互斥锁：巡检线程与 HTTP 请求可能同时判定「该续跑」，
+#: 没有锁就会起两个 worker，两个进程抢同一份内存、写同一批行。
+_SPAWN_LOCK = threading.Lock()
+_START_LOCK = threading.Lock()
 
 
 class ExploreError(Exception):
@@ -129,6 +143,11 @@ def ensure_schema() -> None:
         _ensure_columns(cur, SESSION_TABLE, {
             "current_rule": "JSON DEFAULT NULL",
             "current_op": "VARCHAR(160) DEFAULT NULL",
+            # worker 身份与续跑次数（2026-12-03 第 3 条：服务重启要接着上一次继续跑）。
+            # worker_pid 用来判断「标着 running 的会话到底还有没有进程在干活」；
+            # resume_count 给自动续跑封顶，避免一个必然失败的会话无限重试。
+            "worker_pid": "INT DEFAULT NULL",
+            "resume_count": "INT NOT NULL DEFAULT 0",
         })
     _ready = True
 
@@ -186,7 +205,9 @@ def running_session() -> Optional[dict[str, Any]]:
 def start(*, base_name: Optional[str], start_date: str, end_date: str) -> dict[str, Any]:
     """开一条搜索会话。已经在跑就报错（总共只有一条任务）。"""
     ensure_schema()
-    _reap_stale_session()
+    # 先救一次：进程可能刚被重启过，会话还挂着 running 但没有 worker。
+    # 直接判死会让用户「重启后搜索就没了」（用户 2026-12-03 第 3 条）。
+    supervise()
     current = running_session()
     if current:
         raise ExploreError(f"已经有一条搜索在跑（id={current['id']}），先停止它")
@@ -222,14 +243,12 @@ def stop() -> dict[str, Any]:
 def status() -> dict[str, Any]:
     """最近一条会话 + 是否在跑。没有会话时 ``id`` 为 ``None``。
 
-    先做一次**僵尸会话收尾**：``status='running'`` 但 ``updated_at`` 已经很久没动，
-    说明 worker 进程不在了（被 kill、机器重启、发布时清目录都算）。不收尾的话页面
-    会永远显示「搜索中」，而 ``start()`` 又因为「已有一条在跑」拒绝新搜索 —— 用户
-    看到的是一台卡死的机器。20 分钟是「载入面板 5 分钟 + 一条候选 6~8 分钟」的
-    两倍余量。
+    先做一次**续跑检查**：``status='running'`` 但 worker 进程不在了（服务重启、
+    发布清目录、被 OOM 杀掉），就把它重新拉起来接着跑（用户 2026-12-03 第 3 条）。
+    页面每 15 秒轮询一次这个接口，等于自带一个免费的看门狗。
     """
     ensure_schema()
-    _reap_stale_session()
+    supervise()
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(f"select * from {SESSION_TABLE} order by id desc limit 1")
         row = cur.fetchone()
@@ -408,25 +427,200 @@ def save_as_preset(log_id: int) -> dict[str, Any]:
 # ------------------------------------------------------------------ worker 记账
 
 
-def _reap_stale_session() -> None:
-    """把「标着 running、其实 worker 早就不在了」的会话收尾成 stopped。
+# ------------------------------------------------------------------ 断点续跑
 
-    判据只看 ``updated_at``：worker 每算完一条都会写一次，跑着的时候不会沉默 20 分钟。
-    真要有候选跑了超过 20 分钟（极端行情 + 超大池子），最坏结果也只是「多收尾一次」，
-    用户重开搜索即可 —— 比永久卡死强。
+
+def canon(rule: Any) -> str:
+    """规则的规范形：剥掉节点 id、键排序。用来判断「这条是不是已经搜过」。
+
+    worker 与 :func:`resume_progress` 必须用同一份实现，否则续跑后会把已经算过的
+    候选重算一遍（一条 6~8 分钟，白白烧几小时）。
     """
-    cutoff = _now() - dt.timedelta(minutes=STALE_MINUTES)
+
+    def strip(node: Any) -> Any:
+        if isinstance(node, dict):
+            return {key: strip(value) for key, value in node.items() if key != "id"}
+        if isinstance(node, list):
+            return [strip(item) for item in node]
+        return node
+
+    return json.dumps(strip(rule), sort_keys=True, ensure_ascii=False)
+
+
+def _pid_alive(pid: Any) -> bool:
+    """进程还在不在。僵尸进程（Z）算不在 —— 它不可能再干活。"""
+    if not pid:
+        return False
     try:
-        with _connect() as conn, conn.cursor() as cur:
-            cur.execute(
-                f"update {SESSION_TABLE} set status = 'stopped', stopped_at = %s,"
-                " message = %s where status = 'running' and updated_at < %s",
-                (_now(), f"worker 已不在（{STALE_MINUTES} 分钟没有更新），自动收尾", cutoff),
+        number = int(pid)
+    except (TypeError, ValueError):
+        return False
+    try:
+        os.kill(number, 0)
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{number}/stat", encoding="ascii") as handle:
+            state = handle.read().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        return True
+    return state != "Z"
+
+
+def resume_progress(session_id: int) -> dict[str, Any]:
+    """从 ``screen_explore_log`` 重建 worker 的进度：已搜过哪些、搜了多少条。
+
+    返回 ``seen``（规范形集合）、``tag``（名字里最大的版本号）、``searched``、
+    ``kept``、``kept_rules``（(分数, 名字, 规则)）。
+    """
+    ensure_schema()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"select name, rule, kept, score from {LOG_TABLE} where session_id = %s order by id",
+            (session_id,),
+        )
+        rows = [dict(row) for row in (cur.fetchall() or [])]
+    seen: set[str] = set()
+    kept_rules: list[tuple[float, str, dict]] = []
+    tag = 0
+    kept = 0
+    for row in rows:
+        rule = _json(row.get("rule"))
+        if isinstance(rule, dict):
+            seen.add(canon(rule))
+        match = re.search(r"-v(\d+)$", str(row.get("name") or ""))
+        if match:
+            tag = max(tag, int(match.group(1)))
+        if row.get("kept"):
+            kept += 1
+            if isinstance(rule, dict):
+                kept_rules.append((float(row.get("score") or 0), str(row.get("name") or ""), rule))
+    return {
+        "seen": seen,
+        "tag": tag,
+        "searched": len(rows),
+        "kept": kept,
+        "kept_rules": kept_rules,
+    }
+
+
+def _bump_resume(session_id: int, count: int) -> None:
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"update {SESSION_TABLE} set resume_count = %s, updated_at = %s where id = %s",
+            (count, _now(), session_id),
+        )
+
+
+def supervise() -> Optional[dict[str, Any]]:
+    """让「标着 running 的会话」真的有一个进程在跑；没有就拉起来。
+
+    运行时机：服务启动（:func:`ensure_started`）、后台线程每 60 秒一次、
+    ``GET /status`` 与 ``POST /start`` 之前各一次。所以发布重启、机器重启、
+    worker 被 OOM 杀掉之后，搜索都会自己接上，而不是停在那儿等人点。
+
+    封顶 ``MAX_RESUMES`` 次：真的每次起来就崩的候选不能让机器无限重试。
+    """
+    session = running_session()
+    if not session:
+        return None
+    if _pid_alive(session.get("worker_pid")):
+        return session
+
+    resumes = int(session.get("resume_count") or 0)
+    if resumes >= MAX_RESUMES:
+        finish(
+            int(session["id"]),
+            f"意外中断 {resumes} 次（服务重启 / 进程被杀），已停止；可重新开始搜索",
+            status="failed",
+        )
+        logger.warning("条件探索：会话 %s 续跑次数用尽，停止", session["id"])
+        return None
+
+    with _SPAWN_LOCK:
+        # 拿到锁再确认一次：巡检线程和 HTTP 请求可能同时进来，不能起两个 worker
+        again = running_session()
+        if not again or _pid_alive(again.get("worker_pid")):
+            return again
+        try:
+            _bump_resume(int(again["id"]), resumes + 1)
+            _spawn_worker(int(again["id"]))
+            update_session(
+                int(again["id"]),
+                message=f"服务重启，已从断点继续（第 {resumes + 1} 次续跑）",
             )
-            if cur.rowcount:
-                logger.warning("条件探索：收尾了 %s 条僵尸会话", cur.rowcount)
-    except Exception:  # noqa: BLE001 - 收尾失败不该让「看状态」也失败
-        logger.exception("条件探索：收尾僵尸会话失败")
+        except Exception:  # noqa: BLE001 - 拉起失败不该让看状态 500
+            logger.exception("条件探索：续跑 worker 失败")
+        return again
+
+
+def resume(session_id: Optional[int] = None) -> dict[str, Any]:
+    """把一条被中断的会话接着跑（用户 2026-12-03 第 3 条）。
+
+    「被中断」= 服务重启 / worker 被杀 / 机器重启。「服务重启自动续跑」由
+    :func:`supervise` 负责；这里是**手动**入口：上次那条已经被旧机制判死
+    （status 已经是 stopped/failed）时，用户可以点「继续上一次搜索」把它接上，
+    而不是从 0 开始重搜。
+
+    断点来自 ``screen_explore_log``：已经算过多少条、留下哪些，都不会重算。
+    """
+    ensure_schema()
+    current = running_session()
+    if current:
+        raise ExploreError(f"已经有一条搜索在跑（id={current['id']}），先停止它")
+    with _connect() as conn, conn.cursor() as cur:
+        if session_id:
+            cur.execute(f"select * from {SESSION_TABLE} where id = %s", (session_id,))
+        else:
+            cur.execute(
+                f"select * from {SESSION_TABLE} where searched > 0 order by id desc limit 1"
+            )
+        row = cur.fetchone()
+    if not row:
+        raise ExploreError("没有可继续的搜索：先开始一次搜索")
+    if row["status"] not in ("stopped", "failed", "running"):
+        raise ExploreError(f"会话状态是 {row['status']}，不能继续")
+    target = int(row["id"])
+    now = _now()
+    with _connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"update {SESSION_TABLE} set status = 'running', stopped_at = NULL,"
+            " updated_at = %s, message = %s where id = %s",
+            (now, "继续上一次搜索，从断点接着算", target),
+        )
+    _spawn_worker(target)
+    return {
+        "id": target,
+        "status": "running",
+        "searched": int(row.get("searched") or 0),
+        "kept": int(row.get("kept") or 0),
+    }
+
+
+def _supervise_loop() -> None:
+    while True:
+        time.sleep(SUPERVISE_SECONDS)
+        try:
+            supervise()
+        except Exception:  # noqa: BLE001 - 巡检线程绝不能死
+            logger.exception("条件探索：巡检失败")
+
+
+_started = False
+
+
+def ensure_started() -> None:
+    """随服务启动注册：立刻接上一次没跑完的搜索，然后每分钟巡检一次。"""
+    global _started
+    with _START_LOCK:
+        if _started:
+            return
+        _started = True
+    try:
+        supervise()
+    except Exception:  # noqa: BLE001 - 启动阶段数据库可能还没就绪
+        logger.exception("条件探索：启动时续跑检查失败")
+    threading.Thread(target=_supervise_loop, name="explore-supervisor", daemon=True).start()
 
 
 def read_session(session_id: int) -> Optional[dict[str, Any]]:
@@ -441,7 +635,7 @@ def update_session(session_id: int, **fields: Any) -> None:
     """worker 更新进度。只允许白名单字段，避免拼出奇怪的 SQL。"""
     allowed = {
         "status", "searched", "kept", "current_name", "current_score", "current_rule",
-        "current_op", "message", "stopped_at",
+        "current_op", "message", "stopped_at", "worker_pid",
     }
     picked = {key: value for key, value in fields.items() if key in allowed}
     if not picked:
@@ -578,8 +772,14 @@ def _spawn_worker(session_id: int) -> None:
     # 内存看门狗的退出路径要知道自己在哪条会话里，才能把 failed + 原因写回去
     env["EXPLORE_SESSION_ID"] = str(session_id)
     with open(log_path, "ab") as handle:
-        subprocess.Popen(  # noqa: S603 - 固定脚本路径 + 固定参数
+        child = subprocess.Popen(  # noqa: S603 - 固定脚本路径 + 固定参数
             [sys.executable, str(script), "--session", str(session_id)],
             stdout=handle, stderr=subprocess.STDOUT, env=env,
             start_new_session=True, close_fds=True,
         )
+    # 记下 pid：巡检靠它判断「这条 running 的会话还有没有进程在干活」。
+    # 记不上也不致命 —— worker 启动时自己还会再写一次。
+    try:
+        update_session(session_id, worker_pid=child.pid)
+    except Exception:  # noqa: BLE001
+        logger.exception("条件探索：记录 worker pid 失败")

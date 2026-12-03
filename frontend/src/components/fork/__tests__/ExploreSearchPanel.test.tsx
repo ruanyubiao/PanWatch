@@ -20,6 +20,7 @@ const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 1
 const getStatus = vi.fn()
 const startExplore = vi.fn()
 const stopExplore = vi.fn()
+const resumeExplore = vi.fn()
 const listPresets = vi.fn()
 
 vi.mock('@/lib/explore-api', async () => {
@@ -29,6 +30,7 @@ vi.mock('@/lib/explore-api', async () => {
     getExploreStatus: (...args: unknown[]) => getStatus(...args),
     startExplore: (...args: unknown[]) => startExplore(...args),
     stopExplore: (...args: unknown[]) => stopExplore(...args),
+    resumeExplore: (...args: unknown[]) => resumeExplore(...args),
   }
 })
 
@@ -64,7 +66,8 @@ const runningStatus = {
 beforeEach(() => {
   getStatus.mockReset().mockResolvedValue(idleStatus)
   startExplore.mockReset().mockResolvedValue({ id: 2, status: 'running' })
-  stopExplore.mockReset().mockResolvedValue({ id: 2, status: 'stopped' })
+  stopExplore.mockReset().mockResolvedValue({ id: 2, status: "stopped" })
+  resumeExplore.mockReset().mockResolvedValue({ id: 1, status: "running" })
   listPresets.mockReset().mockResolvedValue([
     { name: 'p11030829', saved_at: null, request: {}, score: 201.7 },
   ])
@@ -179,5 +182,33 @@ describe('条件搜索面板', () => {
       start_date: '2000-01-01',
       end_date: null,
     })
+  })
+
+  it('空闲且上一次搜过东西时，出现「继续上次」并调 resume（用户 2026-12-03 第 3 条）', async () => {
+    const user = userEvent.setup()
+    await renderPanel()
+    const button = await screen.findByText(T.resume(idleStatus.searched))
+    await user.click(button)
+    await waitForReady(() => expect(resumeExplore).toHaveBeenCalledTimes(1))
+    // 带上会话 id：不新建会话，从断点接着算
+    expect(resumeExplore.mock.calls[0][0]).toBe(idleStatus.id)
+  })
+
+  it('没搜过东西（searched=0）时不显示「继续上次」', async () => {
+    getStatus.mockResolvedValue({ ...idleStatus, searched: 0 })
+    await renderPanel()
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-state="1"]')).toBeTruthy())
+    expect(screen.queryByText(T.resume(0))).toBeNull()
+  })
+
+  it('进度那行显示 worker 写的话（「服务重启，已从断点继续」）', async () => {
+    getStatus.mockResolvedValue({
+      ...runningStatus,
+      message: '服务重启，已从断点继续（第 2 次续跑）',
+    })
+    await renderPanel()
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-progress="1"]')).toBeTruthy())
+    const row = document.querySelector('[data-fork-explore-progress="1"]') as HTMLElement
+    expect(row.textContent).toContain('服务重启，已从断点继续')
   })
 })

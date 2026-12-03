@@ -602,10 +602,10 @@ describe('条件选股弹窗', () => {
     expect(form.querySelectorAll('[data-fork-screen-stepper]')).toHaveLength(2)
   })
 
-  it('L5 弹窗宽 968px；「+ 条件 / + 条件组」只有一个加号', async () => {
+  it('L5 弹窗宽 1168px（2026-12-03 加宽 200px）；「+ 条件 / + 条件组」只有一个加号', async () => {
     renderDialog()
     await gotoBuild()
-    expect(document.querySelector('[data-fork-screen-dialog]')!.className).toContain('max-w-[968px]')
+    expect(document.querySelector('[data-fork-screen-dialog]')!.className).toContain('max-w-[1168px]')
 
     const addCondition = screen.getByRole('button', { name: '+ 条件' })
     // 文案自带「+」，图标已去掉：文本里只有一个加号，也没有 svg

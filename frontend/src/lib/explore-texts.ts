@@ -59,6 +59,10 @@ export const EXPLORE_TEXTS_ZH = {
   startedAt: '开始时间',
   computing: '正在计算',
   preview: '条件预览',
+  // worker 自己写的一句话（「服务重启，已从断点继续（第 2 次续跑）」「面板就绪，评分日 …」）。
+  // 用户 2026-12-03 第 3 条要「重启后接着跑」，光看数字变化看不出是续跑还是重来，
+  // 所以把这句话直接显示出来。
+  progress: '进度',
   idle: '现在没有在跑搜索。',
   loadingPanel: '正在载入行情面板（约 3~5 分钟），载入完就开始算第一条。',
   noCurrent: '正在准备下一条候选…',
@@ -97,6 +101,10 @@ export const EXPLORE_TEXTS_ZH = {
   loadFailed: (message: string) => `读取失败：${message}`,
   startFailed: (message: string) => `启动失败：${message}`,
   stopFailed: (message: string) => `停止失败：${message}`,
+  // 「继续上一次搜索」：服务重启 / 进程被杀之后，从断点接着算（用户 2026-12-03 第 3 条）。
+  resume: (searched: number) => `继续上次（已搜 ${searched} 条）`,
+  resumeHint: '接着上一次的断点继续算，已经算过的候选不会重算',
+  resumeFailed: (message: string) => `继续失败：${message}`,
   stateRunning: '搜索中',
   stateIdle: '空闲',
 }
