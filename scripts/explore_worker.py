@@ -176,6 +176,25 @@ def main() -> int:
 
     explore.update_session(sid, message=f"正在载入行情面板（{start} ~ {end}）")
 
+    # 断点续跑的进度先读出来（一条很便宜的查询）：这样「载入面板」这句里就能带上
+    # 「之前搜过多少条」，页面上一眼能看出是接着跑而不是从 0 重来。
+    # 用户 2026-12-03 第 3 条要的就是这个可见性。
+    progress = explore.resume_progress(sid)
+    if progress["seen"]:
+        explore.update_session(
+            sid,
+            searched=progress["searched"],
+            kept=progress["kept"],
+            message=(
+                f"正在载入行情面板（{start} ~ {end}）；已从断点继续："
+                f"之前搜过 {progress['searched']} 条、保留 {progress['kept']} 条"
+            ),
+        )
+        _log(
+            f"断点续跑：已搜 {progress['searched']} 条、保留 {progress['kept']} 条，"
+            f"最大版本号 v{progress['tag']}"
+        )
+
     # ---- 载入面板（一次，之后每轮只是重跑条件）
     conn = fork_market._connect()  # noqa: SLF001 - 只读行情库
     clipped = False
@@ -213,10 +232,9 @@ def main() -> int:
     _log(f"评分日 {len(days)}（可用 {len(usable)}，every={every}，clipped={clipped}）")
 
     rng = random.Random()
-    # 断点续跑：从 screen_explore_log 重建「已经搜过哪些 / 已保留哪些 / 名字用到第几号」。
+    # 断点续跑：进度在上面载入面板前就查过了（progress），这里直接接上 ——
     # 服务重启后 worker 会重新载入面板（本来就要 5 分钟），但不会把已经算过的候选再算
-    # 一遍 —— 一条 6~8 分钟，重算几十条就是几个小时白烧。
-    progress = explore.resume_progress(sid)
+    # 一遍：一条 6~8 分钟，重算几十条就是几个小时白烧。
     seen: set[str] = progress["seen"]
     tag = progress["tag"]
     kept_rules: list[tuple[float, str, dict]] = progress["kept_rules"]
@@ -224,11 +242,7 @@ def main() -> int:
     kept = progress["kept"]
     best = parent_score
     if seen:
-        explore.update_session(
-            sid, searched=searched, kept=kept,
-            message=f"已从断点继续：之前搜过 {searched} 条、保留 {kept} 条",
-        )
-        _log(f"断点续跑：已搜 {searched} 条、保留 {kept} 条，最大版本号 v{tag}")
+        _log(f"从 v{tag + 1} 开始编号，已搜 {searched} 条不重算")
 
     while True:
         state = explore.read_session(sid)
