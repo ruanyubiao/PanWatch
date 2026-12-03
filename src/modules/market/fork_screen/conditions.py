@@ -1619,23 +1619,82 @@ class LookbackParams(_Strict):
 
 
 class BoxParams(_Strict):
-    """箱体（矩形）结构判定。参数全部可调，默认值来自 2026-12-03 的历史命中率校准。
+    """箱体横盘 → 突破 → 回踩确认，**整条链路一个条件**（用户 2026-12-03 定稿）。
 
-    窗口 ``[n 根 .. 倒数第 f 日]``（``f=0`` 表示含今天）；上沿取最高价 95 分位、
-    下沿取最低价 5 分位（用分位而不是极值，一根插针不会把箱体撑大）。
+    语义：**今天是「箱体突破后回踩确认日」才命中**（买入点 = 次日开盘）。不是
+    「今天处在一个箱体里」—— 那是这条条件的前半段，单独看它没有交易含义。
 
-    默认组合（容差 15% 箱高 + 插针 0.5%）在同一段历史上平均每天 30 只；
-    收紧前是容差 20% + 插针 1% 的 129 只/日 —— 插针这一项是最强限制，
-    单独放回 1% 就回到 111 只/日。
+    判定顺序（任何一步不过就算没命中，够快，不回溯解释）：
+
+    1. 市值分档（A3）：<中盘上限 = 中小盘档，<大盘上限 = 大盘档，≥上限不做。
+    2. 找突破日：最近 ``retest_days`` 个交易日内，收盘 > 箱体上沿 ``brk_pct``、
+       当日涨幅 ≥ ``brk_chg_pct``、当日成交额 ≥ 箱体日均 ``brk_amt_x`` 倍
+       （超过 ``brk_amt_cap_x`` 倍视为一次性出货，判不成立；填 0 关掉这条）。
+    3. 箱体（B）：突破日**之前** ``box_days`` 根日线构成矩形 —— 振幅
+       ``amp_min``～``amp_max``、首尾净位移 ≤ ``max_disp``、日均成交额 ≥
+       ``amt_min_wan`` 万元且 ≥ 前置 ``pre_amt_days`` 日均的 ``amt_vs_pre_pct``。
+    4. 前置下跌（A1）：箱体之前 ``pre_days`` 根里出现过的最高收盘，要高出箱体
+       上沿 ``pre_drop_pct`` —— 保证箱体「远离套牢区」，不是一路贴着天花板横。
+    5. 回踩（D）：突破后最低价第一次回到上沿 ``retest_tol_pct`` 以内那天必须是
+       **今天**，且当天收阳；从突破日到今天收盘从不跌破上沿 ``retest_hold_pct``。
+
+    ``require_retest=False`` 时退化成「突破当天就命中」，只用于调试比对，默认关。
+
+    形状部分的额外护栏（触碰 / 摆动点 / 中段 / 斜率 / 插针）沿用 2026-12-03 的
+    命中率校准值；它们的作用是挡掉「单边通道伪装成矩形」，与上面的 A/B/C/D 是
+    叠加关系，不是替代。
     """
 
-    #: 箱体窗口（交易日）
-    n: int = 60
-    #: 终点偏移：0 = 含今天，1 = 到昨天为止
-    f: int = 0
-    #: 振幅下限 / 上限（%）。低于下限是没成交的死票，不是吸筹箱体
-    amp_min: float = 3.0
+    # ---- 市值分档与长度（A1/A2/A3）
+    #: 中盘上限（亿元）：低于它是中小盘档
+    cap_mid_yi: float = 150.0
+    #: 大盘上限（亿元）：高于它就不做（超大盘）
+    cap_large_yi: float = 300.0
+    #: 中小盘档的箱体长度（交易日）
+    box_days_small: int = 60
+    #: 大盘档的箱体长度（交易日）
+    box_days_large: int = 120
+    #: 中小盘档的前置下跌回看（交易日）
+    pre_days_small: int = 120
+    #: 大盘档的前置下跌回看（交易日）
+    pre_days_large: int = 250
+    #: 前置最高收盘需高出箱体上沿多少（%）才算「跌下来过」
+    pre_drop_pct: float = 15.0
+
+    # ---- 箱体（B）
+    #: 振幅下限 / 上限（%）
+    amp_min: float = 5.0
     amp_max: float = 35.0
+    #: 首尾收盘净位移上限（%）
+    max_disp: float = 20.0
+    #: 箱体日均成交额下限（万元）
+    amt_min_wan: float = 3000.0
+    #: 箱体日均成交额 / 前置 ``pre_amt_days`` 日均（%），下限
+    amt_vs_pre_pct: float = 50.0
+    #: 计算「前置日均」的窗口（交易日）
+    pre_amt_days: int = 60
+
+    # ---- 突破（C）
+    #: 收盘高出上沿（%）
+    brk_pct: float = 2.0
+    #: 突破日涨幅下限（%）
+    brk_chg_pct: float = 2.5
+    #: 突破日成交额 / 箱体日均，下限（倍）
+    brk_amt_x: float = 1.8
+    #: 突破日成交额 / 箱体日均，上限（倍）；0 = 不设上限
+    brk_amt_cap_x: float = 6.0
+
+    # ---- 回踩（D）
+    #: 突破后多少个交易日内回踩
+    retest_days: int = 15
+    #: 最低价进入上沿多少（%）以内算回踩到位
+    retest_tol_pct: float = 5.0
+    #: 回踩全程收盘不得跌破上沿多少（%）
+    retest_hold_pct: float = 2.0
+    #: False = 不要回踩，突破当天即命中（只用于调试）
+    require_retest: bool = True
+
+    # ---- 形状护栏（2026-12-03 命中率校准值）
     #: 触碰 / 摆动点的容差（占箱体高度的百分比）
     tol_zone: float = 15.0
     #: 摆动点左右各看几根
@@ -1644,14 +1703,10 @@ class BoxParams(_Strict):
     min_touch: int = 2
     #: 中段（去掉上下各 20%）收盘占比下限（%）
     mid_ratio: float = 50.0
-    #: 首尾收盘净位移上限（%）
-    max_disp: float = 20.0
     #: 回归斜率上限（窗口涨幅口径，%）
     max_slope: float = 10.0
     #: 越界插针容差（%）：窗口内最高价不得超过上沿这么多，0 = 关闭
     spike_pct: float = 0.5
-    #: strict = 另要求摆动点确认；base = 只看触碰与形状
-    mode: Literal["strict", "base"] = "strict"
 
 
 class MaCrossParams(_Strict):
@@ -1712,116 +1767,250 @@ def _quantile(values: list[float], q: float) -> float:
     return ordered[lo] * (1 - weight) + ordered[hi] * weight
 
 
-def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
-    """箱体（矩形）结构判定，见 :class:`BoxParams` 的字段说明。
+def _box_shape(
+    highs: list[float],
+    lows: list[float],
+    closes: list[float],
+    params: BoxParams,
+) -> tuple[float, float] | None:
+    """窗口是不是一个矩形：是就返回 (上沿, 下沿)，否则 ``None``。
 
-    用**后复权**的最高价 / 最低价，与 ``c_adj`` 同一口径；停牌日（``high`` 为 NaN）
-    直接剔除，剔除后不足窗口 80% 判数据不足。
-
-    为什么上/下沿用分位而不是极值：一根插针能把 20 日箱体撑成 40%，之后所有
-    「触碰」判定都会失真。分位把那一根挡在外面，再用 ``spike_pct`` 单独约束
-    「不允许有越过上沿太多的插针」。
+    上/下沿取最高价 95 分位、最低价 5 分位：一根插针能把 20 日箱体撑成 40%，
+    之后所有「触碰」判定都会失真。分位把那一根挡在外面，再用 ``spike_pct``
+    单独约束「不允许有越过上沿太多的插针」。
     """
-    extras = series.extras
-    if extras is None or extras.high is None or extras.low is None:
-        ctx.insufficient = True
-        return False
-    n = int(params.n)
-    end = len(series.bars) - 1 - int(params.f)
-    start = end - n + 1
-    if end < 0 or start < 0:
-        ctx.insufficient = True
-        return False
-
-    highs: list[float] = []
-    lows: list[float] = []
-    closes: list[float] = []
-    for i in range(start, end + 1):
-        high = extras.high[i]
-        low = extras.low[i]
-        if not (high == high and low == low) or high <= 0 or low <= 0:
-            continue
-        highs.append(high)
-        lows.append(low)
-        closes.append(series.bars[i].c_adj)
     m = len(highs)
-    if m < n * 0.8:
-        ctx.insufficient = True
-        return False
-
+    if m < 20:
+        return None
     upper = _quantile(highs, 0.95)
     lower = _quantile(lows, 0.05)
     height = upper - lower
     if height <= 0 or lower <= 0:
-        return False
+        return None
 
     rate = height / lower * 100.0
     if rate < float(params.amp_min) or rate > float(params.amp_max):
-        return False
+        return None
 
     mean_close = sum(closes) / m
     if mean_close <= 0:
-        return False
+        return None
     zone = height * float(params.tol_zone) / 100.0
 
     # 触碰：上沿 / 下沿各至少 min_touch 次，且最早与最晚一次相隔 >= 5 根
     up_touch = [i for i, high in enumerate(highs) if high >= upper - zone]
     lo_touch = [i for i, low in enumerate(lows) if low <= lower + zone]
     if len(up_touch) < int(params.min_touch) or len(lo_touch) < int(params.min_touch):
-        return False
+        return None
     if up_touch[-1] - up_touch[0] < 5 or lo_touch[-1] - lo_touch[0] < 5:
-        return False
+        return None
 
-    if params.mode == "strict":
-        k = int(params.swing)
-        if m <= 2 * k:
-            ctx.insufficient = True
-            return False
-        swing_high = 0
-        swing_low = 0
-        for i in range(k, m - k):
-            high = highs[i]
-            if high >= upper - zone and all(
-                high >= highs[i - j] and high >= highs[i + j] for j in range(1, k + 1)
-            ):
-                swing_high += 1
-            low = lows[i]
-            if low <= lower + zone and all(
-                low <= lows[i - j] and low <= lows[i + j] for j in range(1, k + 1)
-            ):
-                swing_low += 1
-        # 上下各要两个摆动点：只碰到不算，碰完还拐头才算一条被验证过的边
-        if swing_high < 2 or swing_low < 2:
-            return False
+    k = int(params.swing)
+    if m <= 2 * k:
+        return None
+    swing_high = 0
+    swing_low = 0
+    for i in range(k, m - k):
+        high = highs[i]
+        if high >= upper - zone and all(
+            high >= highs[i - j] and high >= highs[i + j] for j in range(1, k + 1)
+        ):
+            swing_high += 1
+        low = lows[i]
+        if low <= lower + zone and all(
+            low <= lows[i - j] and low <= lows[i + j] for j in range(1, k + 1)
+        ):
+            swing_low += 1
+    # 上下各要两个摆动点：只碰到不算，碰完还拐头才算一条被验证过的边
+    if swing_high < 2 or swing_low < 2:
+        return None
 
     # 净位移：必须是横盘，不能是缓慢阴跌或上升通道
     move = abs(closes[-1] - closes[0])
     if move / height > 0.5:
-        return False
+        return None
     if move / mean_close * 100.0 > float(params.max_disp):
-        return False
+        return None
     t_mean = (m - 1) / 2.0
     t_var = sum((i - t_mean) ** 2 for i in range(m))
     slope = sum((i - t_mean) * (c - mean_close) for i, c in enumerate(closes)) / t_var
     if abs(slope) * m / mean_close * 100.0 > float(params.max_slope):
-        return False
+        return None
 
     # 中段要有货：排除「贴下沿走一段 + 贴上沿走一段」的假矩形
     band_low = lower + 0.2 * height
     band_high = upper - 0.2 * height
     middle = sum(1 for c in closes if band_low <= c <= band_high)
     if middle / m * 100.0 < float(params.mid_ratio):
-        return False
+        return None
 
     # 单根异常：被一根大阳 / 大阴主宰的窗口不是箱体
     if sum(1 for i in range(m) if (highs[i] - lows[i]) / mean_close > 0.6 * height) > 1:
-        return False
+        return None
 
     # 越界插针
     spike = float(params.spike_pct)
     if spike > 0 and max(highs) > upper * (1 + spike / 100.0):
+        return None
+    return upper, lower
+
+
+def _valid(value: float) -> bool:
+    return value == value and value > 0
+
+
+def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
+    """箱体 → 突破 → 回踩确认（整条链路，见 :class:`BoxParams`）。
+
+    命中含义：**今天就是回踩确认日**，买入点在次日开盘。用**后复权**的最高 /
+    最低价（与 ``c_adj`` 同口径）；停牌日（``high`` 为 NaN）在箱体窗口里剔掉，
+    剔除后不足 80% 判数据不足。
+    """
+    extras = series.extras
+    if (
+        extras is None
+        or extras.high is None
+        or extras.low is None
+        or extras.amount is None
+        or extras.mcap is None
+    ):
+        ctx.insufficient = True
         return False
-    return True
+
+    bars = series.bars
+    last = len(bars) - 1
+    if last < 1:
+        ctx.insufficient = True
+        return False
+
+    mcap = extras.mcap[last]
+    if not _valid(mcap):
+        ctx.insufficient = True
+        return False
+    cap_large = float(params.cap_large_yi) * 1e8
+    if cap_large > 0 and mcap > cap_large:
+        # 超大盘不在 A3 的分档口径里（只给到「大盘 < 300 亿」），不做
+        return False
+    small = mcap < float(params.cap_mid_yi) * 1e8
+    box_days = int(params.box_days_small if small else params.box_days_large)
+    pre_days = int(params.pre_days_small if small else params.pre_days_large)
+    if box_days < 20 or pre_days < 0:
+        return False
+
+    # 「回踩日收阳」是最便宜的过滤，先做，避免为 5000 只票白算箱体
+    require_retest = bool(params.require_retest)
+    if require_retest and not (_r(bars[last].close) > _r(bars[last].open)):
+        return False
+
+    retest_days = max(0, int(params.retest_days))
+    brk_pct = float(params.brk_pct)
+    brk_chg = float(params.brk_chg_pct)
+    brk_x = float(params.brk_amt_x)
+    brk_cap_x = float(params.brk_amt_cap_x)
+    amt_min = float(params.amt_min_wan) * 1e4
+    amt_vs_pre = float(params.amt_vs_pre_pct)
+    pre_amt_days = max(1, int(params.pre_amt_days))
+    pre_drop = float(params.pre_drop_pct)
+    tol = float(params.retest_tol_pct)
+    hold = float(params.retest_hold_pct)
+
+    # 突破日从最近往回找；找到一条成立就命中
+    for off in range(1, retest_days + 1) if require_retest else (0,):
+        b = last - off
+        box_end = b - 1
+        box_start = box_end - box_days + 1
+        pre_start = box_start - pre_days
+        pre_amt_start = box_start - pre_amt_days
+        if box_start < 0 or pre_amt_start < 0:
+            ctx.insufficient = True
+            return False
+
+        # C5：突破当日涨幅（最便宜，先判）
+        change = _day_change_pct(series, b)
+        if change is None:
+            continue
+        if _r(change) < brk_chg:
+            continue
+
+        highs: list[float] = []
+        lows: list[float] = []
+        closes: list[float] = []
+        amounts: list[float] = []
+        for i in range(box_start, box_end + 1):
+            high = extras.high[i]
+            low = extras.low[i]
+            if not _valid(high) or not _valid(low):
+                continue
+            highs.append(high)
+            lows.append(low)
+            closes.append(bars[i].c_adj)
+            amounts.append(extras.amount[i])
+        if len(highs) < box_days * 0.8:
+            ctx.insufficient = True
+            return False
+
+        shape = _box_shape(highs, lows, closes, params)
+        if shape is None:
+            continue
+        upper, _lower = shape
+
+        # C4：收盘高出上沿（比的是**复权**收盘，与上沿同口径）
+        if not _r(bars[b].c_adj) > _r(upper * (1 + brk_pct / 100.0)):
+            continue
+
+        valid_amounts = [a for a in amounts if _valid(a)]
+        if not valid_amounts:
+            continue
+        box_amt = sum(valid_amounts) / len(valid_amounts)
+        if box_amt < amt_min:
+            continue
+
+        # B3：吸筹而不是出货 —— 不低于前置日均的 amt_vs_pre_pct
+        pre_amounts = [
+            extras.amount[i] for i in range(pre_amt_start, box_start) if _valid(extras.amount[i])
+        ]
+        if pre_amounts:
+            pre_avg = sum(pre_amounts) / len(pre_amounts)
+            if pre_avg > 0 and box_amt < pre_avg * amt_vs_pre / 100.0:
+                continue
+
+        # A1：箱体之前要有过下跌（最高收盘高出上沿 pre_drop_pct）
+        pre_high = 0.0
+        for i in range(pre_start, box_start):
+            if bars[i].c_adj > pre_high:
+                pre_high = bars[i].c_adj
+        if pre_drop > 0 and pre_high < upper * (1 + pre_drop / 100.0):
+            continue
+
+        # C6：突破量能倍数（过高视为一次性出货）
+        amount_b = extras.amount[b]
+        if not _valid(amount_b):
+            continue
+        ratio = amount_b / box_amt
+        if _r(ratio) < brk_x:
+            continue
+        if brk_cap_x > 0 and _r(ratio) > brk_cap_x:
+            continue
+
+        if not require_retest:
+            return True
+
+        # D：突破后第一次回踩必须落在今天，且全程不破位（同样比复权收盘）
+        floor = upper * (1 - hold / 100.0)
+        touch_limit = upper * (1 + tol / 100.0)
+        first_touch = None
+        for t in range(b + 1, last + 1):
+            if _r(bars[t].c_adj) < _r(floor):
+                first_touch = -1
+                break
+            low_t = extras.low[t]
+            if _valid(low_t) and _r(low_t) <= _r(touch_limit):
+                first_touch = t
+                break
+        if first_touch != last:
+            continue
+        return True
+    return False
 
 
 def new_high(series: StockSeries, params: LookbackParams, ctx: EvalContext) -> bool:
@@ -1926,20 +2115,49 @@ def consecutive_shrinking(series: StockSeries, params: Any, ctx: EvalContext) ->
 
 
 def _validate_box(params: BoxParams, trading_days: int) -> list[str]:
-    """箱体参数校验。
+    """箱体-突破-回踩参数校验。
 
-    窗口上限固定 250，**不跟** ``trading_days``（统计窗口）走：``box`` 的
-    ``required_bars`` 会自己把取数根数顶到 n+f+1（见
-    ``evaluator.required_bars_of_group``），所以「统计窗口 30 天 + 箱体 60 天」
-    是合法组合，不该被 W 卡住。
+    窗口上限固定，**不跟** ``trading_days``（统计窗口）走：``box`` 的
+    ``required_bars`` 会自己把取数根数顶到「前置下跌 + 箱体 + 回踩」，所以
+    「统计窗口 30 天 + 箱体 60 天」是合法组合，不该被 W 卡住。
     """
     errors: list[str] = []
-    if not 20 <= int(params.n) <= 250:
-        errors.append("箱体窗口需为 20 至 250 个交易日")
-    if not 0 <= int(params.f) <= 60:
-        errors.append("终点偏移需为 0 至 60")
+    if not 1 <= float(params.cap_mid_yi) < float(params.cap_large_yi) <= 20000:
+        errors.append("市值分档需满足「中盘上限 < 大盘上限」，且在 1–20000 亿之间")
+    if not 20 <= int(params.box_days_small) <= 250:
+        errors.append("中小盘箱体长度需为 20 至 250 个交易日")
+    if not 20 <= int(params.box_days_large) <= 400:
+        errors.append("大盘箱体长度需为 20 至 400 个交易日")
+    if not 0 <= int(params.pre_days_small) <= 500:
+        errors.append("中小盘前置下跌回看需为 0 至 500 个交易日")
+    if not 0 <= int(params.pre_days_large) <= 500:
+        errors.append("大盘前置下跌回看需为 0 至 500 个交易日")
+    if not 0 <= float(params.pre_drop_pct) <= 90:
+        errors.append("前置下跌幅度需为 0% 至 90%")
     if not 0.5 <= float(params.amp_min) < float(params.amp_max) <= 100:
         errors.append("振幅下限需小于上限，且都在 0.5% 至 100% 之间")
+    if not 1 <= float(params.max_disp) <= 100:
+        errors.append("净位移上限需为 1% 至 100%")
+    if not 0 <= float(params.amt_min_wan) <= 10_000_000:
+        errors.append("箱体日均成交额需为 0 至 1000 亿元")
+    if not 1 <= int(params.pre_amt_days) <= 250:
+        errors.append("前置日均窗口需为 1 至 250 个交易日")
+    if not 0 <= float(params.amt_vs_pre_pct) <= 1000:
+        errors.append("箱体日均 / 前置日均需为 0% 至 1000%")
+    if not 0 <= float(params.brk_pct) <= 50:
+        errors.append("突破幅度需为 0% 至 50%")
+    if not 0 <= float(params.brk_chg_pct) <= 30:
+        errors.append("突破日涨幅需为 0% 至 30%")
+    if not 0.1 <= float(params.brk_amt_x) <= 50:
+        errors.append("突破量能倍数需为 0.1 至 50 倍")
+    if not 0 <= float(params.brk_amt_cap_x) <= 100:
+        errors.append("突破量能上限需为 0 至 100 倍（0 = 不设上限）")
+    if not 1 <= int(params.retest_days) <= 60:
+        errors.append("回踩窗口需为 1 至 60 个交易日")
+    if not 1 <= float(params.retest_tol_pct) <= 30:
+        errors.append("回踩容差需为 1% 至 30%")
+    if not 0 <= float(params.retest_hold_pct) <= 30:
+        errors.append("回踩不破位幅度需为 0% 至 30%")
     if not 1 <= float(params.tol_zone) <= 50:
         errors.append("触碰容差需为箱体高度的 1% 至 50%")
     if not 1 <= int(params.swing) <= 10:
@@ -1948,8 +2166,6 @@ def _validate_box(params: BoxParams, trading_days: int) -> list[str]:
         errors.append("最少触碰次数需为 1 至 5")
     if not 0 <= float(params.mid_ratio) <= 100:
         errors.append("中段占比需为 0% 至 100%")
-    if not 1 <= float(params.max_disp) <= 100:
-        errors.append("净位移上限需为 1% 至 100%")
     if not 0 <= float(params.max_slope) <= 100:
         errors.append("斜率上限需为 0% 至 100%")
     if not 0 <= float(params.spike_pct) <= 20:
@@ -2020,10 +2236,17 @@ CONDITIONS.update(
         "box": ConditionSpec(
             name="box",
             params_model=BoxParams,
-            required_bars=lambda p, w: int(p.n) + int(p.f) + 1,
+            # 前置下跌 + 箱体 + 回踩窗口 + 突破日偏移，全用**最大档**算：
+            # 中小盘档用不到这么多，但少取一根就会让大盘档静默判 false
+            required_bars=lambda p, w: (
+                max(int(p.pre_days_small), int(p.pre_days_large))
+                + max(int(p.box_days_small), int(p.box_days_large))
+                + int(p.retest_days)
+                + 2
+            ),
             validate=_validate_box,
             evaluate=box,
-            extras_columns=("high", "low"),
+            extras_columns=("high", "low", "amount", "total_market_cap"),
         ),
         "new_low": ConditionSpec(
             name="new_low",
