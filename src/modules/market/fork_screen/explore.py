@@ -137,7 +137,15 @@ def _ensure_columns(cur: Any, table: str, columns: dict[str, str]) -> None:
         " where table_schema = database() and table_name = %s",
         (table,),
     )
-    have = {row["column_name"].lower() for row in cur.fetchall()}
+    have = set()
+    for row in cur.fetchall():
+        # information_schema 的列名是大写（COLUMN_NAME），连接也可能是普通元组游标 —— 两种都要认
+        if isinstance(row, dict):
+            name = next((value for key, value in row.items() if str(key).lower() == "column_name"), None)
+        else:
+            name = row[0]
+        if name:
+            have.add(str(name).lower())
     for name, ddl in columns.items():
         if name.lower() in have:
             continue
