@@ -1753,6 +1753,28 @@ export function migrateLegacyMarketCap(request: ScreenRequest): GroupNode {
 
 // ------------------------------------------------------------------ 树操作（不可变）
 
+/**
+ * 给缺 id 的节点补 id。
+ *
+ * 从库里读回来的条件树，根节点常常没有 id（节点的 id 是前端 `newNodeId()` 生成的，
+ * 保存时的 `collapsed` / 结构都会落库，但早期版本没有把根 id 写进去）。缺 id 的后果：
+ * `updateNode(rule, undefined)` 在 React 严格相等下时灵时不灵、`data-fork-screen-*`
+ * 属性渲染成空、自动化也选不中那个节点。统一在载入时补齐，后面就都按字符串 id 走。
+ */
+export function ensureIds(node: GroupNode): GroupNode
+export function ensureIds(node: RuleNode): RuleNode
+export function ensureIds(node: RuleNode): RuleNode {
+  if (node.type === 'group') {
+    const group = node as GroupNode
+    return {
+      ...group,
+      id: group.id || newNodeId(),
+      children: group.children.map(child => ensureIds(child)),
+    }
+  }
+  return { ...node, id: node.id || newNodeId() }
+}
+
 export function updateNode(tree: GroupNode, id: string, updater: (node: RuleNode) => RuleNode): GroupNode {
   // 根节点也要能被更新（「往根组加条件 / 加子组」走的就是这条路径）
   if (tree.id === id) return updater(tree) as GroupNode

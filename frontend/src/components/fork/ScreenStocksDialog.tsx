@@ -32,6 +32,7 @@ import {
   createCondition,
   createGroup,
   duplicateNode,
+  ensureIds,
   findConflictGroup,
   findNode,
   fillDefaultParams,
@@ -171,7 +172,8 @@ function toDraft(request: ScreenRequest | null): DraftForm {
     marketAll: !request.markets.length || request.markets.length === SCREEN_MARKETS.length,
     includeSt: request.include_st,
     // 老条件文件里的基础市值区间 → 两条市值条件（见 migrateLegacyMarketCap）
-    rule: migrateLegacyMarketCap({ ...request, rule: stripCollapsed(request.rule) }),
+    // 再把缺 id 的节点补上 id：根节点常常没有 id，缺了它折叠/属性都会失灵
+    rule: ensureIds(migrateLegacyMarketCap({ ...request, rule: stripCollapsed(request.rule) })),
     asofText: request.asof ?? '',
     // 老请求带日期 = 用户当时指定过 → 勾上
     asofEnabled: Boolean(request.asof),

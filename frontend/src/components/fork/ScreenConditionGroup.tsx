@@ -64,7 +64,12 @@ export function ScreenConditionGroup({
   return (
     <div
       className={isRoot ? '' : 'border-l-[3px] border-primary/55 bg-accent/18 pl-2'}
-      data-fork-screen-group={node.id}
+      /* id 可能为空：从库里读回来的条件树根节点没有 id（新加的节点才有）。
+         属性写成「有值才输出」会让根组在 DOM 里根本选不中 —— 折叠箭头也是同理
+         （2026-12-03 复现：根组的箭头在，但 data-fork-screen-toggle 没有，自动化查不到）。
+         所以这里给一个稳定的兜底值。 */
+      data-fork-screen-group={node.id || 'unnamed'}
+      data-fork-screen-root={isRoot ? '1' : undefined}
       data-depth={depth}
     >
       <div className="flex flex-wrap items-center gap-1.5 py-1">
@@ -79,7 +84,7 @@ export function ScreenConditionGroup({
           className="h-5 w-5"
           title={collapsed ? T.expand : T.collapse}
           aria-label={collapsed ? T.expand : T.collapse}
-          data-fork-screen-toggle={node.id}
+          data-fork-screen-toggle={node.id || (isRoot ? 'root' : 'group')}
           onClick={() => handlers.toggleCollapse(node.id)}
         >
           {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
