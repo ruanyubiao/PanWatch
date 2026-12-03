@@ -191,7 +191,7 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
   }
 
   /**
-   * 三行内容（用户 2026-12-03 第 4 条）：
+   * 两行内容（用户 2026-12-03：删掉重复的「进度」行）：
    *
    *   开始时间: 2020-10-11 12:10:10
    *   正在计算: p11031735-v114 （阈值 vol_ratio_single.window: 4 → 3）
