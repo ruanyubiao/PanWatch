@@ -586,7 +586,8 @@ function MetricParamFields({
       <div className="space-y-2" data-fork-screen-metric-editor="box">
         <div className="text-[11px] leading-4 text-muted-foreground">
           上沿=最高价 95 分位、下沿=最低价 5 分位。振幅、容差、摆动窗口三个参数直接决定能筛出多少只，
-          默认值在 2024-06 至 2026-11 上平均每天筛出 83 只。
+          默认值在 2024-06 至 2026-11 上平均每天筛出 129 只（约 2.4% 全市场）；
+          容差 10% 约 92 只、30% 约 155 只，插针容差填 0 会放宽到 390 只以上。
         </div>
         <div className="grid grid-cols-3 gap-2">
           {field('n', '箱体窗口', 20, 250)}
