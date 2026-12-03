@@ -27,6 +27,10 @@ export interface ExploreStatus {
   /** 当前正在计算分数的那条条件（用户明确要求显示在按钮下方） */
   current_name?: string | null
   current_score?: number | null
+  /** 正在算的那条条件的规则（用于「条件预览」，用户 2026-12-03 第 4 条） */
+  current_rule?: GroupNode | null
+  /** 这次变异的说明，例如「阈值 vol_ratio_single.window: 4 → 3」 */
+  current_op?: string | null
   message?: string | null
   started_at?: string | null
   updated_at?: string | null

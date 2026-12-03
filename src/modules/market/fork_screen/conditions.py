@@ -1623,6 +1623,10 @@ class BoxParams(_Strict):
 
     窗口 ``[n 根 .. 倒数第 f 日]``（``f=0`` 表示含今天）；上沿取最高价 95 分位、
     下沿取最低价 5 分位（用分位而不是极值，一根插针不会把箱体撑大）。
+
+    默认组合（容差 15% 箱高 + 插针 0.5%）在同一段历史上平均每天 30 只；
+    收紧前是容差 20% + 插针 1% 的 129 只/日 —— 插针这一项是最强限制，
+    单独放回 1% 就回到 111 只/日。
     """
 
     #: 箱体窗口（交易日）
@@ -1633,7 +1637,7 @@ class BoxParams(_Strict):
     amp_min: float = 3.0
     amp_max: float = 35.0
     #: 触碰 / 摆动点的容差（占箱体高度的百分比）
-    tol_zone: float = 20.0
+    tol_zone: float = 15.0
     #: 摆动点左右各看几根
     swing: int = 3
     #: 上沿、下沿各至少几次触碰
@@ -1645,7 +1649,7 @@ class BoxParams(_Strict):
     #: 回归斜率上限（窗口涨幅口径，%）
     max_slope: float = 10.0
     #: 越界插针容差（%）：窗口内最高价不得超过上沿这么多，0 = 关闭
-    spike_pct: float = 1.0
+    spike_pct: float = 0.5
     #: strict = 另要求摆动点确认；base = 只看触碰与形状
     mode: Literal["strict", "base"] = "strict"
 

@@ -34,7 +34,13 @@ import {
   SelectValue,
 } from '@panwatch/base-ui/components/ui/select'
 import { getExploreStatus, startExplore, stopExplore, type ExploreStatus } from '@/lib/explore-api'
-import { EXPLORE_DEFAULT_START, EXPLORE_TEXTS_ZH as T } from '@/lib/explore-texts'
+import {
+  EXPLORE_DEFAULT_START,
+  EXPLORE_EVAL_MARKETS,
+  EXPLORE_EVAL_TRADING_DAYS,
+  EXPLORE_TEXTS_ZH as T,
+} from '@/lib/explore-texts'
+import { rulePreviewText } from '@/lib/rule-preview'
 import { listPresets, type ScreenPreset } from '@/lib/screen-presets'
 
 const POLL_MS = 5000
@@ -165,14 +171,37 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
     }
   }
 
-  const currentLine = useMemo(() => {
+  /**
+   * 三行内容（用户 2026-12-03 第 4 条）：
+   *
+   *   开始时间: 2020-10-11 12:10:10
+   *   正在计算: p11031735-v114 （阈值 vol_ratio_single.window: 4 → 3）
+   *   条件预览: 统计窗口30个交易日 AND 全部·不含ST AND ( … )
+   *
+   * 时间取会话的 `started_at`，不是「现在」—— 刷新页面不能把它算成新的开始时间。
+   * 预览用和后端同样的执行口径（30 个交易日 / 全部市场 / 不含 ST），所以这里写死
+   * 这三个常量而不是读界面上的设置：搜索用的就是这一套，跟界面填的不一定一样。
+   */
+  const startedLine = useMemo(() => {
+    if (!status?.started_at) return '—'
+    return status.started_at
+  }, [status?.started_at])
+
+  const computingLine = useMemo(() => {
     if (!running) return T.idle
     if (!status?.current_name) return T.loadingPanel
-    const score = status.current_score
-    return score === null || score === undefined
-      ? `${status.current_name}`
-      : `${status.current_name} · ${formatScore(score)} 分`
-  }, [running, status?.current_name, status?.current_score])
+    const op = status.current_op ? `（${status.current_op}）` : ''
+    return `${status.current_name}${op}`
+  }, [running, status?.current_name, status?.current_op])
+
+  const previewLine = useMemo(() => {
+    const rule = status?.current_rule
+    if (!rule || typeof rule !== 'object') return running ? T.noPreview : '—'
+    return rulePreviewText(
+      { rule, trading_days: EXPLORE_EVAL_TRADING_DAYS, markets: EXPLORE_EVAL_MARKETS, include_st: false },
+      T.noPreview,
+    )
+  }, [running, status?.current_rule])
 
   return (
     <div className="space-y-2.5" data-fork-explore-panel="1">
@@ -285,17 +314,24 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
       <div
         data-fork-explore-current="1"
         className={cn(
-          'rounded-md border px-2.5 py-1.5 text-[12px]',
+          'space-y-0.5 rounded-md border px-2.5 py-1.5 text-[12px]',
           running
             ? 'border-cyan-700/40 bg-cyan-500/5 text-cyan-700 dark:text-cyan-200'
             : 'border-border bg-muted/30 text-muted-foreground',
         )}
       >
-        <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{T.current}</div>
-        <div className="mt-0.5 break-all">{currentLine}</div>
-        {running && status?.message ? (
-          <div className="mt-0.5 text-[10px] text-muted-foreground">{status.message}</div>
-        ) : null}
+        <div className="flex gap-2" data-fork-explore-started="1">
+          <span className="shrink-0 text-[11px] text-muted-foreground">{T.startedAt}:</span>
+          <span className="min-w-0 break-all tabular-nums">{startedLine}</span>
+        </div>
+        <div className="flex gap-2" data-fork-explore-computing="1">
+          <span className="shrink-0 text-[11px] text-muted-foreground">{T.computing}:</span>
+          <span className="min-w-0 break-all">{computingLine}</span>
+        </div>
+        <div className="flex gap-2" data-fork-explore-preview="1">
+          <span className="shrink-0 text-[11px] text-muted-foreground">{T.preview}:</span>
+          <span className="min-w-0 break-all text-[11px] leading-relaxed">{previewLine}</span>
+        </div>
       </div>
 
       {actionError ? <p className="text-[11px] text-rose-500">{actionError}</p> : null}

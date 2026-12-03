@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS {table} (
   kept INT NOT NULL DEFAULT 0,
   current_name VARCHAR(96) DEFAULT NULL,
   current_score DECIMAL(8,1) DEFAULT NULL,
+  current_rule JSON DEFAULT NULL,
+  current_op VARCHAR(160) DEFAULT NULL,
   message VARCHAR(255) DEFAULT NULL,
   started_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
@@ -118,7 +120,29 @@ def ensure_schema() -> None:
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(DDL_SESSION.format(table=SESSION_TABLE))
         cur.execute(DDL_LOG.format(table=LOG_TABLE))
+        # 老库补列：CREATE TABLE IF NOT EXISTS 不会给已有表加字段，
+        # 而 current_rule / current_op 是「条件搜索」面板显示「正在计算什么」用的
+        # （用户 2026-12-03 第 4 条）。缺列时页面那两行只能是空的，不会报错。
+        _ensure_columns(cur, SESSION_TABLE, {
+            "current_rule": "JSON DEFAULT NULL",
+            "current_op": "VARCHAR(160) DEFAULT NULL",
+        })
     _ready = True
+
+
+def _ensure_columns(cur: Any, table: str, columns: dict[str, str]) -> None:
+    """按 information_schema 对比，逐个 ``ALTER TABLE ADD COLUMN`` 缺的列。"""
+    cur.execute(
+        "select column_name from information_schema.columns"
+        " where table_schema = database() and table_name = %s",
+        (table,),
+    )
+    have = {row["column_name"].lower() for row in cur.fetchall()}
+    for name, ddl in columns.items():
+        if name.lower() in have:
+            continue
+        cur.execute(f"alter table {table} add column {name} {ddl}")
+        logger.info("条件探索：给 %s 补列 %s", table, name)
 
 
 # ------------------------------------------------------------------ 门槛
@@ -190,7 +214,9 @@ def status() -> dict[str, Any]:
         cur.execute(f"select * from {SESSION_TABLE} order by id desc limit 1")
         row = cur.fetchone()
         if not row:
-            return {"id": None, "running": False, "searched": 0, "kept": 0}
+            return {"id": None, "running": False, "searched": 0, "kept": 0,
+                    "current_name": None, "current_score": None,
+                    "current_rule": None, "current_op": None, "started_at": None}
         out = {
             "id": int(row["id"]),
             "running": row["status"] == "running",
@@ -202,6 +228,8 @@ def status() -> dict[str, Any]:
             "kept": int(row["kept"] or 0),
             "current_name": row["current_name"],
             "current_score": _num(row["current_score"]),
+            "current_rule": _json(row.get("current_rule")),
+            "current_op": row.get("current_op"),
             "message": row["message"],
             "started_at": _stamp(row["started_at"]),
             "updated_at": _stamp(row["updated_at"]),
@@ -371,11 +399,15 @@ def read_session(session_id: int) -> Optional[dict[str, Any]]:
 def update_session(session_id: int, **fields: Any) -> None:
     """worker 更新进度。只允许白名单字段，避免拼出奇怪的 SQL。"""
     allowed = {
-        "status", "searched", "kept", "current_name", "current_score", "message", "stopped_at",
+        "status", "searched", "kept", "current_name", "current_score", "current_rule",
+        "current_op", "message", "stopped_at",
     }
     picked = {key: value for key, value in fields.items() if key in allowed}
     if not picked:
         return
+    # JSON 列要自己序列化：mysql 驱动不认识 dict
+    if "current_rule" in picked and picked["current_rule"] is not None:
+        picked["current_rule"] = json.dumps(picked["current_rule"], ensure_ascii=False)
     picked["updated_at"] = _now()
     columns = ", ".join(f"{key} = %s" for key in picked)
     with _connect() as conn, conn.cursor() as cur:
@@ -453,6 +485,18 @@ def _rule(value: Any) -> Optional[dict[str, Any]]:
 
 def _num(value: Any) -> Optional[float]:
     return None if value is None else float(value)
+
+
+def _json(value: Any) -> Any:
+    """MySQL 的 JSON 列回来可能是 str、bytes 或已经解析好的对象。"""
+    if value is None:
+        return None
+    if isinstance(value, (dict, list)):
+        return value
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _pct(value: Any) -> Optional[float]:

@@ -16,7 +16,10 @@
 （≈0.5% 价）时严格口径只剩 0.3 只/日，用「5% 价」时又松到 334 只/日 —— 同一套
 规则差三个数量级，只是因为这一处单位。
 
-实测（2024-06-03 ~ 2026-11-30，122 个评估日，5359 只，N=60，插针 1%）：
+实测（2024-06-03 ~ 2026-11-30，122 个评估日，5359 只，N=60）：
+  容差 15% 箱高 + 插针 0.5% → 30.2 只/日（0.56%）  ← 线上默认（2026-12-03 收紧）
+  插针是最强限制项：同样 15% 容差把插针放回 1% 就回到 111.4 只/日。
+以下三行是插针 1% 口径下的历史值，留作对照：
   容差 10% 箱高 → 91.6 只/日（1.71%）
   容差 15% 箱高 → 111.4 只/日（2.08%）
   容差 20% 箱高 → 129.1 只/日（2.41%）   ← 线上默认
@@ -179,7 +182,7 @@ def main():
                 for k in acc:
                     acc[k] += float(r[k].sum())
             a = np.array(per_day, float)
-            print(f"N={n} zone={zone:.0%} 箱高 spike={args.spike:.0%} → 均值 {a.mean():6.1f} 只/日  中位 {np.median(a):4.0f}  "
+            print(f"N={n} zone={zone:.0%} 箱高 spike={args.spike:.1%} → 均值 {a.mean():6.1f} 只/日  中位 {np.median(a):4.0f}  "
                   f"p90 {np.percentile(a,90):4.0f}  有信号日 {np.mean(a>0):3.0%}  占全市场 {a.mean()/len(codes):.2%}  "
                   f"| 单项 振幅 {acc['amp']/len(eval_idx)/len(codes):.0%} 摆动 {acc['swing']/len(eval_idx)/len(codes):.1%} "
                   f"趋势 {acc['trend']/len(eval_idx)/len(codes):.0%} 中段 {acc['mid']/len(eval_idx)/len(codes):.0%} "

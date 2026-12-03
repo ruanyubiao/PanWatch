@@ -65,13 +65,36 @@ const MA_ABOVE_NAMES: ConditionName[] = ['close_above_ma', 'close_above_ma_all',
 
 const PARAM_TEXTS_ZH = {
   /** 单日：一个 N */
-  dayOnly: '只看倒数第 N 个交易日；N = 1 就是数据截至那天（默认）',
+  dayOnly: '只看倒数第 N 日；N = 1 就是数据截至那天（默认）',
   /** 区间：起点 N ～ 终点 F */
-  spanOnly: (limit: number) => `起点 N ～ 终点 F 个交易日（N 更近、F 更早，跨度不超过 ${limit} 个交易日）`,
+  spanOnly: (limit: number) => `倒数第 N 日 ～ 倒数第 F 日（都是「倒数第几日」，N 更近、F 更早，跨度不超过 ${limit} 个交易日）`,
   nLabel: '倒数第 N 日',
-  spanStart: '起点 N（更近）',
-  spanEnd: '终点 F（更早）',
-  endEmpty: '留空 = 统计窗口的最后一天',
+  spanStart: '起点 N（倒数第 N 日）',
+  spanEnd: '终点 F（倒数第 F 日）',
+  endEmpty: 'F 留空 = 统计窗口的最后一天（也是「倒数第几日」，不是数量）',
+
+  // ---- 箱体编辑器的文案（2026-12-03 收紧后：容差 15% 箱高、插针 0.5%）
+  boxIntro:
+    '上沿=最高价 95 分位、下沿=最低价 5 分位。振幅、容差、摆动窗口三个参数直接决定能筛出多少只；' +
+    '默认值（容差 15% 箱高、插针 0.5%）在 2024-06 至 2026-11 上平均每天筛出 30 只（约 0.56% 全市场），' +
+    '插针放到 1% 就回到 111 只/日 —— 插针是最强的限制项。',
+  boxWindow: '箱体窗口',
+  boxOffset: '终点偏移',
+  boxSwing: '摆动窗口',
+  boxAmpMin: '振幅下限 %',
+  boxAmpMax: '振幅上限 %',
+  boxTol: '容差 % 箱高',
+  boxTouch: '最少触碰',
+  boxMid: '中段占比 %',
+  boxDisp: '净位移 %',
+  boxSlope: '斜率上限 %',
+  boxSpike: '插针容差 %',
+  boxModeLabel: '确认方式',
+  boxModeStrict: '摆动点确认',
+  boxModeBase: '只看触碰',
+  boxNoteTol: '容差按「箱体高度」算，不按价格：5% 高的箱子容差 15% 就是 0.75% 价，不会因为箱子矮就变松。',
+  boxNoteOffset: '终点偏移填 0 = 含今天；做「突破前一天」的判定时填 1。',
+  boxNoteTouch: '只看触碰时容差再大也几乎人人都过 —— 分位边界会让上下沿自动各有 3 根触碰，所以默认要摆动点确认。',
 }
 
 /**
@@ -582,32 +605,29 @@ function MetricParamFields({
   if (editor === 'box') {
     // 箱体：参数全部可调，默认值就是历史校准过的那一套（60 日 / 20% 箱高 / 摆动 3 根）
     const mode = draft.mode === 'base' ? 'base' : 'strict'
+    const B = PARAM_TEXTS_ZH
     return (
       <div className="space-y-2" data-fork-screen-metric-editor="box">
-        <div className="text-[11px] leading-4 text-muted-foreground">
-          上沿=最高价 95 分位、下沿=最低价 5 分位。振幅、容差、摆动窗口三个参数直接决定能筛出多少只，
-          默认值在 2024-06 至 2026-11 上平均每天筛出 129 只（约 2.4% 全市场）；
-          容差 10% 约 92 只、30% 约 155 只，插针容差填 0 会放宽到 390 只以上。
-        </div>
+        <div className="text-[11px] leading-4 text-muted-foreground">{B.boxIntro}</div>
         <div className="grid grid-cols-3 gap-2">
-          {field('n', '箱体窗口', 20, 250)}
-          {field('f', '终点偏移', 0, 60)}
-          {field('swing', '摆动窗口', 1, 10)}
-          {field('amp_min', '振幅下限 %', 0.5, 100, false)}
-          {field('amp_max', '振幅上限 %', 0.5, 100, false)}
-          {field('tol_zone', '容差 % 箱高', 1, 50, false)}
-          {field('min_touch', '最少触碰', 1, 5)}
-          {field('mid_ratio', '中段占比 %', 0, 100, false)}
-          {field('max_disp', '净位移 %', 1, 100, false)}
-          {field('max_slope', '斜率上限 %', 0, 100, false)}
-          {field('spike_pct', '插针容差 %', 0, 20, false)}
+          {field('n', B.boxWindow, 20, 250)}
+          {field('f', B.boxOffset, 0, 60)}
+          {field('swing', B.boxSwing, 1, 10)}
+          {field('amp_min', B.boxAmpMin, 0.5, 100, false)}
+          {field('amp_max', B.boxAmpMax, 0.5, 100, false)}
+          {field('tol_zone', B.boxTol, 1, 50, false)}
+          {field('min_touch', B.boxTouch, 1, 5)}
+          {field('mid_ratio', B.boxMid, 0, 100, false)}
+          {field('max_disp', B.boxDisp, 1, 100, false)}
+          {field('max_slope', B.boxSlope, 0, 100, false)}
+          {field('spike_pct', B.boxSpike, 0, 20, false)}
         </div>
         <div className="flex items-center gap-1">
-          <span className="text-[11px] text-muted-foreground">确认方式</span>
+          <span className="text-[11px] text-muted-foreground">{B.boxModeLabel}</span>
           {(
             [
-              ['strict', '摆动点确认'],
-              ['base', '只看触碰'],
+              ['strict', B.boxModeStrict],
+              ['base', B.boxModeBase],
             ] as const
           ).map(([value, label]) => (
             <button
@@ -627,9 +647,9 @@ function MetricParamFields({
           ))}
         </div>
         <div className="space-y-0.5 text-[11px] leading-4 text-muted-foreground">
-          <div>容差按「箱体高度」算，不按价格：5% 高的箱子容差 20% 就是 1% 价，不会因为箱子矮就变松。</div>
-          <div>终点偏移填 0 = 含今天；做「突破前一天」的判定时填 1。</div>
-          <div>只看触碰时容差再大也几乎人人都过 —— 分位边界会让上下沿自动各有 3 根触碰，所以默认要摆动点确认。</div>
+          <div>{B.boxNoteTol}</div>
+          <div>{B.boxNoteOffset}</div>
+          <div>{B.boxNoteTouch}</div>
         </div>
       </div>
     )

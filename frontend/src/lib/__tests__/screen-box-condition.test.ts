@@ -20,13 +20,13 @@ describe('箱体条件定义', () => {
       f: 0,
       amp_min: 3,
       amp_max: 35,
-      tol_zone: 20,
+      tol_zone: 15,
       swing: 3,
       min_touch: 2,
       mid_ratio: 50,
       max_disp: 20,
       max_slope: 10,
-      spike_pct: 1,
+      spike_pct: 0.5,
       mode: 'strict',
     })
   })
@@ -44,7 +44,7 @@ describe('箱体条件定义', () => {
   })
 
   it('摘要写明窗口、振幅、容差与确认方式', () => {
-    expect(def.summary(defaults)).toBe('箱体 60 日 · 振幅 3–35% · 容差 20% 箱高 · 摆动点 3 根')
+    expect(def.summary(defaults)).toBe('箱体 60 日 · 振幅 3–35% · 容差 15% 箱高 · 摆动点 3 根')
     expect(def.summary({ ...defaults, f: 1, mode: 'base' })).toContain('截至倒数第 1 日')
     expect(def.summary({ ...defaults, f: 1, mode: 'base' })).toContain('只看触碰')
   })

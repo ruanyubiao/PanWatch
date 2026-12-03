@@ -301,8 +301,8 @@ export const SCREEN_TEXTS_ZH = {
   marketSz: '深证',
   marketCyb: '创业',
   marketKcb: '科创',
-  stIncluded: '含 ST',
-  stExcluded: '不含 ST',
+  stIncluded: '含ST',
+  stExcluded: '不含ST',
   baseSummary: (markets: string, st: string, days: number) =>
     `${markets} · ${st} · 窗口 ${days} 日`,
   st: 'ST 股票',
@@ -317,6 +317,8 @@ export const SCREEN_TEXTS_ZH = {
   addGroup: '+ 条件组',
   collapse: '折叠',
   expand: '展开',
+  /** 折叠后留在原地的一行（否则树一收起就是一片空白，看着像被删了） */
+  collapsedSummary: (count: number) => `已折叠 · ${count} 个条件（点左侧箭头展开）`,
   remove: '删除',
   edit: '编辑',
   copy: '复制',
@@ -328,9 +330,9 @@ export const SCREEN_TEXTS_ZH = {
   previewEmptyGroup: '( 空组 )',
   // 统计窗口 / 市场 在预览里当条件显示（用户 2026-11-04 第 2 条）。
   // 实际执行仍由基础筛选完成，这里只是让「规则」一眼看全。
-  previewScopeDays: (days: number) => `统计窗口 ${days} 个交易日`,
+  previewScopeDays: (days: number) => `统计窗口${days}个交易日`,
   previewScopeDaysEmpty: '统计窗口（未填写）',
-  previewScopeMarket: (markets: string, st: string) => `市场 ${markets} · ${st}`,
+  previewScopeMarket: (markets: string, st: string) => `${markets}·${st}`,
   previewEmptyTree: '（无技术条件）',
   previewScopeJoiner: ' AND ',
   footerMeta: (asof: string, bars: number, conditions: number, depth: number) =>
@@ -439,12 +441,12 @@ export const SCREEN_TEXTS_ZH = {
   pctRangeInvalid: '涨跌幅需在 -100 至 1000 之间',
   periodsLabel: '周期（可多选）',
   periodLabel: '周期',
-  startLabel: '倒数第几个交易日',
+  startLabel: '倒数第 N 日',
   daysLabel: '连续天数',
-  nLabel: 'N（倒数第几个交易日）',
+  nLabel: 'N（倒数第 N 日）',
   nShortLabel: 'N',
   // ---- 按日定位（2026-10-23 第 6 条：所有条件都能指定倒数第 N 日）
-  dayLabel: '倒数第几个交易日',
+  dayLabel: '倒数第 N 日',
   dayShortLabel: '倒数第 N 日',
   spanStartLabel: '起点 N',
   spanEndLabel: '终点 F',
@@ -455,7 +457,7 @@ export const SCREEN_TEXTS_ZH = {
   candleEndHint: '终点 F 留空 = 统计窗口的最后一天（默认）',
   /** 「倒数第 N 日」/「倒数第 F～N 日」——摘要里统一用这两个（N 更近、F 更早） */
   slotDay: (n: number) => `倒数第${n}日`,
-  slotSpan: (n: number, m: number) => (n === m ? `倒数第${n}日` : `倒数第${m}～${n}日`),
+  slotSpan: (n: number, m: number) => (n === m ? `倒数第${n}日` : `倒数第${m}日～第${n}日`),
   summaryMaOrderAt: (periods: string, suffix: string) => `均线多头排列(${periods})${suffix}`,
   summaryMaBearAt: (periods: string, suffix: string) => `均线空头排列(${periods})${suffix}`,
   summaryMaOrderSpan: (periods: string, slot: string) => `${slot} 每天均线多头排列(${periods})`,
@@ -470,7 +472,7 @@ export const SCREEN_TEXTS_ZH = {
     `${slot} 任意一天${label}：MA${fast} / MA${slow}`,
   summaryCandleSpan: (slot: string, label: string) => `${slot} ${label}`,
   summaryCandleWindow: (label: string) => `${label}（统计窗口内）`,
-  changePctHint: (max: number) => `N = 倒数第几个交易日（1 – ${max}），下限/上限为百分比、开区间`,
+  changePctHint: (max: number) => `N = 倒数第 N 日（1 – ${max}），下限/上限为百分比、开区间`,
   consecutiveHint: (start: number, days: number) =>
     `自倒数第 ${start} 个交易日起连续 ${days} 个交易日都收阳（收盘价 > 开盘价）`,
   pctMinLabel: '下限 %',
@@ -490,11 +492,11 @@ export const SCREEN_TEXTS_ZH = {
    */
   summaryConsecutive: (start: number | undefined, days: number | undefined) => {
     const part = consecutiveParts(start, days, 4)
-    return `${part.span}连续${part.days}日阳线`
+    return `${part.span}连续 ${part.days} 个交易日阳线`
   },
   summaryRising: (start: number | undefined, days: number | undefined) => {
     const part = consecutiveParts(start, days, 3)
-    return `${part.span}连续${part.days}日上涨`
+    return `${part.span}连续 ${part.days} 个交易日上涨`
   },
   consecutiveRisingHint: (start: number, days: number) =>
     `自倒数第 ${start} 个交易日起连续 ${days} 个交易日都上涨（收盘价 > 前收）`,
@@ -622,34 +624,34 @@ export const METRIC_TEXTS_ZH = {
   singleSummary: (n: number, label: string, unit: string, min: number, max: number) =>
     `第 ${n} 日${label} ∈ (${min}${unit}, ${max}${unit})`,
   allSummary: (m: number, n: number, label: string, unit: string, min: number, max: number) =>
-    `倒数第${m}～${n}日每天${label} ∈ (${min}${unit}, ${max}${unit})`,
+    `倒数第${m}日～第${n}日每天${label} ∈ (${min}${unit}, ${max}${unit})`,
   anySummary: (m: number, n: number, label: string, unit: string, min: number, max: number) =>
-    `倒数第${m}～${n}日任意一天${label} ∈ (${min}${unit}, ${max}${unit})`,
-  spanPct: (m: number, n: number, label: string) => `倒数第${m}～${n}日${label}`,
-  spanSum: (m: number, n: number, label: string) => `倒数第${m}～${n}日累计${label}`,
-  spanAvg: (m: number, n: number, label: string) => `倒数第${m}～${n}日平均${label}`,
+    `倒数第${m}日～第${n}日任意一天${label} ∈ (${min}${unit}, ${max}${unit})`,
+  spanPct: (m: number, n: number, label: string) => `倒数第${m}日～第${n}日${label}`,
+  spanSum: (m: number, n: number, label: string) => `倒数第${m}日～第${n}日累计${label}`,
+  spanAvg: (m: number, n: number, label: string) => `倒数第${m}日～第${n}日平均${label}`,
   spanSummary: (prefix: string, unit: string, min: number, max: number) =>
     `${prefix} ∈ (${min}${unit}, ${max}${unit})`,
   consecutiveSummary: (span: string, days: number, label: string, unit: string, min: number, max: number) =>
-    `${span}连续${days}日${label} ∈ (${min}${unit}, ${max}${unit})`,
-  ratioWindowSuffix: (window: number) => `，量比回看 ${window} 日`,
-  hintSingle: (max: number) => `N = 倒数第几个交易日（1 – ${max}），上下限为开区间`,
+    `${span}连续 ${days} 个交易日${label} ∈ (${min}${unit}, ${max}${unit})`,
+  ratioWindowSuffix: (window: number) => `，量比回看 ${window} 个交易日`,
+  hintSingle: (max: number) => `N = 倒数第 N 日（1 – ${max}），上下限为开区间`,
   hintRange: (max: number) =>
-    `起点 N 距今天最近、终点 F 更早（N ≤ F，1 – ${max}），跨度不超过 ${max} 个交易日；上下限为开区间`,
+    `N、F 都是「倒数第几日」：N 更近、F 更早（N ≤ F，1 – ${max}），跨度不超过 ${max} 个交易日；上下限为开区间`,
   hintConsecutive: '自倒数第 X 个交易日起连续 Y 个交易日都落在区间内；缺一根即不成立',
   hintVolRatio: '量比 = 当日成交量 ÷ 前若干交易日均量（不含当日），1 倍 = 平量',
   startLabel: '起点 N',
   endLabel: '终点 F',
   minLabel: '下限',
   maxLabel: '上限',
-  windowLabel: '回看天数',
-  lookbackLabel: '回看 M 日',
+  windowLabel: '回看 M 个交易日',
+  lookbackLabel: '回看 M 个交易日',
   crossFast: '快线',
   crossSlow: '慢线',
   stockLabel: '股票代码或名称',
   stockPlaceholder: '600519 或 贵州茅台',
   stockHint: '必须完整相等（不做模糊匹配）：代码填 6 位，多个用逗号或空格分隔',
-  summaryLookback: (m: number, label: string) => `${label}（回看 ${m} 日）`,
+  summaryLookback: (m: number, label: string) => `${label}（回看 ${m} 个交易日）`,
   summaryCross: (fast: number, slow: number, label: string) => `${label}：MA${fast} / MA${slow}`,
   summaryStock: (text: string) => (text.trim() ? `股票 ∈ { ${text.trim()} }` : '股票（未填写）'),
   nInvalid: (max: number) => `n 需为 1 至 ${max} 之间的整数`,
@@ -674,14 +676,14 @@ export const METRIC_TEXTS_ZH = {
     '按代码（6 位）或名称完整相等筛选，不做模糊匹配；多个用逗号或空格分隔。名称要带 ST 前缀（如 *ST 康美）',
   labelFalling: '连续下跌（涨幅 < 0）',
   descFalling:
-    '两个参数：倒数第几个交易日（默认 1）＋连续天数（默认 3）。每天都收跌（收盘价 < 前收），中途有一天不跌或停牌缺数据就不成立',
-  summaryFalling: (span: string, days: number) => `${span}连续${days}日下跌`,
+    '两个参数：起点 N（倒数第 N 日，默认 1）＋ M（交易日数，默认 3）。每天都收跌（收盘价 < 前收），中途有一天不跌或停牌缺数据就不成立',
+  summaryFalling: (span: string, days: number) => `${span}连续 ${days} 个交易日下跌`,
   unitSuffix: (unit: string) => `单位：${unit}`,
   lookbackHint: (max: number) => `回看 1 – ${max} 个交易日（不含当日）`,
   crossHint: '快线必须小于慢线；金叉 = 快线今天上穿慢线，死叉 = 下穿',
   nShortLabel: 'N',
-  consecutiveStartLabel: '起点 N（倒数第几个交易日）',
-  consecutiveDaysLabel: '连续天数',
+  consecutiveStartLabel: '起点 N（倒数第 N 日）',
+  consecutiveDaysLabel: 'M（交易日数）',
   // ---- 总市值（2026-10-22 从基础筛选搬进条件列表）
   labelMarketCap: '总市值',
   descMarketCap:
@@ -1388,20 +1390,23 @@ export const CONDITION_DEFS_ZH: ConditionDefMap = {
       '判断最近 N 个交易日是不是一个矩形箱体：上沿取最高价 95 分位、下沿取最低价 5 分位，' +
       '要求上下沿各被触碰至少 2 次、上下各至少 2 个摆动点（碰到后真的拐头），' +
       '首尾收盘净位移不超过 20%、中段收盘占比不低于 50%，并且不允许有越过上沿太多的插针。' +
-      '默认参数（60 日 / 容差 20% 箱高 / 摆动窗口 3 根 / 插针 1%）在 2024-06 至 2026-11' +
-      '的历史上平均每天筛出 129 只（约占全市场 2.4%）；容差 10% 约 92 只、30% 约 155 只。',
+      '默认参数（60 日 / 容差 15% 箱高 / 摆动窗口 3 根 / 插针 0.5%）在 2024-06 至 2026-11' +
+      '的历史上平均每天筛出 30 只（约占全市场 0.56%，中位 32、p90 52）。' +
+      '收紧前那套（容差 20% / 插针 1%）是 129 只/日 —— 一天看不完，所以收紧了：' +
+      '插针是最强的限制项（放到 1% 就回到 111 只），容差是次要旋钮（10% 约 92 只、30% 约 155 只，' +
+      '都在插针 1% 的口径下）。',
     defaults: {
       n: 60,
       f: 0,
       amp_min: 3,
       amp_max: 35,
-      tol_zone: 20,
+      tol_zone: 15,
       swing: 3,
       min_touch: 2,
       mid_ratio: 50,
       max_disp: 20,
       max_slope: 10,
-      spike_pct: 1,
+      spike_pct: 0.5,
       mode: 'strict',
     },
     summary: p => {
@@ -1575,8 +1580,9 @@ function consecutiveDays(params: { days?: number }, fallback: number): number {
  * 语义与后端一致（``ctx.calendar[0]`` = asof，求值区间是
  * ``calendar[start-1 .. start-1+days)``）：``start`` 是**最近**那天、往回数 ``days``
  * 天。所以覆盖到的**最早**那天是 ``start + days - 1``，写出来是
- * ``倒数第(start+days-1)～start 天`` —— 用户第 3 / 4 条要的正是这个写法
- * （``start=4, days=4`` → 「倒数第7～4天」）。
+ * ``倒数第(start+days-1)日～第 start 日`` —— 2026-12-03 统一成 NF 的写法：
+ * 区间两端都写「倒数第几日」（``start=4, days=4`` → 「倒数第7日～第4日」），
+ * 天数另写在后面（「连续 4 个交易日」），不再混用「7～4 天」这种读法。
  *
  * 两个参数都可能缺失（老草稿只带 days，或者存在服务器上的老条件文件里参数被
  * 丢空了）：缺失一律回落到默认值，**绝不拼出 undefined**。
@@ -1592,7 +1598,7 @@ export function consecutiveParts(
   const count = Number.isFinite(rawDays) && rawDays >= 1 ? Math.trunc(rawDays) : defaultDays
   const oldest = first + count - 1
   return {
-    span: oldest === first ? `倒数第${first}天` : `倒数第${oldest}～${first}天`,
+    span: oldest === first ? `倒数第${first}日` : `倒数第${oldest}日～第${first}日`,
     days: count,
   }
 }

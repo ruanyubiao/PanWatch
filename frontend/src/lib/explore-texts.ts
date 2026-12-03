@@ -11,6 +11,17 @@
  *
  * 变量名以 `_ZH` 结尾是仓库 i18n 检查的约定（check:i18n 放行写死的中文）。
  */
+import type { ScreenMarket } from './screen-rule'
+
+/**
+ * 搜索打分固定用的执行口径 —— 必须和后端 `explore.EVAL_*` 一致。
+ *
+ * 「条件预览」显示的是这几条，而不是界面上「搜索基础条件 / 起始时间」里填的东西：
+ * 搜索实际执行用的是 30 个交易日 / 全部市场 / 不含 ST，界面那几个框只影响
+ * 「从哪天开始搜」和「拿哪条当父条件」。
+ */
+export const EXPLORE_EVAL_TRADING_DAYS = 30
+export const EXPLORE_EVAL_MARKETS: ScreenMarket[] = ['sh', 'sz', 'cyb', 'kcb']
 
 export const EXPLORE_TEXTS_ZH = {
   /** `/explore` 独立页的标题：只剩历史条件了 */
@@ -43,11 +54,15 @@ export const EXPLORE_TEXTS_ZH = {
   searched: (n: number) => `已搜索 ${n} 条`,
   kept: (n: number) => `保留 ${n} 条`,
 
-  // ---- 当前状态
+  // ---- 当前状态（用户 2026-12-03 第 4 条：三行 —— 开始时间 / 正在计算 / 条件预览）
   current: '当前正在计算分数的条件',
+  startedAt: '开始时间',
+  computing: '正在计算',
+  preview: '条件预览',
   idle: '现在没有在跑搜索。',
   loadingPanel: '正在载入行情面板（约 3~5 分钟），载入完就开始算第一条。',
   noCurrent: '正在准备下一条候选…',
+  noPreview: '（这一条暂时拿不到规则预览）',
   gate: '保留门槛：胜率 ≥ 60%、样本 ≥ 300、期望 > 0，且分数高于父条件。',
   scoreNote: '分数 = 期望值 × 10（0 分 = 不赚不赔，负分照实显示）。',
 

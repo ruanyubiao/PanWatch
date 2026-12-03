@@ -277,8 +277,8 @@ describe('条件弹窗：已保存条件模式', () => {
     expect(save.textContent?.trim()).toBe('保存')
     // 文档顺序：删除 → 保存
     expect(remove.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // 顶部说明点名正在编辑哪个条件
-    expect(screen.getByText(SCREEN_PRESET_TEXTS_ZH.editingPreset('四连阳'))).toBeTruthy()
+    // 顶部那行「正在编辑…」已删（2026-12-03 第 3 条）：下拉里选着就是状态本身
+    expect(screen.queryByText(SCREEN_PRESET_TEXTS_ZH.editingPreset('四连阳'))).toBeNull()
   })
 
   it('N9b 弹窗「保存」交出去的是当前草稿：没保存过 → name=null；已保存 → 带上原名', async () => {
@@ -351,11 +351,11 @@ describe('提示与「选择条件」下拉（2026-11-06 合并 tab 后）', () 
     expect(document.querySelector('[data-fork-screen-hint="list"]')).toBeNull()
   })
 
-  it('H2 正在编辑某条已保存条件：只有新建条件的提示点名那一条', () => {
+  it('H2 正在编辑某条已保存条件：不再多写一行提示（2026-12-03 第 3 条删掉整行）', () => {
     open({ presets: [preset('四连阳')], presetName: '四连阳' })
-    expect(
-      document.querySelector('[data-fork-screen-hint="build"]')!.textContent,
-    ).toContain(SCREEN_PRESET_TEXTS_ZH.editingPreset('四连阳'))
+    // 提示行整行删掉：下拉里已经选着这条条件，不需要再用一行文字说一遍
+    expect(document.querySelector('[data-fork-screen-hint="build"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('改完点「开始选股」查看结果')
     // 列表 tab 已经没有提示块了（不渲染 = 不会被「正在编辑」污染）
     fireEvent.mouseDown(document.querySelector('[data-fork-screen-tab="list"]') as HTMLElement, {
       button: 0,
