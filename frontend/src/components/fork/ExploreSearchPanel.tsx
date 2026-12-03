@@ -23,7 +23,7 @@
  * （3~5 分钟）。这里写「正在载入行情面板」，不要显示成「正在计算」或当成卡死。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { History, Play, Square } from 'lucide-react'
+import { History, Play, RotateCw, Square } from 'lucide-react'
 import { cn } from '@panwatch/base-ui'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import {
@@ -33,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@panwatch/base-ui/components/ui/select'
-import { getExploreStatus, startExplore, stopExplore, type ExploreStatus } from '@/lib/explore-api'
+import { getExploreStatus, resumeExplore, startExplore, stopExplore, type ExploreStatus } from '@/lib/explore-api'
 import {
   EXPLORE_DEFAULT_START,
   EXPLORE_EVAL_MARKETS,
@@ -166,6 +166,25 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
       await loadStatus()
     } catch (error) {
       setActionError(T.stopFailed(error instanceof Error ? error.message : String(error)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * 继续上一次搜索（用户 2026-12-03 第 3 条：「被中断重启，可以重新开始计算」）。
+   *
+   * 只在「空闲 + 上一次确实搜过东西」时出现 —— 空会话续跑没有意义。
+   */
+  const canResume = !running && (status?.searched ?? 0) > 0 && Boolean(status?.id)
+  const onResume = async () => {
+    setBusy(true)
+    setActionError(null)
+    try {
+      await resumeExplore(status?.id ?? null)
+      await loadStatus()
+    } catch (error) {
+      setActionError(T.resumeFailed(error instanceof Error ? error.message : String(error)))
     } finally {
       setBusy(false)
     }
@@ -309,6 +328,20 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
           </Button>
         )}
         <span className="text-[11px] text-muted-foreground">{T.gate}</span>
+        {canResume ? (
+          <Button
+            data-fork-explore-action="resume"
+            variant="outline"
+            size="sm"
+            className="h-7 px-2 text-[12px]"
+            onClick={() => void onResume()}
+            disabled={busy}
+            title={T.resumeHint}
+          >
+            <RotateCw className="mr-1.5 h-3.5 w-3.5" />
+            {T.resume(status?.searched ?? 0)}
+          </Button>
+        ) : null}
       </div>
 
       <div
@@ -332,6 +365,12 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
           <span className="shrink-0 text-[11px] text-muted-foreground">{T.preview}:</span>
           <span className="min-w-0 break-all text-[11px] leading-relaxed">{previewLine}</span>
         </div>
+        {status?.message ? (
+          <div className="flex gap-2" data-fork-explore-progress="1">
+            <span className="shrink-0 text-[11px] text-muted-foreground">{T.progress}:</span>
+            <span className="min-w-0 break-all text-[11px]">{status.message}</span>
+          </div>
+        ) : null}
       </div>
 
       {actionError ? <p className="text-[11px] text-rose-500">{actionError}</p> : null}

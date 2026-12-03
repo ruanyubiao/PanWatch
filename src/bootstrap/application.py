@@ -139,12 +139,16 @@ app.include_router(
 # 免得每次启动往 stderr 打一条 DeprecationWarning。
 from src.modules.market.fork_dsa import queue as _fork_dsa2_queue  # noqa: E402
 from src.modules.market.fork_review import service as _fork_review_service  # noqa: E402
+from src.modules.market.fork_screen import explore as _fork_explore  # noqa: E402
 
 with _warnings.catch_warnings():
     _warnings.simplefilter("ignore", DeprecationWarning)
     app.on_event("startup")(_fork_dsa2_queue.ensure_started)
     # fork（大盘复盘）：把上个进程遗留的 running 标为中断，否则它会一直挡住新的生成
     app.on_event("startup")(_fork_review_service.ensure_started)
+    # fork（条件探索）：服务重启后接着上一次没跑完的搜索继续（用户 2026-12-03 第 3 条）。
+    # 起一个每分钟巡检的线程；worker 死了（发布、OOM、机器重启）就按日志断点续跑。
+    app.on_event("startup")(_fork_explore.ensure_started)
 app.include_router(
     quotes.router, prefix="/api/quotes", tags=["quotes"], dependencies=protected
 )

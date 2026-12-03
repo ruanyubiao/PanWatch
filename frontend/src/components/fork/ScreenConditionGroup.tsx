@@ -68,19 +68,22 @@ export function ScreenConditionGroup({
       data-depth={depth}
     >
       <div className="flex flex-wrap items-center gap-1.5 py-1">
-        {isRoot ? null : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-5 w-5"
-            title={collapsed ? T.expand : T.collapse}
-            aria-label={collapsed ? T.expand : T.collapse}
-            onClick={() => handlers.toggleCollapse(node.id)}
-          >
-            {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-          </Button>
-        )}
+        {/* 折叠箭头：根组也要有（用户 2026-12-03 第 1 条）。
+            原来根组不渲染箭头，而保存下来的条件 JSON 里可能带着 collapsed=true ——
+            于是一打开就是「根条件组 / 已折叠 · N 个条件（点左侧箭头展开）」，
+            可左边根本没有箭头，点无可点，整棵树再也展不开。 */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="h-5 w-5"
+          title={collapsed ? T.expand : T.collapse}
+          aria-label={collapsed ? T.expand : T.collapse}
+          data-fork-screen-toggle={node.id}
+          onClick={() => handlers.toggleCollapse(node.id)}
+        >
+          {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+        </Button>
         <span className="text-[11px] font-medium text-foreground">
           {isRoot ? T.rootGroup : T.subGroup}
         </span>

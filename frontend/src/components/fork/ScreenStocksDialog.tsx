@@ -178,9 +178,17 @@ function toDraft(request: ScreenRequest | null): DraftForm {
   }
 }
 
+/**
+ * 载入条件时剥掉 `collapsed`（纯 UI 状态，保存时也会剥掉，见 screen-rule.ts 的提交转换）。
+ *
+ * 原来的实现里 `...node` 把每层的 `collapsed` 原样带了过来 —— 名字叫 strip、实际什么
+ * 都没剥。于是只要库里某条条件存过 `collapsed: true`，一打开就是折叠态；而根组当时
+ * 不渲染箭头，那棵树就再也展不开了（用户 2026-12-03 第 1 条）。
+ */
 function stripCollapsed(node: GroupNode): GroupNode {
+  const { collapsed: _collapsed, ...rest } = node as GroupNode & { collapsed?: boolean }
   return {
-    ...node,
+    ...rest,
     children: node.children.map(child =>
       child.type === 'group' ? stripCollapsed(child) : child,
     ),
@@ -713,7 +721,7 @@ export function ScreenStocksDialog({
     <div className="space-y-1">
       <div className="text-[11px] text-muted-foreground">{T.previewTitle}</div>
       <div
-        className="rounded-md border border-dashed border-border px-2 py-1.5 font-mono text-[11px] text-foreground"
+        className="whitespace-pre-wrap break-words rounded-md border border-dashed border-border px-2 py-1.5 font-mono text-[11px] text-foreground"
         data-fork-screen-preview
       >
         {preview}
@@ -804,7 +812,7 @@ export function ScreenStocksDialog({
     <Dialog open={open} onOpenChange={next => (next ? onOpenChange(true) : handleCancel())}>
       <DialogContent
         ref={contentRef}
-        className="flex h-[680px] max-h-[92vh] max-w-[968px] flex-col"
+        className="flex h-[780px] max-h-[92vh] max-w-[1168px] flex-col"
         data-fork-screen-dialog
         tabIndex={-1}
         /**
@@ -854,8 +862,16 @@ export function ScreenStocksDialog({
           */}
           <TabsContent
             value="build"
-            className="mt-2 min-h-0 flex-1 overflow-y-auto scrollbar pr-1 data-[state=inactive]:hidden"
+            className="mt-2 flex min-h-0 flex-1 flex-col overflow-hidden pr-1 data-[state=inactive]:hidden"
           >
+            {/* 整个 tab 只有**一个**滚动条（用户 2026-12-03 第 2 条）。
+                原来三层：tab 自己滚一层、条件树 max-h-[220px] 滚一层、规则预览再滚一层，
+                滚轮常常滚在错误的层上，看起来像「页面卡住」。现在由外层统一滚，
+                条件树和预览都只是普通内容，不再各自开滚动区。 */}
+            <div
+              className="min-h-0 flex-1 overflow-y-auto scrollbar pr-1"
+              data-fork-screen-build-scroll
+            >
             {/* 「正在编辑已保存条件「xxx」：改完点「开始选股」查看结果。」整行已删
                 （用户 2026-12-03 第 3 条）。编辑中这个名字在下拉框里已经选着，
                 不必再用一行文字重复一遍。 */}
@@ -1006,7 +1022,7 @@ export function ScreenStocksDialog({
                 </div>
 
                 <div
-                  className="mt-1 max-h-[220px] overflow-y-auto scrollbar border-t border-border/40 pt-1 pr-1"
+                  className="mt-1 border-t border-border/40 pt-1"
                   data-fork-screen-rule-scroll
                 >
                   <ScreenConditionGroup
@@ -1024,6 +1040,7 @@ export function ScreenStocksDialog({
               {previewBlock}
               {conflict ? <div className="text-[11px] text-muted-foreground">{T.conflictHint}</div> : null}
             </fieldset>
+            </div>
           </TabsContent>
 
           {/* 条件列表：全部已保存条件（名字 / 分数 / 创建时间 / 操作） */}

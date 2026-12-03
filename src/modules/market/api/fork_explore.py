@@ -79,6 +79,18 @@ def stop() -> dict[str, Any]:
         raise _bad(409, "explore_idle", str(exc)) from exc
 
 
+@router.post("/screen/explore/resume")
+def resume(session_id: Optional[int] = Query(None, ge=1)) -> dict[str, Any]:
+    """继续上一次被中断的搜索（服务重启 / 进程被杀之后，从断点接着算）。
+
+    用户 2026-12-03 第 3 条：默认一直在搜索，被中断后能接着来，而不是从 0 重搜。
+    """
+    try:
+        return explore.resume(session_id)
+    except explore.ExploreError as exc:
+        raise _bad(409, "explore_resume_unavailable", str(exc)) from exc
+
+
 @router.get("/screen/explore/status")
 def status() -> dict[str, Any]:
     try:
