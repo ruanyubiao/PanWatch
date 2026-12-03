@@ -201,14 +201,27 @@ describe('条件搜索面板', () => {
     expect(screen.queryByText(T.resume(0))).toBeNull()
   })
 
-  it('进度那行显示 worker 写的话（「服务重启，已从断点继续」）', async () => {
+  it('「进度」那行已删掉（用户 2026-12-03：与「正在计算」重复）', async () => {
     getStatus.mockResolvedValue({
       ...runningStatus,
-      message: '服务重启，已从断点继续（第 2 次续跑）',
+      message: '正在计算 p11031735-v119（换因子 volume_single -> more_bullish_candles）',
     })
     await renderPanel()
-    await waitForReady(() => expect(document.querySelector('[data-fork-explore-progress="1"]')).toBeTruthy())
-    const row = document.querySelector('[data-fork-explore-progress="1"]') as HTMLElement
-    expect(row.textContent).toContain('服务重启，已从断点继续')
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-state="1"]')).toBeTruthy())
+    expect(document.querySelector('[data-fork-explore-progress="1"]')).toBeNull()
+    // 那句话整段不再渲染（信息与「正在计算」重复），页面上只剩「正在计算」一行
+    expect(document.body.textContent).not.toContain('换因子')
+    const computing = document.querySelector('[data-fork-explore-computing="1"]') as HTMLElement
+    expect(computing.textContent?.length).toBeGreaterThan(0)
+  })
+
+  it('「历史条件」按钮紧跟「已搜索 · 保留」计数，不再顶到最右侧', async () => {
+    await renderPanel()
+    await waitForReady(() => expect(document.querySelector('[data-fork-explore-history="1"]')).toBeTruthy())
+    const history = document.querySelector('[data-fork-explore-history="1"]') as HTMLElement
+    const counts = history.previousElementSibling as HTMLElement
+    expect(counts.textContent).toContain('已搜索')
+    // 原来是 ml-auto 顶到最右；现在必须跟着计数，不加 ml-auto
+    expect(history.className).not.toContain('ml-auto')
   })
 })

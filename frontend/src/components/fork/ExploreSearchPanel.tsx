@@ -241,11 +241,12 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
           <span className="mx-1 opacity-50">·</span>
           {T.kept(status?.kept ?? 0)}
         </span>
+        {/* 历史条件紧跟计数（用户 2026-12-03：不要挪到最右侧） */}
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className="ml-auto h-7 px-2 text-[12px]"
+          className="h-7 px-2 text-[12px]"
           onClick={() => onOpenHistory?.()}
           data-fork-explore-history="1"
         >
@@ -365,12 +366,6 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
           <span className="shrink-0 text-[11px] text-muted-foreground">{T.preview}:</span>
           <span className="min-w-0 break-all text-[11px] leading-relaxed">{previewLine}</span>
         </div>
-        {status?.message ? (
-          <div className="flex gap-2" data-fork-explore-progress="1">
-            <span className="shrink-0 text-[11px] text-muted-foreground">{T.progress}:</span>
-            <span className="min-w-0 break-all text-[11px]">{status.message}</span>
-          </div>
-        ) : null}
       </div>
 
       {actionError ? <p className="text-[11px] text-rose-500">{actionError}</p> : null}

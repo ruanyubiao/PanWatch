@@ -36,15 +36,49 @@ export interface MetricSingleParams {
   min: number
   max: number
 }
-/** 箱体参数：与后端 ``BoxParams`` 一一对应（多传/少传都会被 extra=forbid 拒）。 */
+/** 箱体参数（箱体 → 突破 → 回踩）：与后端 ``BoxParams`` 一一对应（extra=forbid）。 */
 export interface BoxParams {
-  /** 箱体窗口（交易日，20–250） */
-  n: number
-  /** 终点偏移：0 = 含今天，1 = 到昨天为止 */
-  f: number
+  /** 中盘上限（亿元）：低于它是中小盘档 */
+  cap_mid_yi: number
+  /** 大盘上限（亿元）：高于它不做（超大盘） */
+  cap_large_yi: number
+  /** 中小盘档箱体长度（交易日） */
+  box_days_small: number
+  /** 大盘档箱体长度（交易日） */
+  box_days_large: number
+  /** 中小盘档前置下跌回看（交易日） */
+  pre_days_small: number
+  /** 大盘档前置下跌回看（交易日） */
+  pre_days_large: number
+  /** 前置最高收盘需高出上沿多少（%） */
+  pre_drop_pct: number
   /** 振幅下限 / 上限（%） */
   amp_min: number
   amp_max: number
+  /** 首尾收盘净位移上限（%） */
+  max_disp: number
+  /** 箱体日均成交额下限（万元） */
+  amt_min_wan: number
+  /** 箱体日均 / 前置日均（%），下限 */
+  amt_vs_pre_pct: number
+  /** 计算前置日均的窗口（交易日） */
+  pre_amt_days: number
+  /** 突破：收盘高出上沿（%） */
+  brk_pct: number
+  /** 突破日涨幅下限（%） */
+  brk_chg_pct: number
+  /** 突破日成交额 / 箱体日均（倍），下限 */
+  brk_amt_x: number
+  /** 突破量能上限（倍），0 = 不设上限 */
+  brk_amt_cap_x: number
+  /** 回踩窗口（交易日） */
+  retest_days: number
+  /** 回踩容差（%） */
+  retest_tol_pct: number
+  /** 回踩全程不得跌破上沿（%） */
+  retest_hold_pct: number
+  /** False = 不要回踩，突破当天即命中（调试用） */
+  require_retest: boolean
   /** 触碰与摆动点的容差（占箱体高度的百分比） */
   tol_zone: number
   /** 摆动点左右各看几根 */
@@ -53,14 +87,10 @@ export interface BoxParams {
   min_touch: number
   /** 中段（去掉上下各 20%）收盘占比下限（%） */
   mid_ratio: number
-  /** 首尾收盘净位移上限（%） */
-  max_disp: number
   /** 回归斜率上限（%，窗口涨幅口径） */
   max_slope: number
   /** 越界插针容差（%），0 = 关闭 */
   spike_pct: number
-  /** strict = 另要求摆动点确认；base = 只看触碰与形状 */
-  mode: 'strict' | 'base'
 }
 
 /** 区间形状的参数（倒数第 n ～ m 日，n 更近）。 */
@@ -1384,47 +1414,98 @@ function candleDef<K extends ConditionName>(name: K, bullish: boolean): Conditio
 export const CONDITION_DEFS_ZH: ConditionDefMap = {
   box: {
     name: 'box',
-    label: '箱体（矩形横盘）',
+    label: '箱体突破回踩',
     category: 'K 线',
     description:
-      '判断最近 N 个交易日是不是一个矩形箱体：上沿取最高价 95 分位、下沿取最低价 5 分位，' +
-      '要求上下沿各被触碰至少 2 次、上下各至少 2 个摆动点（碰到后真的拐头），' +
-      '首尾收盘净位移不超过 20%、中段收盘占比不低于 50%，并且不允许有越过上沿太多的插针。' +
-      '默认参数（60 日 / 容差 15% 箱高 / 摆动窗口 3 根 / 插针 0.5%）在 2024-06 至 2026-11' +
-      '的历史上平均每天筛出 30 只（约占全市场 0.56%，中位 32、p90 52）。' +
-      '收紧前那套（容差 20% / 插针 1%）是 129 只/日 —— 一天看不完，所以收紧了：' +
-      '插针是最强的限制项（放到 1% 就回到 111 只），容差是次要旋钮（10% 约 92 只、30% 约 155 只，' +
-      '都在插针 1% 的口径下）。',
+      '一条条件走完四段：① 之前有过下跌（前置回看窗口里的最高收盘高出箱体上沿一定幅度）；' +
+      '② 矩形箱体（上沿=最高价 95 分位、下沿=最低价 5 分位，振幅、净位移、日均成交额都要达标）；' +
+      '③ 放量突破（收盘高出上沿、当日涨幅、成交额相对箱体日均的倍数）；' +
+      '④ 回踩确认（突破后最低价回到上沿附近、当天收阳、全程收盘不破位）。' +
+      '命中含义是「今天就是回踩确认日」，买入点是次日开盘。箱体长度与前置回看按市值分档：' +
+      '中小盘 60/120 日，大盘 120/250 日，超过大盘上限（默认 300 亿）不做。',
     defaults: {
-      n: 60,
-      f: 0,
-      amp_min: 3,
+      cap_mid_yi: 150,
+      cap_large_yi: 300,
+      box_days_small: 60,
+      box_days_large: 120,
+      pre_days_small: 120,
+      pre_days_large: 250,
+      pre_drop_pct: 15,
+      amp_min: 5,
       amp_max: 35,
+      max_disp: 20,
+      amt_min_wan: 3000,
+      amt_vs_pre_pct: 50,
+      pre_amt_days: 60,
+      brk_pct: 2,
+      brk_chg_pct: 2.5,
+      brk_amt_x: 1.8,
+      brk_amt_cap_x: 6,
+      retest_days: 15,
+      retest_tol_pct: 5,
+      retest_hold_pct: 2,
+      require_retest: true,
       tol_zone: 15,
       swing: 3,
       min_touch: 2,
       mid_ratio: 50,
-      max_disp: 20,
       max_slope: 10,
       spike_pct: 0.5,
-      mode: 'strict',
     },
     summary: p => {
-      const end = p.f > 0 ? `（截至倒数第 ${p.f} 日）` : ''
-      const swing = p.mode === 'strict' ? `摆动点 ${p.swing} 根` : '只看触碰'
-      return `箱体 ${p.n} 日${end} · 振幅 ${p.amp_min}–${p.amp_max}% · 容差 ${p.tol_zone}% 箱高 · ${swing}`
+      const tier = `箱体 ${p.box_days_small}/${p.box_days_large} 日`
+      const brk = `突破 +${p.brk_pct}% · 量 ${p.brk_amt_x}${p.brk_amt_cap_x > 0 ? `–${p.brk_amt_cap_x}` : ''}×`
+      const retest = p.require_retest ? `回踩 ≤${p.retest_days} 日 容差 ${p.retest_tol_pct}%` : '不要回踩'
+      return `${tier} · ${brk} · ${retest}`
     },
-    requiredBars: p => Math.max(1, Math.trunc(p.n)) + Math.max(0, Math.trunc(p.f)) + 1,
+    requiredBars: p =>
+      Math.max(1, Math.trunc(p.pre_days_small), Math.trunc(p.pre_days_large)) +
+      Math.max(1, Math.trunc(p.box_days_small), Math.trunc(p.box_days_large)) +
+      Math.max(0, Math.trunc(p.retest_days)) +
+      2,
     validate: (p, tradingDays) => {
       const errors: string[] = []
-      // 窗口上限固定 250，不受「统计窗口」限制：后端 required_bars 会自己多取
+      // 取数根数由 requiredBars 自己顶上去，不受「统计窗口」限制
       void tradingDays
-      if (!Number.isInteger(p.n) || p.n < 20 || p.n > 250) {
-        errors.push('箱体窗口需为 20 至 250 个交易日')
+      if (!(p.cap_mid_yi >= 1 && p.cap_mid_yi < p.cap_large_yi && p.cap_large_yi <= 20000)) {
+        errors.push('市值分档需满足「中盘上限 < 大盘上限」，且在 1–20000 亿之间')
       }
-      if (!Number.isInteger(p.f) || p.f < 0 || p.f > 60) errors.push('终点偏移需为 0 至 60')
+      if (!Number.isInteger(p.box_days_small) || p.box_days_small < 20 || p.box_days_small > 250) {
+        errors.push('中小盘箱体长度需为 20 至 250 个交易日')
+      }
+      if (!Number.isInteger(p.box_days_large) || p.box_days_large < 20 || p.box_days_large > 400) {
+        errors.push('大盘箱体长度需为 20 至 400 个交易日')
+      }
+      if (!Number.isInteger(p.pre_days_small) || p.pre_days_small < 0 || p.pre_days_small > 500) {
+        errors.push('中小盘前置下跌回看需为 0 至 500 个交易日')
+      }
+      if (!Number.isInteger(p.pre_days_large) || p.pre_days_large < 0 || p.pre_days_large > 500) {
+        errors.push('大盘前置下跌回看需为 0 至 500 个交易日')
+      }
+      if (!(p.pre_drop_pct >= 0 && p.pre_drop_pct <= 90)) errors.push('前置下跌幅度需为 0% 至 90%')
       if (!(p.amp_min >= 0.5 && p.amp_min < p.amp_max && p.amp_max <= 100)) {
         errors.push('振幅下限需小于上限，且都在 0.5% 至 100% 之间')
+      }
+      if (!(p.max_disp >= 1 && p.max_disp <= 100)) errors.push('净位移上限需为 1% 至 100%')
+      if (!(p.amt_min_wan >= 0)) errors.push('箱体日均成交额需为 0 至 1000 亿元')
+      if (!Number.isInteger(p.pre_amt_days) || p.pre_amt_days < 1 || p.pre_amt_days > 250) {
+        errors.push('前置日均窗口需为 1 至 250 个交易日')
+      }
+      if (!(p.amt_vs_pre_pct >= 0 && p.amt_vs_pre_pct <= 1000)) {
+        errors.push('箱体日均 / 前置日均需为 0% 至 1000%')
+      }
+      if (!(p.brk_pct >= 0 && p.brk_pct <= 50)) errors.push('突破幅度需为 0% 至 50%')
+      if (!(p.brk_chg_pct >= 0 && p.brk_chg_pct <= 30)) errors.push('突破日涨幅需为 0% 至 30%')
+      if (!(p.brk_amt_x >= 0.1 && p.brk_amt_x <= 50)) errors.push('突破量能倍数需为 0.1 至 50 倍')
+      if (!(p.brk_amt_cap_x >= 0 && p.brk_amt_cap_x <= 100)) {
+        errors.push('突破量能上限需为 0 至 100 倍（0 = 不设上限）')
+      }
+      if (!Number.isInteger(p.retest_days) || p.retest_days < 1 || p.retest_days > 60) {
+        errors.push('回踩窗口需为 1 至 60 个交易日')
+      }
+      if (!(p.retest_tol_pct >= 1 && p.retest_tol_pct <= 30)) errors.push('回踩容差需为 1% 至 30%')
+      if (!(p.retest_hold_pct >= 0 && p.retest_hold_pct <= 30)) {
+        errors.push('回踩不破位幅度需为 0% 至 30%')
       }
       if (!(p.tol_zone >= 1 && p.tol_zone <= 50)) errors.push('触碰容差需为箱体高度的 1% 至 50%')
       if (!Number.isInteger(p.swing) || p.swing < 1 || p.swing > 10) errors.push('摆动窗口需为 1 至 10 根')
@@ -1432,7 +1513,6 @@ export const CONDITION_DEFS_ZH: ConditionDefMap = {
         errors.push('最少触碰次数需为 1 至 5')
       }
       if (!(p.mid_ratio >= 0 && p.mid_ratio <= 100)) errors.push('中段占比需为 0% 至 100%')
-      if (!(p.max_disp >= 1 && p.max_disp <= 100)) errors.push('净位移上限需为 1% 至 100%')
       if (!(p.max_slope >= 0 && p.max_slope <= 100)) errors.push('斜率上限需为 0% 至 100%')
       if (!(p.spike_pct >= 0 && p.spike_pct <= 20)) errors.push('越界插针容差需为 0% 至 20%')
       return errors

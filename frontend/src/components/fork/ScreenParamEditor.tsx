@@ -73,28 +73,48 @@ const PARAM_TEXTS_ZH = {
   spanEnd: '终点 F（倒数第 F 日）',
   endEmpty: 'F 留空 = 统计窗口的最后一天（也是「倒数第几日」，不是数量）',
 
-  // ---- 箱体编辑器的文案（2026-12-03 收紧后：容差 15% 箱高、插针 0.5%）
+  // ---- 箱体编辑器的文案（2026-12-03 定稿：箱体 → 突破 → 回踩，一条链路一个条件）
   boxIntro:
-    '上沿=最高价 95 分位、下沿=最低价 5 分位。振幅、容差、摆动窗口三个参数直接决定能筛出多少只；' +
-    '默认值（容差 15% 箱高、插针 0.5%）在 2024-06 至 2026-11 上平均每天筛出 30 只（约 0.56% 全市场），' +
-    '插针放到 1% 就回到 111 只/日 —— 插针是最强的限制项。',
-  boxWindow: '箱体窗口',
-  boxOffset: '终点偏移',
-  boxSwing: '摆动窗口',
+    '今天是「箱体突破后回踩确认日」才命中，买入点=次日开盘。四段依次判：前置下跌 → 矩形箱体 → ' +
+    '放量突破 → 回踩不破位。所有阈值可调，默认值来自规格里的标定。',
+  boxGroupTier: 'A 市值分档与窗口',
+  boxGroupBox: 'B 箱体条件',
+  boxGroupBreak: 'C 突破条件',
+  boxGroupRetest: 'D 回踩条件',
+  boxGroupShape: '形状护栏（挡单边通道伪装成矩形）',
+  boxCapMid: '中盘上限 亿',
+  boxCapLarge: '大盘上限 亿',
+  boxDaysSmall: '中小盘箱体 日',
+  boxDaysLarge: '大盘箱体 日',
+  boxPreSmall: '中小盘前置 日',
+  boxPreLarge: '大盘前置 日',
+  boxPreDrop: '前置跌幅 %',
   boxAmpMin: '振幅下限 %',
   boxAmpMax: '振幅上限 %',
+  boxDisp: '净位移 %',
+  boxAmtMin: '日均成交额 万',
+  boxAmtVsPre: '占前置日均 %',
+  boxPreAmtDays: '前置日均窗口 日',
+  boxBrkPct: '突破幅度 %',
+  boxBrkChg: '突破日涨幅 %',
+  boxBrkAmt: '突破量能 ≥倍',
+  boxBrkAmtCap: '突破量能 ≤倍',
+  boxRetestDays: '回踩窗口 日',
+  boxRetestTol: '回踩容差 %',
+  boxRetestHold: '不破位 %',
+  boxSwing: '摆动窗口',
   boxTol: '容差 % 箱高',
   boxTouch: '最少触碰',
   boxMid: '中段占比 %',
-  boxDisp: '净位移 %',
   boxSlope: '斜率上限 %',
   boxSpike: '插针容差 %',
-  boxModeLabel: '确认方式',
-  boxModeStrict: '摆动点确认',
-  boxModeBase: '只看触碰',
-  boxNoteTol: '容差按「箱体高度」算，不按价格：5% 高的箱子容差 15% 就是 0.75% 价，不会因为箱子矮就变松。',
-  boxNoteOffset: '终点偏移填 0 = 含今天；做「突破前一天」的判定时填 1。',
-  boxNoteTouch: '只看触碰时容差再大也几乎人人都过 —— 分位边界会让上下沿自动各有 3 根触碰，所以默认要摆动点确认。',
+  boxRequireRetest: '必须有回踩确认',
+  boxNoteTier:
+    '市值 <中盘上限 用「中小盘」那档的箱体/前置天数，介于两档之间用「大盘」档；超过大盘上限不做（超大盘）。',
+  boxNoteAmt: '箱体日均成交额要 ≥ 这个绝对值，且 ≥ 前置日均的这一比例 —— 说明在吸筹，不是出货。',
+  boxNoteCap: '突破量能倍数超过上限视为一次性出货（实测 ≥6 倍最差），填 0 = 不设上限。',
+  boxNoteRetest: '突破后第一次回踩必须落在今天、当天收阳，且从突破日起收盘从不跌破「上沿 − 不破位%」。',
+  boxNoteShape: '容差按「箱体高度」算不按价格；插针 0.5% 是最强限制项，放到 1% 命中数会翻几倍。',
 }
 
 /**
@@ -551,11 +571,11 @@ function MetricParamFields({
 }: {
   name: ConditionName
   editor: ParamEditorKind
-  draft: Record<string, number | string>
+  draft: Record<string, number | string | boolean>
   tradingDays: number
   invalid: boolean
   onTouched: () => void
-  onPatch: (patch: Record<string, number | string>) => void
+  onPatch: (patch: Record<string, number | string | boolean>) => void
 }) {
   const M = METRIC_TEXTS_ZH
   const spec = metricOf(name)
@@ -603,54 +623,98 @@ function MetricParamFields({
   )
 
   if (editor === 'box') {
-    // 箱体：参数全部可调，默认值就是历史校准过的那一套（60 日 / 20% 箱高 / 摆动 3 根）
-    const mode = draft.mode === 'base' ? 'base' : 'strict'
+    // 箱体链路：A 市值分档 / B 箱体 / C 突破 / D 回踩 / 形状护栏，全部可调
     const B = PARAM_TEXTS_ZH
+    const requireRetest = draft.require_retest !== false
+    const group = (title: string, body: React.ReactNode) => (
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-foreground/80">{title}</div>
+        {body}
+      </div>
+    )
     return (
-      <div className="space-y-2" data-fork-screen-metric-editor="box">
+      <div className="space-y-2.5" data-fork-screen-metric-editor="box">
         <div className="text-[11px] leading-4 text-muted-foreground">{B.boxIntro}</div>
-        <div className="grid grid-cols-3 gap-2">
-          {field('n', B.boxWindow, 20, 250)}
-          {field('f', B.boxOffset, 0, 60)}
-          {field('swing', B.boxSwing, 1, 10)}
-          {field('amp_min', B.boxAmpMin, 0.5, 100, false)}
-          {field('amp_max', B.boxAmpMax, 0.5, 100, false)}
-          {field('tol_zone', B.boxTol, 1, 50, false)}
-          {field('min_touch', B.boxTouch, 1, 5)}
-          {field('mid_ratio', B.boxMid, 0, 100, false)}
-          {field('max_disp', B.boxDisp, 1, 100, false)}
-          {field('max_slope', B.boxSlope, 0, 100, false)}
-          {field('spike_pct', B.boxSpike, 0, 20, false)}
-        </div>
-        <div className="flex items-center gap-1">
-          <span className="text-[11px] text-muted-foreground">{B.boxModeLabel}</span>
-          {(
-            [
-              ['strict', B.boxModeStrict],
-              ['base', B.boxModeBase],
-            ] as const
-          ).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={mode === value}
-              data-fork-screen-box-mode={value}
-              onClick={() => onPatch({ mode: value })}
-              className={`rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
-                mode === value
-                  ? 'border-primary/60 bg-primary/10 text-primary'
-                  : 'border-border text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="space-y-0.5 text-[11px] leading-4 text-muted-foreground">
-          <div>{B.boxNoteTol}</div>
-          <div>{B.boxNoteOffset}</div>
-          <div>{B.boxNoteTouch}</div>
-        </div>
+
+        {group(
+          B.boxGroupTier,
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {field('cap_mid_yi', B.boxCapMid, 1, 20000, false)}
+              {field('cap_large_yi', B.boxCapLarge, 1, 20000, false)}
+              {field('pre_drop_pct', B.boxPreDrop, 0, 90, false)}
+              {field('box_days_small', B.boxDaysSmall, 20, 250)}
+              {field('box_days_large', B.boxDaysLarge, 20, 400)}
+              {field('pre_amt_days', B.boxPreAmtDays, 1, 250)}
+              {field('pre_days_small', B.boxPreSmall, 0, 500)}
+              {field('pre_days_large', B.boxPreLarge, 0, 500)}
+            </div>
+            <div className="text-[11px] leading-4 text-muted-foreground">{B.boxNoteTier}</div>
+          </>,
+        )}
+
+        {group(
+          B.boxGroupBox,
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {field('amp_min', B.boxAmpMin, 0.5, 100, false)}
+              {field('amp_max', B.boxAmpMax, 0.5, 100, false)}
+              {field('max_disp', B.boxDisp, 1, 100, false)}
+              {field('amt_min_wan', B.boxAmtMin, 0, 10000000, false)}
+              {field('amt_vs_pre_pct', B.boxAmtVsPre, 0, 1000, false)}
+            </div>
+            <div className="text-[11px] leading-4 text-muted-foreground">{B.boxNoteAmt}</div>
+          </>,
+        )}
+
+        {group(
+          B.boxGroupBreak,
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {field('brk_pct', B.boxBrkPct, 0, 50, false)}
+              {field('brk_chg_pct', B.boxBrkChg, 0, 30, false)}
+              {field('brk_amt_x', B.boxBrkAmt, 0.1, 50, false)}
+              {field('brk_amt_cap_x', B.boxBrkAmtCap, 0, 100, false)}
+            </div>
+            <div className="text-[11px] leading-4 text-muted-foreground">{B.boxNoteCap}</div>
+          </>,
+        )}
+
+        {group(
+          B.boxGroupRetest,
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {field('retest_days', B.boxRetestDays, 1, 60)}
+              {field('retest_tol_pct', B.boxRetestTol, 1, 30, false)}
+              {field('retest_hold_pct', B.boxRetestHold, 0, 30, false)}
+            </div>
+            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+              <input
+                type="checkbox"
+                data-fork-screen-box-retest="1"
+                checked={requireRetest}
+                onChange={event => onPatch({ require_retest: event.target.checked })}
+              />
+              {B.boxRequireRetest}
+            </label>
+            <div className="text-[11px] leading-4 text-muted-foreground">{B.boxNoteRetest}</div>
+          </>,
+        )}
+
+        {group(
+          B.boxGroupShape,
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              {field('tol_zone', B.boxTol, 1, 50, false)}
+              {field('swing', B.boxSwing, 1, 10)}
+              {field('min_touch', B.boxTouch, 1, 5)}
+              {field('mid_ratio', B.boxMid, 0, 100, false)}
+              {field('max_slope', B.boxSlope, 0, 100, false)}
+              {field('spike_pct', B.boxSpike, 0, 20, false)}
+            </div>
+            <div className="text-[11px] leading-4 text-muted-foreground">{B.boxNoteShape}</div>
+          </>,
+        )}
       </div>
     )
   }
