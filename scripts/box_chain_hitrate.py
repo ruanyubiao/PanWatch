@@ -50,9 +50,16 @@ SELECT trade_date, open, close, pre_close, adj_factor,
        traded, amount, total_market_cap, high, low, symbol
 FROM stock_daily
 WHERE trade_date BETWEEN %s AND %s
-  AND (symbol LIKE 'sh6%%' OR symbol LIKE 'sz0%%' OR symbol LIKE 'sz3%%')
+  AND ({scope})
 ORDER BY symbol, trade_date
 """
+#: 市场范围（2026-12-03 加：全市场一次 500MB+，4G 云的 mysqld 会被挤 OOM，
+#: 所以默认只跑沪市主板，分市场跑完再相加）
+SCOPE_SH_MAIN = (
+    "symbol LIKE 'sh600%%' OR symbol LIKE 'sh601%%' "
+    "OR symbol LIKE 'sh603%%' OR symbol LIKE 'sh605%%'"
+)
+SCOPE_ALL = "symbol LIKE 'sh6%%' OR symbol LIKE 'sz0%%' OR symbol LIKE 'sz3%%'"
 #: 列顺序刻意与 ``build_series`` 的期望一致（日期/OHLC/复权 + 量价列），
 #: 这样 ``rows[i-k+1:i+1]`` 可以原样喂给引擎；``symbol`` 放最后只为分组。
 SYMBOL_COL = 10
@@ -154,6 +161,12 @@ def main() -> int:
     ap.add_argument("--from", dest="start", default="2024-06-03")
     ap.add_argument("--to", dest="end", default="")
     ap.add_argument("--every", type=int, default=3, help="每 N 个交易日评估一天")
+    ap.add_argument(
+        "--market",
+        choices=("sh-main", "all"),
+        default="sh-main",
+        help="sh-main = 沪市主板（600/601/603/605），all = 沪深全市场（内存/DB 压力大）",
+    )
     args = ap.parse_args()
 
     rule = payload()
@@ -180,7 +193,7 @@ def main() -> int:
     # 流式读：ORDER BY symbol，凑齐一只股票就判一只，只留当前这只的行。
     # （一次性把 3 年 × 5500 只装进 dict 要 600MB+，云上只有 1GB 可用）
     cur = conn.cursor(pymysql.cursors.SSCursor)
-    cur.execute(SQL, (warmup_start, end))
+    cur.execute(SQL.format(scope=SCOPE_SH_MAIN if args.market == "sh-main" else SCOPE_ALL), (warmup_start, end))
     start_day = dt.date.fromisoformat(args.start)
     counts: dict[dt.date, int] = defaultdict(int)
     evaluated: set[dt.date] = set()

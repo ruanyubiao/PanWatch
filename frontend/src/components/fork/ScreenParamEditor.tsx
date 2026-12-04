@@ -102,6 +102,7 @@ const PARAM_TEXTS_ZH = {
   boxRetestDays: '回踩窗口 日',
   boxRetestTol: '回踩容差 %',
   boxRetestHold: '不破位 %',
+  boxRetestValid: '回踩有效 日',
   boxSwing: '摆动窗口',
   boxTol: '容差 % 箱高',
   boxTouch: '最少触碰',
@@ -113,8 +114,9 @@ const PARAM_TEXTS_ZH = {
     '市值 <中盘上限 用「中小盘」那档的箱体/前置天数，介于两档之间用「大盘」档；超过大盘上限不做（超大盘）。',
   boxNoteAmt: '箱体日均成交额要 ≥ 这个绝对值，且 ≥ 前置日均的这一比例 —— 说明在吸筹，不是出货。',
   boxNoteCap: '突破量能倍数超过上限视为一次性出货（实测 ≥6 倍最差），填 0 = 不设上限。',
-  boxNoteRetest: '突破后第一次回踩必须落在今天、当天收阳，且从突破日起收盘从不跌破「上沿 − 不破位%」。',
-  boxNoteShape: '容差按「箱体高度」算不按价格；插针 0.5% 是最强限制项，放到 1% 命中数会翻几倍。',
+  boxNoteRetest:
+    '突破后第一次回踩那天算起点，之后「回踩有效 日」天内都算有效（0 = 只有当天）；命中日必须收阳，且从突破日起收盘从不跌破「上沿 − 不破位%」。',
+  boxNoteShape: '容差按「箱体高度」算不按价格；插针是最强限制项（0.5% 约等于箱体里不许带影线，2% 才有可利用的信号量）。',
 }
 
 /**
@@ -687,6 +689,7 @@ function MetricParamFields({
               {field('retest_days', B.boxRetestDays, 1, 60)}
               {field('retest_tol_pct', B.boxRetestTol, 1, 30, false)}
               {field('retest_hold_pct', B.boxRetestHold, 0, 30, false)}
+              {field('retest_valid_days', B.boxRetestValid, 0, 30)}
             </div>
             <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <input

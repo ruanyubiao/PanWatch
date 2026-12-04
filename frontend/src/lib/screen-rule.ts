@@ -77,6 +77,8 @@ export interface BoxParams {
   retest_tol_pct: number
   /** 回踩全程不得跌破上沿（%） */
   retest_hold_pct: number
+  /** 第一次回踩后多少个交易日内仍算有效（0 = 只有回踩当天） */
+  retest_valid_days: number
   /** False = 不要回踩，突破当天即命中（调试用） */
   require_retest: boolean
   /** 触碰与摆动点的容差（占箱体高度的百分比） */
@@ -1444,18 +1446,21 @@ export const CONDITION_DEFS_ZH: ConditionDefMap = {
       retest_days: 15,
       retest_tol_pct: 5,
       retest_hold_pct: 2,
+      retest_valid_days: 3,
       require_retest: true,
       tol_zone: 15,
       swing: 3,
       min_touch: 2,
       mid_ratio: 50,
       max_slope: 10,
-      spike_pct: 0.5,
+      spike_pct: 2,
     },
     summary: p => {
       const tier = `箱体 ${p.box_days_small}/${p.box_days_large} 日`
       const brk = `突破 +${p.brk_pct}% · 量 ${p.brk_amt_x}${p.brk_amt_cap_x > 0 ? `–${p.brk_amt_cap_x}` : ''}×`
-      const retest = p.require_retest ? `回踩 ≤${p.retest_days} 日 容差 ${p.retest_tol_pct}%` : '不要回踩'
+      const retest = p.require_retest
+        ? `回踩 ≤${p.retest_days} 日 容差 ${p.retest_tol_pct}% 有效 ${p.retest_valid_days} 日`
+        : '不要回踩'
       return `${tier} · ${brk} · ${retest}`
     },
     requiredBars: p =>
@@ -1506,6 +1511,13 @@ export const CONDITION_DEFS_ZH: ConditionDefMap = {
       if (!(p.retest_tol_pct >= 1 && p.retest_tol_pct <= 30)) errors.push('回踩容差需为 1% 至 30%')
       if (!(p.retest_hold_pct >= 0 && p.retest_hold_pct <= 30)) {
         errors.push('回踩不破位幅度需为 0% 至 30%')
+      }
+      if (
+        !Number.isInteger(p.retest_valid_days) ||
+        p.retest_valid_days < 0 ||
+        p.retest_valid_days > 30
+      ) {
+        errors.push('回踩有效天数需为 0 至 30 个交易日')
       }
       if (!(p.tol_zone >= 1 && p.tol_zone <= 50)) errors.push('触碰容差需为箱体高度的 1% 至 50%')
       if (!Number.isInteger(p.swing) || p.swing < 1 || p.swing > 10) errors.push('摆动窗口需为 1 至 10 根')

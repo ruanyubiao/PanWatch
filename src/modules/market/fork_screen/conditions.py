@@ -1635,8 +1635,10 @@ class BoxParams(_Strict):
        ``amt_min_wan`` 万元且 ≥ 前置 ``pre_amt_days`` 日均的 ``amt_vs_pre_pct``。
     4. 前置下跌（A1）：箱体之前 ``pre_days`` 根里出现过的最高收盘，要高出箱体
        上沿 ``pre_drop_pct`` —— 保证箱体「远离套牢区」，不是一路贴着天花板横。
-    5. 回踩（D）：突破后最低价第一次回到上沿 ``retest_tol_pct`` 以内那天必须是
-       **今天**，且当天收阳；从突破日到今天收盘从不跌破上沿 ``retest_hold_pct``。
+    5. 回踩（D）：突破后最低价第一次回到上沿 ``retest_tol_pct`` 以内那天，就是
+       「回踩确认起点」；**命中日 = 那一天，或其后 ``retest_valid_days`` 个交易日
+       内**（0 = 只有回踩当天算），且今天收阳；从突破日到今天收盘从不跌破上沿
+       ``retest_hold_pct``。
 
     ``require_retest=False`` 时退化成「突破当天就命中」，只用于调试比对，默认关。
 
@@ -1691,6 +1693,8 @@ class BoxParams(_Strict):
     retest_tol_pct: float = 5.0
     #: 回踩全程收盘不得跌破上沿多少（%）
     retest_hold_pct: float = 2.0
+    #: 第一次回踩之后，多少个交易日内仍然算有效（0 = 只有回踩当天算）
+    retest_valid_days: int = 3
     #: False = 不要回踩，突破当天即命中（只用于调试）
     require_retest: bool = True
 
@@ -1706,7 +1710,9 @@ class BoxParams(_Strict):
     #: 回归斜率上限（窗口涨幅口径，%）
     max_slope: float = 10.0
     #: 越界插针容差（%）：窗口内最高价不得超过上沿这么多，0 = 关闭
-    spike_pct: float = 0.5
+    #: 2026-12-03 校准值 0.5 实际上等于「箱体里不允许带影线」，整条链路一年只出
+    #: 几次信号；按用户 2026-12-03 的决定放宽到 2.0。
+    spike_pct: float = 2.0
 
 
 class MaCrossParams(_Strict):
@@ -1913,6 +1919,7 @@ def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
     pre_drop = float(params.pre_drop_pct)
     tol = float(params.retest_tol_pct)
     hold = float(params.retest_hold_pct)
+    retest_valid = max(0, int(params.retest_valid_days))
 
     # 突破日从最近往回找；找到一条成立就命中
     for off in range(1, retest_days + 1) if require_retest else (0,):
@@ -1995,7 +2002,8 @@ def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
         if not require_retest:
             return True
 
-        # D：突破后第一次回踩必须落在今天，且全程不破位（同样比复权收盘）
+        # D：突破后第一次回踩日；命中日 = 回踩当天，或其后 retest_valid 天内
+        #（回踩日之后到今天仍不得收盘破位，一旦破位整个信号作废）
         floor = upper * (1 - hold / 100.0)
         touch_limit = upper * (1 + tol / 100.0)
         first_touch = None
@@ -2007,8 +2015,18 @@ def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
             if _valid(low_t) and _r(low_t) <= _r(touch_limit):
                 first_touch = t
                 break
-        if first_touch != last:
+        if first_touch is None or first_touch < 0:
             continue
+        if last > first_touch + retest_valid:
+            continue
+        if first_touch < last:
+            broken = False
+            for t in range(first_touch + 1, last + 1):
+                if _r(bars[t].c_adj) < _r(floor):
+                    broken = True
+                    break
+            if broken:
+                continue
         return True
     return False
 
@@ -2158,6 +2176,8 @@ def _validate_box(params: BoxParams, trading_days: int) -> list[str]:
         errors.append("回踩容差需为 1% 至 30%")
     if not 0 <= float(params.retest_hold_pct) <= 30:
         errors.append("回踩不破位幅度需为 0% 至 30%")
+    if not 0 <= int(params.retest_valid_days) <= 30:
+        errors.append("回踩有效天数需为 0 至 30 个交易日")
     if not 1 <= float(params.tol_zone) <= 50:
         errors.append("触碰容差需为箱体高度的 1% 至 50%")
     if not 1 <= int(params.swing) <= 10:

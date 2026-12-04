@@ -37,13 +37,14 @@ describe('箱体突破回踩条件定义', () => {
       retest_days: 15,
       retest_tol_pct: 5,
       retest_hold_pct: 2,
+      retest_valid_days: 3,
       require_retest: true,
       tol_zone: 15,
       swing: 3,
       min_touch: 2,
       mid_ratio: 50,
       max_slope: 10,
-      spike_pct: 0.5,
+      spike_pct: 2,
     })
   })
 
