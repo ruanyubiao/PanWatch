@@ -11,7 +11,9 @@
 set -u
 
 PY=/opt/PanWatch/venv/bin/python
-SCRIPTS=/opt/PanWatch/scripts
+# 脚本目录跟着自己走：10-publish 只铺 app/，若写死 /opt/PanWatch/scripts，
+# 从 app/scripts 启动时会悄悄用上旧版 score_presets/mutate_presets（曾因此静默失效）。
+SCRIPTS=$(cd "$(dirname "$0")" && pwd)
 DATA=/opt/PanWatch/data
 LOG=$DATA/preset_daily.log
 LIMIT=${MUTATE_LIMIT:-12}

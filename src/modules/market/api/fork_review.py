@@ -110,6 +110,17 @@ def review_backfill(req: BackfillRequest):
         raise _bad(503, "no_data", str(exc)) from exc
 
 
+@router.get("/review/jobs")
+def review_jobs():
+    """只读：fork 侧挂在 PanWatch 调度器上的定时作业（原来在 crontab 里）。
+
+    必须声明在 ``/review/{review_id}`` 之前，否则 ``jobs`` 会先被当成 int 解析而 422。
+    """
+    from ..fork_review import jobs as jobs_mod
+
+    return {"jobs": jobs_mod.list_jobs()}
+
+
 @router.get("/review/{review_id}")
 def review_detail(review_id: int):
     row = store.get(review_id)
