@@ -140,10 +140,23 @@ def test_标准链路命中():
     assert run(build()) is True
 
 
-def test_回踩当天不是最后一根_不命中():
-    # 回踩发生在 3 天前，今天只是继续走高 —— 「回踩确认日」必须在今天
+def test_回踩后3天内仍算有效_命中():
+    # 2026-12-03 放宽：第一次回踩之后 retest_valid_days（默认 3）天内都算有效，
+    # 不再要求「回踩当天正好是今天」。
     series = build(retest=3, retest_touch_at=0)
+    assert run(series) is True
+
+
+def test_回踩超出有效天数不命中():
+    # 回踩发生在 7 个交易日前，超过默认 3 天的有效期
+    series = build(retest=8, retest_touch_at=0)
     assert run(series) is False
+
+
+def test_回踩有效天数填0_只有当天命中():
+    series = build(retest=3, retest_touch_at=0)
+    assert run(series, retest_valid_days=0) is False
+    assert run(build(retest=1, retest_touch_at=0), retest_valid_days=0) is True
 
 
 def test_回踩日收阴不命中():
