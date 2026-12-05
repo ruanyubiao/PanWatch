@@ -64,6 +64,7 @@ import {
 import { FOLLOWED_ON_BY_DEFAULT, StockFilterBar } from '@/components/fork/StockFilterBar'
 import { FollowedSwitch } from '@/components/fork/FollowedSwitch'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
+import { AnalogButton } from '@/components/fork/AnalogButton'
 import { BuildMetaStrip, type BuildMeta } from '@/components/fork/BuildMetaStrip'
 import {
   StockMarketTable,
@@ -2216,6 +2217,8 @@ export default function StocksPage() {
         </Button>
         {/* fork：深度分析2 —— DSA 口径决策报告，紧跟在「深度分析」右边，新窗口打开 */}
         <Dsa2Button symbol={row.code} label={cardTexts.dsaAnalysis} />
+        {/* fork：历史曲线对照 —— 把这只票最近的形态写成条件，去历史里找同类窗口 */}
+        <AnalogButton symbol={row.code} label={cardTexts.historyAnalog} />
         <Button
           variant="ghost"
           size="icon"
@@ -2305,6 +2308,7 @@ export default function StocksPage() {
     // fork：深度分析2（DSA 风格决策报告，新窗口）。文案写死在这里而不是 i18n 资源里：
     // 这个功能只有中文界面在用，放进 locales 要同时维护 zh/en 两份 key。
     dsaAnalysis: '深度分析2',
+    historyAnalog: '历史曲线对照',
     detail: stockT('stocksPage.messages.detail'),
     follow: '关注',
     unfollow: '取消关注',

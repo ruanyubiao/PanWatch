@@ -32,6 +32,7 @@ from src.modules.automation.api import agents, suggestions, templates
 from src.modules.market.api import (
     discovery,
     fork_analysis,
+    fork_analog,
     fork_dsa,
     fork_explore,
     fork_infer,
@@ -132,6 +133,12 @@ app.include_router(
 # 业务逻辑在 src/modules/market/fork_review/。
 app.include_router(
     fork_review.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork: 历史曲线对照（分析页操作列 → /analog/:symbol 新窗口）。把一只票最近
+# N 个交易日的形态写成一条条件，去历史里找同类窗口回放打分，可存成正式条件。
+# 路径 /api/stocks/analog/*，业务逻辑在 src/modules/market/fork_analog/。
+app.include_router(
+    fork_analog.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork（深度分析2）：队列消费线程随服务启动拉起 —— 否则重启前排队的任务要等到
 # 下一次有人点「分析」才会被认领。ensure_started 幂等，重复注册无副作用。

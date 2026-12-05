@@ -1,0 +1,173 @@
+/**
+ * 「历史曲线对照」页（/analog/:symbol）—— 用户 2026-12-05 的那条需求。
+ *
+ * 钉住的都是「页面说了但可能没做到」的事：
+ * - 打开页面**不发**任何请求（搜索是由人点的，不是一进来就跑）；
+ * - 点「开始搜索」只调一次接口，并把生成的条件渲染出来（条件先于分数出现）；
+ * - 回放中按钮变成「停止搜索」，出结果才出现分数与「保存」；
+ * - 保存按钮只在 done 时可点，点完变「已保存」。
+ */
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import ForkAnalogPage, { ANALOG_TEXTS_ZH as T } from '../ForkAnalog'
+
+const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 15000 })
+
+const start = vi.fn()
+const status = vi.fn()
+const stop = vi.fn()
+const save = vi.fn()
+
+vi.mock('@/lib/analog-api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/analog-api')>('@/lib/analog-api')
+  return {
+    ...actual,
+    startAnalog: (...args: unknown[]) => start(...args),
+    getAnalogStatus: (...args: unknown[]) => status(...args),
+    stopAnalog: (...args: unknown[]) => stop(...args),
+    saveAnalog: (...args: unknown[]) => save(...args),
+  }
+})
+
+const RULE = {
+  trading_days: 30,
+  markets: ['sh', 'sz', 'cyb', 'kcb'],
+  include_st: false,
+  rule: {
+    type: 'group' as const,
+    operator: 'AND' as const,
+    children: [
+      { type: 'condition' as const, name: 'change_pct_span', params: { n: 1, m: 30, min: -4, max: 8 } },
+      { type: 'condition' as const, name: 'market_cap_single', params: { n: 1, min: 40, max: 90 } },
+    ],
+  },
+}
+
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={['/analog/000975']}>
+      <Routes>
+        <Route path="/analog/:symbol" element={<ForkAnalogPage />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+describe('ForkAnalogPage', () => {
+  beforeEach(() => {
+    start.mockReset()
+    status.mockReset()
+    stop.mockReset()
+    save.mockReset()
+  })
+
+  it('打开页面不发请求', async () => {
+    renderPage()
+    await waitForReady(() => expect(screen.getByText(T.title)).toBeTruthy())
+    expect(start).not.toHaveBeenCalled()
+    expect(status).not.toHaveBeenCalled()
+  })
+
+  it('点开始搜索：调用接口并显示生成的条件', async () => {
+    start.mockResolvedValue({
+      item: {
+        id: 7,
+        symbol: 'sz000975',
+        code: '000975',
+        name: '山金国际',
+        window: 30,
+        asof: '2026-12-04',
+        status: 'running',
+        request: RULE,
+        values: { pct_span: 2.1 },
+        skipped: [],
+      },
+    })
+    status.mockResolvedValue({ run: null })
+
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: T.start }))
+
+    await waitForReady(() => expect(start).toHaveBeenCalledTimes(1))
+    expect(start).toHaveBeenCalledWith('000975', 30)
+    // 条件先出来（不等奖分）
+    await waitForReady(() => expect(screen.getByText(/统计窗口/)).toBeTruthy())
+    expect(document.querySelector('[data-fork-analog-rule]')).toBeTruthy()
+  })
+
+  it('回放中显示停止按钮，且有结果才出现分数与保存', async () => {
+    start.mockResolvedValue({
+      item: {
+        id: 8,
+        symbol: 'sz000975',
+        code: '000975',
+        name: '山金国际',
+        window: 30,
+        asof: '2026-12-04',
+        status: 'running',
+        request: RULE,
+      },
+    })
+    status.mockResolvedValue({ run: null })
+    stop.mockResolvedValue({
+      run: {
+        id: 8,
+        symbol: 'sz000975',
+        code: '000975',
+        window: 30,
+        status: 'stopped',
+        request: RULE,
+      },
+    })
+
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: T.start }))
+
+    const stopButton = await screen.findByRole('button', { name: T.stop })
+    expect(document.querySelector('[data-fork-analog-stop]')).toBeTruthy()
+    // 还没算完：保存不可点
+    const saveButton = screen.getByRole('button', { name: T.save }) as HTMLButtonElement
+    expect(saveButton.disabled).toBe(true)
+
+    await user.click(stopButton)
+    await waitForReady(() => expect(stop).toHaveBeenCalledWith(8))
+  })
+
+  it('算完后显示六个数，保存只在 done 后可用', async () => {
+    start.mockResolvedValue({
+      item: {
+        id: 9,
+        symbol: 'sz000975',
+        code: '000975',
+        window: 30,
+        status: 'done',
+        request: RULE,
+        score: 32.5,
+        win_rate: 0.62,
+        avg_win: 0.11,
+        avg_loss: 0.08,
+        expectancy: 0.0325,
+        signals: 812,
+      },
+    })
+    save.mockResolvedValue({ name: '000975_20261204' })
+
+    renderPage()
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: T.start }))
+
+    await waitForReady(() => expect(screen.getByText('32.5')).toBeTruthy())
+    expect(screen.getByText('62.0%')).toBeTruthy()
+    expect(screen.getByText('812')).toBeTruthy()
+
+    const saveButton = screen.getByRole('button', { name: T.save }) as HTMLButtonElement
+    expect(saveButton.disabled).toBe(false)
+    await user.click(saveButton)
+    await waitForReady(() => expect(save).toHaveBeenCalledWith(9))
+    await waitForReady(() => expect(screen.getByText(T.saved('000975_20261204'))).toBeTruthy())
+  })
+})

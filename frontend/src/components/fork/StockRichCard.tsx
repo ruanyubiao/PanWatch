@@ -43,6 +43,8 @@ export interface StockRichCardTexts {
   deepAnalysis: string
   /** fork：深度分析2（DSA 风格决策报告，新窗口） */
   dsaAnalysis: string
+  /** fork：历史曲线对照（把这票最近的形态写成条件，去历史里找同类窗口） */
+  historyAnalog: string
   detail: string
   follow: string
   unfollow: string
