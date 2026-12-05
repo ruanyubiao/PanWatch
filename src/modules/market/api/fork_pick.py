@@ -60,7 +60,7 @@ def _parse_date(raw: Optional[str]) -> Optional[_dt.date]:
         raise _bad(400, "pick_bad_date", f"日期格式不对：{text}（要 YYYY-MM-DD）")
 
 
-@router.get("/stocks/pick/dates")
+@router.get("/pick/dates")
 def pick_dates(limit: int = Query(120, ge=1, le=500)) -> dict[str, Any]:
     """有推荐清单的日期（新→旧），左栏列表用。"""
     try:
@@ -69,7 +69,7 @@ def pick_dates(limit: int = Query(120, ge=1, le=500)) -> dict[str, Any]:
         raise _translate(exc) from exc
 
 
-@router.get("/stocks/pick/day")
+@router.get("/pick/day")
 def pick_day(date: Optional[str] = Query(None)) -> dict[str, Any]:
     """某一天的推荐清单（不给 date 就是最新一天）。"""
     try:
@@ -78,7 +78,7 @@ def pick_day(date: Optional[str] = Query(None)) -> dict[str, Any]:
         raise _translate(exc) from exc
 
 
-@router.post("/stocks/pick/run")
+@router.post("/pick/run")
 def pick_run(body: RunBody) -> dict[str, Any]:
     """排一次推荐任务（子进程跑，立刻返回）。"""
     try:

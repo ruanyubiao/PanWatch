@@ -205,3 +205,21 @@ def test_decode_keeps_broken_json_as_none():
     out = store._decode({"symbol": "x", "conditions": "not json", "analog_rule": None})
     assert out["conditions"] is None
     assert out["analog_rule"] is None
+
+
+# ---------------------------------------------------------------- 路由前缀
+
+def test_routes_do_not_repeat_the_stocks_prefix():
+    """``include_router`` 已经加了 ``/api/stocks``，router 里再写一遍就成了
+    ``/api/stocks/stocks/pick/...`` —— 2026-12-05 上线后实测到，页面拿到的是
+    SPA 回退的 index.html（HTTP 200 但不是 JSON），和 2026-12-01 条件探索那次
+    是同一类事故。所以这里把路径钉死。
+    """
+    import inspect
+
+    from src.modules.market.api import fork_pick
+
+    source = inspect.getsource(fork_pick)
+    for path in ('"/pick/dates"', '"/pick/day"', '"/pick/run"'):
+        assert path in source, f"路由应该是 {path}（不带 /stocks 前缀）"
+    assert '"/stocks/pick/' not in source, "不要在 router 里重复 /stocks 前缀"
