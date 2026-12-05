@@ -117,8 +117,10 @@ describe('条件来源列', () => {
     expect(cell.textContent).toBe('搜索·改')
     expect(cell.getAttribute('data-fork-preset-edited')).toBe('1')
     // 悬停要说清出身和改过时间，两者都不是「手动」
+    // 悬停里的「出身」必须是纯出身（搜索），不能是显示用的「搜索·改」，
+    // 否则那句话会读成「出身：搜索·改」，等于把两种事实糊在一起。
     const tip = cell.getAttribute('title') ?? ''
-    expect(tip).toContain('搜索')
+    expect(tip).toContain('出身：搜索；')
     expect(tip).toContain('人工修改')
   })
 

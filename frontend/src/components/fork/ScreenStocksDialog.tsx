@@ -340,16 +340,20 @@ function savedAtText(raw?: string | null): string {
  * 机器产出的被人工改过就加「·改」后缀 —— 这正是用户问的第三种情况，
  * 它既不是「手动」（出身仍是搜索），也不该和纯搜索产物混在一起。
  */
-function sourceLabel(preset: ScreenPreset): string {
+function sourceBase(preset: ScreenPreset): string {
   const source = preset.source || 'manual'
-  const base =
-    source === 'search'
-      ? SCREEN_TEXTS_ZH.sourceSearch
-      : source === 'analog'
-        ? SCREEN_TEXTS_ZH.sourceAnalog
-        : source === 'import'
-          ? SCREEN_TEXTS_ZH.sourceImport
-          : SCREEN_TEXTS_ZH.sourceManual
+  return source === 'search'
+    ? SCREEN_TEXTS_ZH.sourceSearch
+    : source === 'analog'
+      ? SCREEN_TEXTS_ZH.sourceAnalog
+      : source === 'import'
+        ? SCREEN_TEXTS_ZH.sourceImport
+        : SCREEN_TEXTS_ZH.sourceManual
+}
+
+function sourceLabel(preset: ScreenPreset): string {
+  const base = sourceBase(preset)
+  const source = preset.source || 'manual'
   const edited = Boolean(preset.edited_at) && source !== 'manual'
   return edited ? `${base}${SCREEN_TEXTS_ZH.sourceEditedSuffix}` : base
 }
@@ -1144,7 +1148,7 @@ export function ScreenStocksDialog({
                         className={`whitespace-nowrap px-2 py-1.5 ${sourceClass(preset)}`}
                         data-fork-preset-source={preset.source || 'manual'}
                         data-fork-preset-edited={preset.edited_at ? '1' : '0'}
-                        title={T.hintSource(sourceLabel(preset), preset.edited_at ?? null)}
+                        title={T.hintSource(sourceBase(preset), preset.edited_at ?? null)}
                       >
                         {sourceLabel(preset)}
                       </td>
