@@ -400,6 +400,7 @@ def save_as_preset(log_id: int) -> dict[str, Any]:
             overwrite=False,
             note="来自条件探索（搜索得到）",
             score=score,
+            source=preset_store.SOURCE_SEARCH,
         )
     except presets.PresetExists as exc:
         raise ExploreError(f"已存在同名条件「{name}」，请先改名或删掉旧的") from exc

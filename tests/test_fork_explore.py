@@ -121,7 +121,7 @@ def test_save_history_item_copies_rule_and_score(monkeypatch):
     """保存要把规则 JSON 与四个数一起搬过去，且绝不覆盖同名条件。"""
     seen: dict[str, object] = {}
 
-    def fake_save(name, request, *, overwrite, note, score):
+    def fake_save(name, request, *, overwrite, note, score, source=None, edited=False):
         seen.update(name=name, request=request, overwrite=overwrite, score=score)
         return {"name": name}
 

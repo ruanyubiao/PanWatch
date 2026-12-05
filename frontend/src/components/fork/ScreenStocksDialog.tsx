@@ -333,6 +333,36 @@ function savedAtText(raw?: string | null): string {
   return text.length >= 16 ? text.slice(0, 16) : text
 }
 
+/**
+ * 条件来源那一列的文案：「手动 / 搜索 / 搜索·改 / 对照 / 导入」。
+ *
+ * 出身（``source``）与「人工改过」（``edited_at``）是两个事实，显示时合成一个：
+ * 机器产出的被人工改过就加「·改」后缀 —— 这正是用户问的第三种情况，
+ * 它既不是「手动」（出身仍是搜索），也不该和纯搜索产物混在一起。
+ */
+function sourceLabel(preset: ScreenPreset): string {
+  const source = preset.source || 'manual'
+  const base =
+    source === 'search'
+      ? SCREEN_TEXTS_ZH.sourceSearch
+      : source === 'analog'
+        ? SCREEN_TEXTS_ZH.sourceAnalog
+        : source === 'import'
+          ? SCREEN_TEXTS_ZH.sourceImport
+          : SCREEN_TEXTS_ZH.sourceManual
+  const edited = Boolean(preset.edited_at) && source !== 'manual'
+  return edited ? `${base}${SCREEN_TEXTS_ZH.sourceEditedSuffix}` : base
+}
+
+/** 来源文案的颜色：搜索=主色，搜索·改=琥珀（提醒「这条已经和人有关了」）。 */
+function sourceClass(preset: ScreenPreset): string {
+  const source = preset.source || 'manual'
+  if (source === 'search' || source === 'analog') {
+    return preset.edited_at ? 'text-amber-500' : 'text-primary'
+  }
+  return 'text-muted-foreground'
+}
+
 export function ScreenStocksDialog({
   open,
   onOpenChange,
@@ -1060,10 +1090,13 @@ export function ScreenStocksDialog({
               </span>
             </div>
             <div className="mt-2 min-h-0 flex-1 overflow-auto scrollbar rounded-md border border-border/60">
-              <table className="w-full min-w-[880px] border-collapse text-[12px]" data-fork-preset-table>
+              <table className="w-full min-w-[960px] border-collapse text-[12px]" data-fork-preset-table>
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
                     <th className="px-2 py-1.5 text-left font-normal">{T.listColName}</th>
+                    <th className="w-20 px-2 py-1.5 text-left font-normal" title={T.hintSourceCol}>
+                      {T.listColSource}
+                    </th>
                     <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintProb}>
                       {T.listColProb}
                     </th>
@@ -1106,6 +1139,14 @@ export function ScreenStocksDialog({
                         data-fork-preset-name={preset.name}
                       >
                         {preset.name}
+                      </td>
+                      <td
+                        className={`whitespace-nowrap px-2 py-1.5 ${sourceClass(preset)}`}
+                        data-fork-preset-source={preset.source || 'manual'}
+                        data-fork-preset-edited={preset.edited_at ? '1' : '0'}
+                        title={T.hintSource(sourceLabel(preset), preset.edited_at ?? null)}
+                      >
+                        {sourceLabel(preset)}
                       </td>
                       <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-prob>
                         {probText(preset.prob)}

@@ -46,11 +46,28 @@ class MemoryPresetStore:
         note: str | None = None,
         score: float | None = None,
         saved_at: datetime | None = None,
+        source: str | None = None,
+        edited: bool = False,
     ) -> dict[str, Any]:
         self._check()
         if name in self.rows and not overwrite:
             raise preset_store.StoreExists(name)
         stamp = saved_at.isoformat(timespec="seconds") if saved_at else self._stamp()
+        # 来源口径与 MySQL 实现逐条对齐（preset_store 里的注释是唯一出处）：
+        # 出身只记来源、不因人工覆盖而改写；人工改「机器产出的」才记 edited_at。
+        existing = self.rows.get(name)
+        edited_at = stamp if edited else None
+        if source is None:
+            if existing is None:
+                source = preset_store.SOURCE_MANUAL
+                edited_at = None
+            else:
+                source = existing.get("source") or preset_store.SOURCE_MANUAL
+                edited_at = stamp if source != preset_store.SOURCE_MANUAL else None
+        elif source not in preset_store.SOURCES:
+            raise preset_store.StoreError(f"未知的条件来源：{source}")
+        if existing is not None and edited_at is None:
+            edited_at = existing.get("edited_at")  # COALESCE：只累加，不清空
         record = {
             "name": name,
             "saved_at": stamp,
@@ -59,6 +76,8 @@ class MemoryPresetStore:
             # 覆盖保存且不带分数 = 规则换了，旧分作废（与 MySQL 实现同语义）
             "score": None if score is None else round(float(score), 1),
             "score_at": stamp if score is not None else None,
+            "source": source,
+            "edited_at": edited_at,
         }
         self.rows[name] = record
         return self._public(record)
@@ -129,4 +148,6 @@ class MemoryPresetStore:
             "avg_loss": record.get("avg_loss"),
             "expectancy": record.get("expectancy"),
             "signals": record.get("signals"),
+            "source": record.get("source") or preset_store.SOURCE_MANUAL,
+            "edited_at": record.get("edited_at"),
         }

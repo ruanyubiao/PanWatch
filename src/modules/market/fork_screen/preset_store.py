@@ -18,9 +18,23 @@ name                    条件名（唯一），用户看到的标识，不含�
 request                 完整选股请求（JSON：统计窗口 / 市场 / ST / 条件树 / 截止日）
 note                    调度器写的中文备注（人工建的条件为 NULL）
 score                   单分数；NULL = 还没评分（不是 0 分，也不当合格）
+source                  出身（只记「这条是从哪来的」，不因后续人工修改而改写）
+edited_at               人工在「新建条件」里覆盖保存过的时间（NULL = 从没人工改过）
 score_at                这个分数算出来的时间（旧分过期看时间即可）
 saved_at / updated_at   保存时间 / 最后覆盖时间
 ======================  ====================================================
+
+来源字段的口径（用户 2026-12-05）
+--------------------------------
+``source`` 只记录**出身**，永不因为人工修改而改写；人工修改只写 ``edited_at``。
+这样两种信息都不会丢：
+
+* ``search`` + ``edited_at`` 非空 = 「自动搜索出来的，我又手动改过」——
+  这正是用户问的第三种情况。它不是 ``manual``：出身仍然是搜索，抹掉出身就再也
+  看不出这条是不是搜索器刷出来的。
+* ``manual`` = 从头手写的，``edited_at`` 恒为 NULL（人工改人工，没有新信息）。
+
+取值见 ``SOURCE_*`` 常量；``source=None`` 走人工路径，由存储层自己推导。
 
 ``ensure_schema`` 会顺手把老表迁过来：补 ``score``/``score_at``，删掉
 ``score1``/``score2``（老表里的两段分不搬到新列 —— 口径完全不同，搬过去就是
@@ -63,6 +77,8 @@ CREATE TABLE IF NOT EXISTS {table} (
   avg_loss DECIMAL(8,3) DEFAULT NULL,
   expct DECIMAL(8,3) DEFAULT NULL,
   n_signals INT DEFAULT NULL,
+  source VARCHAR(16) NOT NULL DEFAULT 'manual',
+  edited_at DATETIME DEFAULT NULL,
   saved_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
@@ -75,6 +91,17 @@ CREATE TABLE IF NOT EXISTS {table} (
 #: 老名字里的评分后缀（``xg_999_778``）。只在**迁移与兼容读取**时用到：
 #: 新写入的条件名不再带分数，分数只存在 ``score`` 列。
 SCORE_SUFFIX_RE = re.compile(r"(?:_\d{2,4}){1,2}$")
+
+#: 来源（用户 2026-12-05）。只记出身，不因人工修改而改写。
+SOURCE_MANUAL = "manual"      # 在「新建条件」里从头手写
+SOURCE_SEARCH = "search"      # 条件搜索 / 推理调度器自动产出
+SOURCE_ANALOG = "analog"      # 历史曲线对照把一只票近期形态写成条件
+SOURCE_IMPORT = "import"      # 备份导入 / 迁移
+SOURCES = (SOURCE_MANUAL, SOURCE_SEARCH, SOURCE_ANALOG, SOURCE_IMPORT)
+
+#: 旧数据回填用的判定：条件搜索产出的名字都带 ``-v12`` 这种版本号后缀。
+_VERSIONED_NAME_RE = "-v[0-9]+$"
+
 
 #: 从环境变量读的键名。全都缺 = 没配置条件库（不是「用默认值连一下试试」）。
 ENV_KEYS = ("PRESET_DB_HOST", "PRESET_DB_USER", "PRESET_DB_PASSWORD", "PRESET_DB_NAME")
@@ -152,6 +179,8 @@ class PresetStore(Protocol):
         overwrite: bool,
         note: str | None = None,
         score: float | None = None,
+        source: str | None = None,
+        edited: bool = False,
     ) -> dict[str, Any]: ...
 
     def set_score(self, name: str, score: float | None, *, prob: float | None = None,
@@ -238,6 +267,20 @@ class MysqlPresetStore:
             for legacy in ("score1", "score2"):
                 if legacy in columns:
                     cursor.execute(f"ALTER TABLE {self.table} DROP COLUMN {legacy}")
+            # 2026-12-05：来源与「人工改过」。老数据没有出身可查，只能按名字回填：
+            # 条件搜索产出的名字都带 -v12 这种版本号后缀，其余按人工创建。
+            # 这是推断，不是事实 —— 回填后 edited_at 一律 NULL（谁改过查不到了）。
+            if "source" not in columns:
+                cursor.execute(
+                    f"ALTER TABLE {self.table} ADD COLUMN source VARCHAR(16) NOT NULL DEFAULT 'manual'"
+                )
+                filled = cursor.execute(
+                    f"UPDATE {self.table} SET source = %s WHERE name REGEXP %s",
+                    (SOURCE_SEARCH, _VERSIONED_NAME_RE),
+                )
+                logger.info("来源列已补，按名字后缀回填 %s 条为 search", filled)
+            if "edited_at" not in columns:
+                cursor.execute(f"ALTER TABLE {self.table} ADD COLUMN edited_at DATETIME DEFAULT NULL")
         self._ready = True
 
     # ------------------------------------------------------------ 行映射
@@ -257,6 +300,12 @@ class MysqlPresetStore:
         score_at = row.get("score_at")
         if isinstance(score_at, datetime):
             score_at = score_at.isoformat(timespec="seconds")
+        edited_at = row.get("edited_at")
+        if isinstance(edited_at, datetime):
+            edited_at = edited_at.isoformat(timespec="seconds")
+        source = str(row.get("source") or SOURCE_MANUAL)
+        if source not in SOURCES:  # 老数据或手改过库：不认识就按人工，不猜
+            source = SOURCE_MANUAL
         raw_score = row.get("score")
         try:
             score = None if raw_score is None else round(float(raw_score), 1)
@@ -287,6 +336,8 @@ class MysqlPresetStore:
             "request": request,
             "score": score,
             "score_at": score_at,
+            "source": source,
+            "edited_at": edited_at,
             "prob": prob,
             "avg_win": _pct("avg_win"),
             "avg_loss": _pct("avg_loss"),
@@ -295,6 +346,16 @@ class MysqlPresetStore:
         }
 
     # ------------------------------------------------------------ CRUD
+    def _source_of(self, name: str) -> str | None:
+        """这条条件已有的出身；不存在返回 ``None``（用一次短查询，不缓存）。"""
+        with self._connect() as conn, conn.cursor() as cursor:
+            cursor.execute(f"SELECT source FROM {self.table} WHERE name = %s", (name,))
+            row = cursor.fetchone()
+        if not row:
+            return None
+        value = str(row.get("source") or SOURCE_MANUAL)
+        return value if value in SOURCES else SOURCE_MANUAL
+
     def save(
         self,
         name: str,
@@ -304,6 +365,8 @@ class MysqlPresetStore:
         note: str | None = None,
         score: float | None = None,
         saved_at: datetime | None = None,
+        source: str | None = None,
+        edited: bool = False,
     ) -> dict[str, Any]:
         self.ensure_schema()
         payload = json.dumps(request, ensure_ascii=False)
@@ -313,9 +376,24 @@ class MysqlPresetStore:
         # 覆盖 = 规则换了，旧分立刻作废：没带新分就写 NULL，绝不让旧分挂在
         # 一条已经变了的条件上（那正是「分数看着挺好、实际早不是同一个条件」的来源）。
         score_at = now if score is not None else None
+        # 出身：调用方给了就用（搜索/对照/导入），没给就是人工保存路径 ——
+        # 此时出身沿用库里那条，只有「以前没有」才是 manual。
+        edited_at = now if edited else None
+        if source is None:
+            current = self._source_of(name)
+            if current is None:
+                source = SOURCE_MANUAL
+                edited_at = None
+            else:
+                source = current
+                # 人工改人工没有新信息；人工改「机器产出的」才记一笔。
+                edited_at = now if current != SOURCE_MANUAL else None
+        elif source not in SOURCES:
+            raise StoreError(f"未知的条件来源：{source}")
         sql = (
-            f"INSERT INTO {self.table} (name, request, note, score, score_at, saved_at, updated_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            f"INSERT INTO {self.table}"
+            " (name, request, note, score, score_at, saved_at, updated_at, source, edited_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
         )
         if overwrite:
             sql += (
@@ -324,11 +402,17 @@ class MysqlPresetStore:
                 # 规则变了，四个描述量一起作废：留着旧 p/W/L 比留空更误导。
                 " prob = NULL, avg_win = NULL, avg_loss = NULL,"
                 " expct = NULL, n_signals = NULL,"
+                # 出身不参与更新（写死了才不会被后来的覆盖抹掉）；
+                # 人工改过的时间只累加、不清空。
+                " edited_at = COALESCE(VALUES(edited_at), edited_at),"
                 " saved_at = VALUES(saved_at), updated_at = VALUES(updated_at)"
             )
         try:
             with self._connect() as conn, conn.cursor() as cursor:
-                cursor.execute(sql, (name, payload, note, score, score_at, stamp, now))
+                cursor.execute(
+                    sql,
+                    (name, payload, note, score, score_at, stamp, now, source, edited_at),
+                )
         except Exception as exc:
             if getattr(exc, "args", (None,))[0] == 1062:
                 raise StoreExists(name) from exc
@@ -339,6 +423,8 @@ class MysqlPresetStore:
             "request": request,
             "score": None if score is None else round(float(score), 1),
             "score_at": score_at.isoformat(timespec="seconds") if score_at else None,
+            "source": source,
+            "edited_at": edited_at.isoformat(timespec="seconds") if edited_at else None,
         }
 
     def set_score(
@@ -380,7 +466,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table} WHERE name = %s",
+                f"SELECT name, request, saved_at, score, score_at, source, edited_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table} WHERE name = %s",
                 (name,),
             )
             row = cursor.fetchone()
@@ -392,7 +478,7 @@ class MysqlPresetStore:
         self.ensure_schema()
         with self._connect() as conn, conn.cursor() as cursor:
             cursor.execute(
-                f"SELECT name, request, saved_at, score, score_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table}"
+                f"SELECT name, request, saved_at, score, score_at, source, edited_at, prob, avg_win, avg_loss, expct, n_signals FROM {self.table}"
                 " ORDER BY saved_at DESC, name DESC"
             )
             rows = cursor.fetchall() or []

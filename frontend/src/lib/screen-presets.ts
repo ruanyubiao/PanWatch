@@ -94,6 +94,17 @@ export interface ScreenPreset {
   signals?: number | null
   /** 三条门槛（p≥60、n≥300、E>0）是否同时满足；由后端算，前端不复制门槛 */
   keep?: boolean
+  /**
+   * 出身：``manual``（手写）/ ``search``（搜索器产出）/ ``analog``（历史曲线对照）
+   * / ``import``（备份导入）。**只记录来源，人工修改不会改写它。**
+   */
+  source?: string | null
+  /**
+   * 机器产出的条件最后一次被人工修改的时间（ISO）。
+   * 非空 = 「自动搜索出来的，我又手动改过」—— 这种条件出身仍是 search，
+   * 但页面显示成「搜索·改」，因为它和纯搜索产物不是一回事。
+   */
+  edited_at?: string | null
   /** 这条是不是正在后台打分 */
   in_progress?: boolean
 }

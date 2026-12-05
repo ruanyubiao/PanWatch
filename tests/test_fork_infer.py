@@ -367,8 +367,9 @@ def test_保存条件时传的是可序列化字典(monkeypatch):
     monkeypatch.setattr(store, "read_finalists", lambda run_id: [{"rank": 1, "rule": BASE_RULE}])
     monkeypatch.setattr(store, "read_results", lambda run_id: [])
     monkeypatch.setattr(presets, "save",
-                        lambda name, request, overwrite=False, score=None: captured.update(
-                            name=name, request=request, score=score))
+                        lambda name, request, overwrite=False, score=None,
+                               source=None, edited=False: captured.update(
+                            name=name, request=request, score=score, source=source))
 
     search.save_condition("20260101-000000-test", 1, "xg_opt1")
     assert captured["name"] == "xg_opt1"
@@ -512,7 +513,7 @@ def _save_with(monkeypatch, scores, name=None, exists_times=0):
     monkeypatch.setattr(store, "read_finalists", lambda run_id: [{"rank": 1, "rule": BASE_RULE}])
     monkeypatch.setattr(store, "read_results", lambda run_id: [])
 
-    def fake_save(name_, request, overwrite=False, score=None):
+    def fake_save(name_, request, overwrite=False, score=None, source=None, edited=False):
         calls["n"] += 1
         if calls["n"] <= exists_times:
             raise presets.PresetExists("已存在")

@@ -365,6 +365,7 @@ def save(run_id: int) -> dict[str, Any]:
             overwrite=False,
             note=f"历史曲线对照：{code} {row.get('asof') or ''} 最近 {row.get('window')} 个交易日",
             score=row.get("score"),
+            source=preset_api.preset_store.SOURCE_ANALOG,
         )
     except preset_api.PresetNameInvalid as exc:
         raise AnalogError(str(exc)) from exc
