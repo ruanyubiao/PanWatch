@@ -19,6 +19,7 @@ const start = vi.fn()
 const status = vi.fn()
 const stop = vi.fn()
 const save = vi.fn()
+const runs = vi.fn()
 
 vi.mock('@/lib/analog-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/analog-api')>('@/lib/analog-api')
@@ -28,6 +29,7 @@ vi.mock('@/lib/analog-api', async () => {
     getAnalogStatus: (...args: unknown[]) => status(...args),
     stopAnalog: (...args: unknown[]) => stop(...args),
     saveAnalog: (...args: unknown[]) => save(...args),
+    getAnalogRuns: (...args: unknown[]) => runs(...args),
   }
 })
 
@@ -61,13 +63,47 @@ describe('ForkAnalogPage', () => {
     status.mockReset()
     stop.mockReset()
     save.mockReset()
+    runs.mockReset()
+    runs.mockResolvedValue({ symbol: 'sz000975', items: [] })
+    status.mockResolvedValue({ run: null })
   })
 
-  it('打开页面不发请求', async () => {
+  it('打开页面只读最新一份，不会自己重跑', async () => {
     renderPage()
     await waitForReady(() => expect(screen.getByText(T.title)).toBeTruthy())
+    // 绝不自己起一次回放（那是人点的）
     expect(start).not.toHaveBeenCalled()
-    expect(status).not.toHaveBeenCalled()
+    // 但要读一次「最新一份」和左栏列表（用户 2026-12-05：点着看，不是每次重跑）
+    await waitForReady(() => expect(runs).toHaveBeenCalled())
+    expect(status).toHaveBeenCalledWith({ symbol: '000975' })
+  })
+
+  it('左栏列出已分析日期，点一条切过去', async () => {
+    runs.mockResolvedValue({
+      symbol: 'sz000975',
+      items: [
+        { id: 21, name: '山金国际', asof: '2026-12-04', window: 30, window_start: '2026-11-21', status: 'done', score: 24.1, win_rate: 52.5, signals: 219 },
+        { id: 3, name: '山金国际', asof: '2026-11-10', window: 30, window_start: '2026-10-29', status: 'done', score: 12.0, win_rate: 51.0, signals: 150 },
+      ],
+    })
+    status.mockResolvedValue({
+      run: {
+        id: 21, symbol: 'sz000975', code: '000975', name: '山金国际', window: 30,
+        asof: '2026-12-04', status: 'done', request: RULE, score: 24.1, win_rate: 52.5, signals: 219,
+      },
+    })
+
+    renderPage()
+    await waitForReady(() => expect(document.querySelectorAll('[data-fork-analog-run]').length).toBe(2))
+    // 左栏两条、当前那条高亮
+    expect(document.querySelector('[data-fork-analog-history]')).toBeTruthy()
+    // 名称在代码前面
+    const nameNode = document.querySelector('[data-fork-analog-name]')
+    expect(nameNode?.textContent).toContain('山金国际')
+    // 窗口区间要显示起点和终点，不能只说「最近 30 个交易日」
+    await waitForReady(() =>
+      expect(document.querySelector('[data-fork-analog-window]')?.textContent).toContain('2026-11-21'),
+    )
   })
 
   it('点开始搜索：调用接口并显示生成的条件', async () => {

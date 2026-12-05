@@ -67,6 +67,18 @@ def start_analog(payload: StartBody) -> dict[str, Any]:
         raise _translate(exc) from exc
 
 
+@router.get("/analog/runs")
+def analog_runs(
+    symbol: str = Query(min_length=1, max_length=16),
+    limit: int = Query(default=60, ge=1, le=200),
+) -> dict[str, Any]:
+    """这只票跑过的所有对照（新→旧）。页面左栏「已分析日期」列表用。"""
+    try:
+        return service.list_runs(symbol, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        raise _translate(exc) from exc
+
+
 @router.get("/analog/status")
 def analog_status(
     run_id: int | None = Query(default=None, ge=1),

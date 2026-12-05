@@ -22,6 +22,8 @@ describe('route page loaders', () => {
       'forkExplore',
       // fork: 历史曲线对照（/analog/:symbol，新窗口的独立页）
       'forkAnalog',
+      // fork: 股票推荐（/pick，新窗口的独立页）
+      'forkPick',
       'dashboard',
       'gettingStarted',
       'stocks',
@@ -72,6 +74,11 @@ describe('route page loaders', () => {
     expect(resolveRouteKey('/analog/sh600519')).toBe('forkAnalog')
     // 不带代码的 /analog 不是这一页（避免和将来的列表页抢路由）
     expect(resolveRouteKey('/analog')).toBeNull()
+  })
+
+  it('resolves the fork pick route', () => {
+    expect(resolveRouteKey('/pick')).toBe('forkPick')
+    expect(resolveRouteKey('/pick/')).toBe('forkPick')
   })
 
   it('resolves the fork analysis route to the fork page', () => {

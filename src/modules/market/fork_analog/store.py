@@ -163,6 +163,17 @@ def latest_for(symbol: str) -> dict[str, Any] | None:
         )
 
 
+def list_for(symbol: str, limit: int = 60) -> list[dict[str, Any]]:
+    """这只票跑过的所有对照（新→旧）。左栏「已分析日期」列表用。"""
+    init()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM analog_run WHERE symbol = ? ORDER BY id DESC LIMIT ?",
+            (symbol, int(limit)),
+        ).fetchall()
+    return [item for item in (_row(row) for row in rows) if item is not None]
+
+
 def mark_running(run_id: int, *, pid: int, trade_days: int, skip: int = 1,
                  start_date: str | None = None, end_date: str | None = None) -> None:
     with _LOCK, _connect() as conn:

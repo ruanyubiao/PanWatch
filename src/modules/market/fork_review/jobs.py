@@ -188,6 +188,15 @@ def register_fork_jobs(sched: Any) -> int:
     _SCHEDULER = sched
     logger.info("fork 定时作业已注册 %s 条（复盘 %s / 条件维护 %02d:%02d）",
                 registered, REVIEW_TIMES, hour, minute)
+    # 股票推荐（2026-12-05）：统一在这里挂，``server.py`` 那两处调用点一个字都不用动。
+    # 它跑在复盘与条件维护之后，拿到的是当天最新的行情 / 预测 / 复盘。
+    try:
+        from ..fork_pick import jobs as pick_jobs
+
+        pick_jobs.register_jobs(aps)
+        registered += 1
+    except Exception as exc:  # noqa: BLE001 - 推荐作业挂不上不该拖累复盘
+        logger.warning("fork 股票推荐作业注册失败：%s", exc)
     return registered
 
 

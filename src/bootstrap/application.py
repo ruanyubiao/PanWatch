@@ -37,6 +37,7 @@ from src.modules.market.api import (
     fork_explore,
     fork_infer,
     fork_market,
+    fork_pick,
     fork_predict,
     fork_review,
     fork_screen,
@@ -139,6 +140,12 @@ app.include_router(
 # 路径 /api/stocks/analog/*，业务逻辑在 src/modules/market/fork_analog/。
 app.include_router(
     fork_analog.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork: 股票推荐（分析页「股票推荐」按钮 → /pick 新窗口）。每天盘后由定时作业
+# 生成一份「合格条件 ∩ 模型前 10%」的清单并逐只回放打分，结果只增不删（MySQL）。
+# 路径 /api/stocks/pick/*，业务逻辑在 src/modules/market/fork_pick/。
+app.include_router(
+    fork_pick.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork（深度分析2）：队列消费线程随服务启动拉起 —— 否则重启前排队的任务要等到
 # 下一次有人点「分析」才会被认领。ensure_started 幂等，重复注册无副作用。

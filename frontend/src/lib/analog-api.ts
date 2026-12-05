@@ -71,6 +71,31 @@ export async function getAnalogStatus(
   return fetchAPI<{ run: AnalogRun | null }>(`/stocks/analog/status?${query.toString()}`)
 }
 
+/** 这只票跑过的所有对照（新→旧）。页面左栏列表用。 */
+export interface AnalogRunBrief {
+  id: number
+  name?: string | null
+  asof?: string | null
+  window: number
+  window_start?: string | null
+  status: AnalogStatus
+  score?: number | null
+  win_rate?: number | null
+  signals?: number | null
+  saved_name?: string | null
+  created_at?: string | null
+}
+
+export async function getAnalogRuns(
+  symbol: string,
+  limit = 60,
+): Promise<{ symbol: string; items: AnalogRunBrief[] }> {
+  const query = new URLSearchParams({ symbol, limit: String(limit) })
+  return fetchAPI<{ symbol: string; items: AnalogRunBrief[] }>(
+    `/stocks/analog/runs?${query.toString()}`,
+  )
+}
+
 /** 停止。已经跑完的不报错，原样返回那一行。 */
 export async function stopAnalog(runId: number): Promise<{ run: AnalogRun }> {
   return fetchAPI('/stocks/analog/stop', {

@@ -35,6 +35,8 @@ const {
   // fork：条件探索（一条任务：开始/停止搜索 + 历史条件，新窗口）
   ForkExplorePage,
   ForkAnalogPage,
+  // fork：股票推荐（每日盘后清单，新窗口）
+  ForkPickPage,
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
@@ -178,7 +180,10 @@ function App() {
     location.pathname === '/explore' ||
     location.pathname === '/explore/' ||
     // fork：历史曲线对照（每只票一个独立页，无导航、无返回）
-    location.pathname.startsWith('/analog/')
+    location.pathname.startsWith('/analog/') ||
+    // fork：股票推荐（每日盘后清单，新窗口独立页，无导航）
+    location.pathname === '/pick' ||
+    location.pathname === '/pick/'
 
   // 登录页面不显示导航
   if (location.pathname === '/login') {
@@ -381,6 +386,8 @@ function App() {
               <Route path="/explore" element={<ForkExplorePage />} />
               {/* fork：历史曲线对照（分析页操作列那颗按钮新窗口打开；无导航） */}
               <Route path="/analog/:symbol" element={<ForkAnalogPage />} />
+              {/* fork：股票推荐（分析页那颗按钮新窗口打开；无导航） */}
+              <Route path="/pick" element={<ForkPickPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />
