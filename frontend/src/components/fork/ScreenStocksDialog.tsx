@@ -1148,7 +1148,10 @@ export function ScreenStocksDialog({
                         className={`whitespace-nowrap px-2 py-1.5 ${sourceClass(preset)}`}
                         data-fork-preset-source={preset.source || 'manual'}
                         data-fork-preset-edited={preset.edited_at ? '1' : '0'}
-                        title={T.hintSource(sourceBase(preset), preset.edited_at ?? null)}
+                        title={T.hintSource(
+                          sourceBase(preset),
+                          preset.edited_at ? savedAtText(preset.edited_at) : null,
+                        )}
                       >
                         {sourceLabel(preset)}
                       </td>
