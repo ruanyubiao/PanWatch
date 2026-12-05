@@ -19,6 +19,8 @@ export const pageLoaders = {
   forkExplore: () => import('@/pages/ForkExplore'),
   // fork：历史曲线对照（/analog/:symbol，把一只票的形态写成条件再回放历史）
   forkAnalog: () => import('@/pages/ForkAnalog'),
+  // fork：股票推荐（/pick，左列日期 + 右侧清单，新窗口打开）
+  forkPick: () => import('@/pages/ForkPick'),
   dashboard: () => import('@/pages/Dashboard'),
   gettingStarted: () => import('@/pages/GettingStarted'),
   stocks: () => import('@/pages/Stocks'),
@@ -53,6 +55,8 @@ export const routePages = {
   ForkExplorePage: lazy(pageLoaders.forkExplore),
   // fork：历史曲线对照
   ForkAnalogPage: lazy(pageLoaders.forkAnalog),
+  // fork：股票推荐
+  ForkPickPage: lazy(pageLoaders.forkPick),
   DashboardPage: lazy(pageLoaders.dashboard),
   GettingStartedPage: lazy(pageLoaders.gettingStarted),
   StocksPage: lazy(pageLoaders.stocks),
@@ -97,6 +101,8 @@ const routeMatchers: Array<{ key: RouteKey; matches: (pathname: string) => boole
   { key: 'forkExplore', matches: pathname => pathname === '/explore' || pathname === '/explore/' },
   // fork：历史曲线对照（新窗口的独立页，无导航、无返回）
   { key: 'forkAnalog', matches: pathname => pathname.startsWith('/analog/') },
+  // fork：股票推荐（新窗口的独立页，无导航）
+  { key: 'forkPick', matches: pathname => pathname === '/pick' || pathname === '/pick/' },
   { key: 'analysisDetail', matches: pathname => pathname.startsWith('/analysis/') },
 ]
 

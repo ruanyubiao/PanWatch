@@ -373,3 +373,66 @@ def save(run_id: int) -> dict[str, Any]:
         raise AnalogError(f"已存在同名条件「{name}」（同名不会覆盖，先删掉旧的）") from exc
     store.mark_saved(int(run_id), name)
     return {"name": name, "item": record}
+
+
+def window_start(asof: str | None, window: int) -> str | None:
+    """窗口第一天 = ``asof`` 往前 ``window-1`` 个交易日。
+
+    页面上要写成「2026-11-21 ~ 2026-12-04（30 个交易日）」—— 只说「最近 30 个
+    交易日」看不出起点，隔几天回看就对不上是哪一段了。
+    """
+    if not asof:
+        return None
+    try:
+        day = _dt.date.fromisoformat(str(asof)[:10])
+    except ValueError:
+        return None
+    try:
+        conn = fork_market._connect()
+    except Exception:  # noqa: BLE001 - 拿不到日历就只是少显示一行，不影响主体
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT trade_date FROM stock_daily WHERE trade_date <= %s "
+                "ORDER BY trade_date DESC LIMIT %s",
+                (day, int(window)),
+            )
+            rows = cur.fetchall() or []
+    except Exception:  # noqa: BLE001
+        return None
+    finally:
+        conn.close()
+    if len(rows) < int(window):
+        return None
+    last = rows[-1]
+    value = last[0] if isinstance(last, (list, tuple)) else list(last.values())[0]
+    return str(value)[:10]
+
+
+def list_runs(symbol: str, limit: int = 60) -> dict[str, Any]:
+    """这只票跑过的所有对照（新→旧）。左栏「已分析日期」列表用。
+
+    只回列表要用的字段（日期 / 窗口 / 分数 / 胜率 / 样本 / 状态），不下发整份
+    规则和结果 —— 一页几十条，带正文会白传几百 KB。
+    """
+    full, _market = normalize_symbol(symbol)
+    rows = store.list_for(full, limit=limit)
+    items = []
+    for row in rows:
+        items.append(
+            {
+                "id": row["id"],
+                "name": row.get("name"),
+                "asof": row.get("asof"),
+                "window": row.get("window"),
+                "window_start": window_start(row.get("asof"), int(row.get("window") or 0)),
+                "status": row.get("status"),
+                "score": row.get("score"),
+                "win_rate": row.get("win_rate"),
+                "signals": row.get("signals"),
+                "saved_name": row.get("saved_name"),
+                "created_at": row.get("created_at"),
+            }
+        )
+    return {"symbol": full, "items": items}

@@ -20,20 +20,24 @@ def _fake_scheduler():
     return SimpleNamespace(scheduler=aps)
 
 
-def test_registers_three_review_ticks_and_one_preset_job():
+def test_registers_three_review_ticks_one_preset_and_one_pick_job():
     from src.modules.market.fork_review import jobs
 
     sched = _fake_scheduler()
-    assert jobs.register_fork_jobs(sched) == 4
+    # 4 条（复盘 3 + 条件维护 1）+ 1 条股票推荐（2026-12-05）= 5
+    assert jobs.register_fork_jobs(sched) == 5
 
     calls = sched.scheduler.add_job.call_args_list
     review = [c for c in calls if str(c.kwargs["id"]).startswith("fork_market_review")]
     preset = [c for c in calls if c.kwargs["id"] == "fork_preset_daily"]
+    pick = [c for c in calls if c.kwargs["id"] == "fork_pick_daily"]
 
     # 原 crontab: 10,20,30 18 * * 1-5
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in review] == [(18, 10), (18, 20), (18, 30)]
     # 原 crontab: 0 20 * * 1-5
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in preset] == [(20, 0)]
+    # 股票推荐：复盘与条件维护之后，拿到当天最新的行情 / 预测
+    assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in pick] == [(20, 20)]
 
     for call in calls:
         assert call.args[1] == "cron"
@@ -57,6 +61,7 @@ def test_job_ids_are_stable_so_reload_does_not_duplicate():
         "fork_market_review_1820",
         "fork_market_review_1830",
         "fork_preset_daily",
+        "fork_pick_daily",
     }
 
 

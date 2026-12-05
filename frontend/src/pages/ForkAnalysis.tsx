@@ -1,12 +1,13 @@
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter } from 'lucide-react'
+import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter, Sparkles } from 'lucide-react'
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window, getDsaBadges, isBeijingCode, isDsaBadgeExpired, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
+import { openPickWindow } from '@/lib/pick-api'
 // 条件探索入口的那颗按钮已移除（用户 2026-12-02 第 3 条），对应函数不再引入
 import {
   getPredictScores,
@@ -331,6 +332,8 @@ const FORK_ANALYSIS_TEXTS_ZH = {
   predict: '模型预测',
   /** 「模型预测」后面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
   review: '大盘复盘',
+  /** 「大盘复盘」后面那颗按钮：新窗口打开股票推荐（每日盘后自动生成） */
+  pick: '股票推荐',
   // 「条件探索」那颗按钮已移除（用户 2026-12-02 第 3 条）：搜索设置在条件选股弹窗的
   // 第三个 tab，历史条件在新窗口 /explore。文案键一并删掉，避免以后有人又加回去。
   searchPlaceholder: '搜索代码或名称',
@@ -2420,6 +2423,20 @@ export default function StocksPage() {
       >
         <BarChart3 className="h-3.5 w-3.5" />
         {FORK_ANALYSIS_TEXTS_ZH.review}
+      </Button>
+      {/* fork：「股票推荐」（2026-12-05）。位置在「大盘复盘」后面（用户指定）。
+          点它只开新窗口（/pick，无返回导航），不发请求 —— 页面自己去读
+          /api/stocks/pick/*。清单由每天盘后的定时作业生成。 */}
+      <Button
+        data-tour="pick"
+        size="sm"
+        variant="secondary"
+        className="h-7 px-2 text-[12px]"
+        onClick={() => openPickWindow()}
+        data-fork-pick-button="1"
+      >
+        <Sparkles className="h-3.5 w-3.5" />
+        {FORK_ANALYSIS_TEXTS_ZH.pick}
       </Button>
     </div>
   )

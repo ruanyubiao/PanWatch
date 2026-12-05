@@ -30,11 +30,13 @@ import {
 } from '@panwatch/base-ui/components/ui/select'
 import { formatRule } from '@/lib/screen-rule'
 import {
+  getAnalogRuns,
   getAnalogStatus,
   saveAnalog,
   startAnalog,
   stopAnalog,
   type AnalogRun,
+  type AnalogRunBrief,
 } from '@/lib/analog-api'
 
 export const ANALOG_TEXTS_ZH = {
@@ -66,6 +68,13 @@ export const ANALOG_TEXTS_ZH = {
   signals: '样本 N',
   windowActual: (days: number) => `实际窗口 ${days} 个交易日`,
   asof: (day: string) => `数据截至 ${day}`,
+  /** 窗口区间：起点 ~ 终点（交易日数）。只看「最近 30 个交易日」看不出起点。 */
+  windowRange: (start: string, end: string, days: number) =>
+    `窗口 ${start} ~ ${end}（${days} 个交易日）`,
+  historyTitle: '已分析日期',
+  historyEmpty: '这只票还没有跑过对照。',
+  historyCurrent: '当前',
+  daysShort: (days: number) => `${days} 日`,
   evalDays: (days: number) => `评估 ${days} 个交易日`,
   skipped: (items: string) => `这些维度数据不全，没有写进条件：${items}`,
   caveat:
@@ -90,6 +99,7 @@ export default function ForkAnalogPage() {
   const { symbol = '' } = useParams()
   const [windowDays, setWindowDays] = useState(30)
   const [run, setRun] = useState<AnalogRun | null>(null)
+  const [runs, setRuns] = useState<AnalogRunBrief[]>([])
   const [values, setValues] = useState<Record<string, number> | null>(null)
   const [skipped, setSkipped] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
@@ -99,6 +109,51 @@ export default function ForkAnalogPage() {
   const timer = useRef<number | null>(null)
 
   const running = run?.status === 'queued' || run?.status === 'running'
+
+  /** 左栏：这只票跑过的所有对照（新→旧）。失败不影响主体，只是列表空着。 */
+  const loadRuns = useCallback(async () => {
+    try {
+      const response = await getAnalogRuns(symbol, 60)
+      setRuns(response.items || [])
+    } catch {
+      setRuns([])
+    }
+  }, [symbol])
+
+  useEffect(() => {
+    void loadRuns()
+  }, [loadRuns])
+
+  /** 初次打开自动显示最新一份（用户 2026-12-05 第 2 条：左边点着看，不是每次都要重跑）。 */
+  const initialLoaded = useRef(false)
+  useEffect(() => {
+    if (initialLoaded.current) return
+    initialLoaded.current = true
+    void getAnalogStatus({ symbol })
+      .then(response => {
+        if (response.run) setRun(response.run)
+      })
+      .catch(() => {
+        /* 没有历史就是空白页，不是错误 */
+      })
+  }, [symbol])
+
+  /** 点左栏某一条：把那一份读回来显示（只读，不会重跑）。 */
+  const openRun = useCallback(async (runId: number) => {
+    if (running) return
+    try {
+      const response = await getAnalogStatus({ runId })
+      if (response.run) {
+        setRun(response.run)
+        setValues(null)
+        setSkipped([])
+        setSavedName(null)
+        setError(null)
+      }
+    } catch (exc) {
+      setError(ANALOG_TEXTS_ZH.loadFailed((exc as Error).message))
+    }
+  }, [running])
 
   /** 轮询：只在 queued / running 时进行，出结果就停，不让页面空转。 */
   const poll = useCallback(async (runId: number) => {
@@ -110,11 +165,13 @@ export default function ForkAnalogPage() {
           window.clearInterval(timer.current)
           timer.current = null
         }
+        // 跑完了刷新左栏，新一份才会出现在「已分析日期」里
+        void loadRuns()
       }
     } catch (exc) {
       setError(ANALOG_TEXTS_ZH.loadFailed((exc as Error).message))
     }
-  }, [])
+  }, [loadRuns])
 
   useEffect(() => {
     if (!running || !run) return
@@ -138,6 +195,7 @@ export default function ForkAnalogPage() {
       setRun(item as AnalogRun)
       setValues(item.values ?? null)
       setSkipped(item.skipped ?? [])
+      void loadRuns()
     } catch (exc) {
       setError(ANALOG_TEXTS_ZH.startFailed((exc as Error).message))
     } finally {
@@ -170,6 +228,12 @@ export default function ForkAnalogPage() {
     }
   }
 
+  /** 当前这份的窗口起点（asof 往前 window 个交易日）。左栏列表里查，不额外打接口。 */
+  const windowStart = useMemo(
+    () => runs.find(item => item.id === run?.id)?.window_start ?? null,
+    [runs, run],
+  )
+
   const ruleText = useMemo(() => {
     const request = run?.request
     if (!request) return ''
@@ -187,11 +251,60 @@ export default function ForkAnalogPage() {
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#060a12] text-slate-200">
-      <div className="flex h-full flex-col gap-4 overflow-y-auto scrollbar p-4 md:p-6">
+      <div className="flex h-full gap-4 p-4 md:p-6">
+        {/* 左栏：这只票已分析过的日期（用户 2026-12-05 第 2 条）。
+            点一条就把右边切到那一份 —— 只读，不会重跑。 */}
+        <aside className="flex min-h-0 w-[200px] shrink-0 flex-col" data-fork-analog-history="1">
+          <div className="pb-2 text-xs text-slate-400">
+            {ANALOG_TEXTS_ZH.historyTitle}（{runs.length}）
+          </div>
+          <div className="min-h-0 flex-1 space-y-1 overflow-y-auto scrollbar pr-1">
+            {runs.map(item => {
+              const current = run?.id === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-fork-analog-run={item.id}
+                  onClick={() => void openRun(item.id)}
+                  className={`w-full rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                    current
+                      ? 'border-cyan-400/60 bg-cyan-400/10 text-cyan-200'
+                      : 'border-white/5 bg-[#0b1220]/60 text-slate-300 hover:border-cyan-400/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono">{item.asof || '—'}</span>
+                    <span className="text-[10px] text-slate-500">
+                      {ANALOG_TEXTS_ZH.daysShort(item.window)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] text-slate-500">
+                    <span>
+                      {item.score == null ? '—' : `${item.score.toFixed(1)} 分`}
+                      {item.win_rate != null ? ` · ${item.win_rate.toFixed(0)}%` : ''}
+                    </span>
+                    {current ? (
+                      <span className="text-cyan-300">{ANALOG_TEXTS_ZH.historyCurrent}</span>
+                    ) : null}
+                  </div>
+                </button>
+              )
+            })}
+            {!runs.length ? (
+              <p className="p-2 text-[11px] text-slate-500">{ANALOG_TEXTS_ZH.historyEmpty}</p>
+            ) : null}
+          </div>
+        </aside>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto scrollbar pr-1">
         <header className={`${CARD} p-4`}>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-lg font-semibold text-cyan-300">{ANALOG_TEXTS_ZH.title}</h1>
-            <span className="text-sm text-slate-400">{run?.name || ''}</span>
+            {/* 名称在代码前面（用户 2026-12-05 第 2 条）：先看是哪只票，再看代码 */}
+            <span className="text-base font-medium text-slate-100" data-fork-analog-name="1">
+              {run?.name || runs[0]?.name || ''}
+            </span>
             <span className="rounded-full border border-cyan-500/30 px-2 py-0.5 text-xs text-cyan-300">
               {symbol}
             </span>
@@ -269,8 +382,11 @@ export default function ForkAnalogPage() {
                 {ruleText}
               </pre>
               <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-500">
-                <span>{ANALOG_TEXTS_ZH.windowActual(run.window)}</span>
-                {run.asof ? <span>{ANALOG_TEXTS_ZH.asof(run.asof)}</span> : null}
+                <span data-fork-analog-window="1">
+                  {run.asof && windowStart
+                    ? ANALOG_TEXTS_ZH.windowRange(windowStart, run.asof, run.window)
+                    : ANALOG_TEXTS_ZH.windowActual(run.window)}
+                </span>
                 {run.eval_days ? <span>{ANALOG_TEXTS_ZH.evalDays(run.eval_days)}</span> : null}
               </div>
               {skipped.length ? (
@@ -340,6 +456,7 @@ export default function ForkAnalogPage() {
             </section>
           </div>
         ) : null}
+        </div>
       </div>
     </div>
   )
