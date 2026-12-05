@@ -20,6 +20,8 @@ describe('route page loaders', () => {
       'forkReview',
       // fork: 条件探索（/explore，新窗口的独立页）
       'forkExplore',
+      // fork: 历史曲线对照（/analog/:symbol，新窗口的独立页）
+      'forkAnalog',
       'dashboard',
       'gettingStarted',
       'stocks',
@@ -63,6 +65,13 @@ describe('route page loaders', () => {
   it('resolves the fork explore route', () => {
     expect(resolveRouteKey('/explore')).toBe('forkExplore')
     expect(resolveRouteKey('/explore/')).toBe('forkExplore')
+  })
+
+  it('resolves the fork analog route', () => {
+    expect(resolveRouteKey('/analog/000975')).toBe('forkAnalog')
+    expect(resolveRouteKey('/analog/sh600519')).toBe('forkAnalog')
+    // 不带代码的 /analog 不是这一页（避免和将来的列表页抢路由）
+    expect(resolveRouteKey('/analog')).toBeNull()
   })
 
   it('resolves the fork analysis route to the fork page', () => {

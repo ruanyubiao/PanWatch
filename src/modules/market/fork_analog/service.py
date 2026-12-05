@@ -52,7 +52,16 @@ class AnalogBusy(AnalogError):
 
 
 def _repo_root() -> Path:
-    return Path(__file__).resolve().parents[4].parent
+    """脚本所在根目录：**优先 app**，回退到仓库根。
+
+    发布脚本只铺 ``app/``，``/opt/PanWatch/scripts`` 是手工同步的副本 ——
+    取后者会让线上跑到旧脚本而且完全不报错（2026-12-03 条件探索踩过：
+    worker 用旧版跑，续跑等于从 0 重来）。所以这里 app 优先。
+    """
+    app = Path(__file__).resolve().parents[4]
+    if (app / "scripts").is_dir():
+        return app
+    return app.parent
 
 
 def _data_dir() -> Path:
@@ -125,7 +134,14 @@ def normalize_symbol(raw: str) -> tuple[str, str]:
 # 取目标股票的窗口
 # --------------------------------------------------------------------------- #
 def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
-    """读这只票的日线，返回 ``(StockSeries, asof, name)``。"""
+    """读这只票的日线，返回 ``(StockSeries, asof, name)``。
+
+    日线必须走 **tuple 游标**（``repository._tuple_cursor``）：连接默认是 DictCursor，
+    ``row[1:]`` 会退化成「按键切片」并抛 ``slice(1, None, None)``；而且单只票也要
+    服务端游标，一次性把全表读进内存没有意义。
+    """
+    from ..fork_screen.repository import _tuple_cursor
+
     conn = fork_market._connect()
     try:
         asof = latest_trade_date()
@@ -134,13 +150,13 @@ def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
         start = asof - _dt.timedelta(days=(WINDOW_MAX + _WARMUP_BARS) * 3)
         columns = extras_select(_EXTRA_COLUMNS)
         rows: list[Sequence[Any]] = []
-        with conn.cursor() as cursor:
+        # 先把日线读干净（SSCursor 在没读完之前会占住连接），再查名称
+        with _tuple_cursor(conn) as cursor:
             cursor.execute(
                 bars_sql(_EXTRA_COLUMNS),
                 {"symbols": (symbol,), "start": start, "asof": asof},
             )
-            for row in cursor.fetchall() or []:
-                rows.append(tuple(row[1:]))
+            rows = [tuple(row[1:]) for row in cursor.fetchall() or []]
         if not rows:
             raise AnalogError(f"行情库里没有 {symbol} 的日线")
         series = build_series(symbol, rows, columns)
@@ -151,7 +167,7 @@ def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
             cursor.execute("SELECT name FROM stock_info WHERE symbol = %s", (symbol,))
             picked = cursor.fetchone()
             if picked:
-                name = picked.get("name") if hasattr(picked, "get") else picked[0]
+                name = picked.get("name")
         return series, series.bars[-1].trade_date.isoformat(), name
     except fork_market.ForkDbUnavailable:
         raise
