@@ -1045,7 +1045,10 @@ def save_condition(run_id: str, index: int, name: Optional[str] = None) -> dict[
     for attempt in range(1, 10):
         candidate = stem if attempt == 1 else f"{stem}_{attempt - 1}"
         try:
-            return presets.save(candidate, payload, overwrite=False, score=score)
+            return presets.save(
+                candidate, payload, overwrite=False, score=score,
+                source=presets.preset_store.SOURCE_SEARCH,
+            )
         except presets.PresetExists:
             continue
     raise presets.PresetExists(f"同名条件太多，换一个名字再存（最后一次尝试：{stem}_{8}）")

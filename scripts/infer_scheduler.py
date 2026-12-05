@@ -259,7 +259,11 @@ def _write_preset(name: str, rule: dict[str, Any], note: str) -> str:
         "rule": rule,
         "asof": None,
     }
-    _presets().save(name, request, overwrite=True, note=note)
+    mod = _presets()
+    mod.save(
+        name, request, overwrite=True, note=note,
+        source=mod.preset_store.SOURCE_SEARCH,
+    )
     return name
 
 

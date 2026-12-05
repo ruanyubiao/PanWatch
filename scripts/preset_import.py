@@ -123,6 +123,7 @@ def main() -> int:
                 overwrite=True,
                 score=item["score"],
                 saved_at=item["saved_at"],
+                source=item.get("source") or preset_store.SOURCE_IMPORT,
             )
             ok += 1
         except preset_store.StoreError as exc:

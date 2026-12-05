@@ -318,8 +318,11 @@ def main() -> int:
             kept += 1
             kept_rules.append((float(score), name, copy.deepcopy(mutated)))
             try:
-                preset_api.save(name, request.model_dump(mode="json"),
-                                note=f"条件探索会话 {sid}：{op_text}", score=score)
+                preset_api.save(
+                    name, request.model_dump(mode="json"),
+                    note=f"条件探索会话 {sid}：{op_text}", score=score,
+                    source=preset_api.preset_store.SOURCE_SEARCH,
+                )
                 # 四个描述量单独写一次：save 只接单分数，胜率 / 均盈 / 均亏 / 期望
                 # 走 set_score 的 metrics（口径与条件列表页同一列）
                 preset_api.set_score(

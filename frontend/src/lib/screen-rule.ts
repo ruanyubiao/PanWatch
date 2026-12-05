@@ -401,6 +401,21 @@ export const SCREEN_TEXTS_ZH = {
   listColName: '名字',
   listColScore: '分数 S',
   listColProb: '胜率 P',
+  // 2026-12-05：来源列。出身只记「从哪来的」，人工改过另记一个时间戳，
+  // 所以显示是「手动 / 搜索 / 搜索·改 / 对照 / 导入」五种（前三种是用户要的）。
+  listColSource: '来源',
+  sourceManual: '手动',
+  sourceSearch: '搜索',
+  sourceAnalog: '对照',
+  sourceImport: '导入',
+  /** 机器产出的条件被人工改过之后，在来源后面加这个后缀 */
+  sourceEditedSuffix: '·改',
+  hintSource: (source: string, editedAt: string | null) =>
+    editedAt
+      ? `出身：${source}；最后一次人工修改：${editedAt}`
+      : `出身：${source}（从没人工改过）`,
+  hintSourceCol:
+    '这条条件是从哪来的：手动=在「新建条件」里写的；搜索=条件搜索/推理自动产出；对照=历史曲线对照生成；导入=备份导入。机器产出的被人改过会标「·改」',
   // 2026-11-30：条件列表要能一眼看到四个描述量 + 样本数（用户第 3 条）
   listColWin: '平均盈利 W',
   listColLoss: '平均亏损 L',

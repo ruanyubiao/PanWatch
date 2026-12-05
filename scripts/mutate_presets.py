@@ -202,8 +202,11 @@ def main() -> int:
             print(f"  → 合格（可存为 {name}，本次 --write 未开）", flush=True)
             continue
         try:
-            preset_api.save(name, variant_request.model_dump(mode="json"), overwrite=False,
-                            note=f"变异自 {parent['name']}：{note}")
+            preset_api.save(
+                name, variant_request.model_dump(mode="json"), overwrite=False,
+                note=f"变异自 {parent['name']}：{note}",
+                source=preset_api.preset_store.SOURCE_SEARCH,
+            )
             preset_api.set_score(
                 name, score, candidate["prob"],
                 avg_win=None if result.get("avg_win") is None else round(result["avg_win"] * 100, 3),

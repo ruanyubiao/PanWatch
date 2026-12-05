@@ -149,18 +149,27 @@ def save(
     overwrite: bool = False,
     note: str | None = None,
     score: float | None = None,
+    source: str | None = None,
+    edited: bool = False,
 ) -> dict[str, Any]:
     """保存一个条件。同名已存在时，``overwrite=False`` 抛 :class:`PresetExists`。
 
     ``score`` 是**单分数**（新口径，0 = 与随机买相同）。覆盖保存且不带分数时，
     旧分会被清成 NULL —— 规则变了，旧分就不再属于这条条件。
+
+    ``source`` 是来源：搜索 / 对照 / 导入三条机器路径必须显式传
+    （``preset_store.SOURCE_*``）；**人工保存不传**，由存储层沿用库里已有的出身，
+    只补一个「人工改过」的时间戳 —— 出身不会因为人改了一次就变成 manual。
     """
     safe = normalize_name(name)
     try:
-        record = get_store().save(safe, request, overwrite=overwrite, note=note, score=score)
+        record = get_store().save(
+            safe, request, overwrite=overwrite, note=note, score=score,
+            source=source, edited=edited,
+        )
     except preset_store.StoreError as exc:
         raise _wrap("保存条件")(exc) from exc
-    logger.info("保存选股条件：%s", safe)
+    logger.info("保存选股条件：%s（来源 %s）", safe, record.get("source"))
     return record
 
 
