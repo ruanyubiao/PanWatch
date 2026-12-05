@@ -279,15 +279,19 @@ def test_取数根数覆盖_最大档():
     assert needed >= 250 + 120 + 15
 
 
-def test_默认参数就是规格里的标定值():
+def test_默认参数是2026_12_04调参后的一组值():
     p = BoxParams()
+    # 规格里的分档与突破口径不变
     assert (p.box_days_small, p.box_days_large) == (60, 120)
     assert (p.pre_days_small, p.pre_days_large) == (120, 250)
     assert (p.cap_mid_yi, p.cap_large_yi) == (150.0, 300.0)
-    assert (p.amp_min, p.amp_max) == (5.0, 35.0)
     assert (p.brk_pct, p.brk_chg_pct, p.brk_amt_x, p.brk_amt_cap_x) == (2.0, 2.5, 1.8, 6.0)
-    assert (p.retest_days, p.retest_tol_pct, p.retest_hold_pct) == (15, 5.0, 2.0)
     assert p.require_retest is True
+    # 2026-12-04 调参：沪市主板实测 0.53 只/日（调前 0.24）
+    assert (p.pre_drop_pct, p.amp_min, p.max_disp) == (8.0, 4.0, 25.0)
+    assert (p.retest_tol_pct, p.retest_valid_days, p.tol_zone) == (6.0, 5, 20.0)
+    # 刻意没动的两闸：插针挡「箱体带影线」，量能上限挡「一次性巨量出货」
+    assert (p.spike_pct, p.brk_amt_cap_x) == (2.0, 6.0)
 
 
 @pytest.mark.parametrize(
