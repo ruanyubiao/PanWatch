@@ -1642,9 +1642,11 @@ class BoxParams(_Strict):
 
     ``require_retest=False`` 时退化成「突破当天就命中」，只用于调试比对，默认关。
 
-    形状部分的额外护栏（触碰 / 摆动点 / 中段 / 斜率 / 插针）沿用 2026-12-03 的
-    命中率校准值；它们的作用是挡掉「单边通道伪装成矩形」，与上面的 A/B/C/D 是
-    叠加关系，不是替代。
+    形状部分的额外护栏（触碰 / 摆动点 / 中段 / 斜率 / 插针）默认用 2026-12-04 调参后
+    的一组值（pre_drop 8、amp_min 4、max_disp 25、tol_zone 20、retest_tol 6、
+    retest_valid 5），沪市主板实测 0.53 只/日；插针 2% 与突破量能上限 6 倍刻意没动 ——
+    它们挡的是「箱体带影线」和「一次性巨量出货」，放松了就不是这条策略了。
+    它们的作用是挡掉「单边通道伪装成矩形」，与上面的 A/B/C/D 是叠加关系，不是替代。
     """
 
     # ---- 市值分档与长度（A1/A2/A3）
@@ -1661,14 +1663,14 @@ class BoxParams(_Strict):
     #: 大盘档的前置下跌回看（交易日）
     pre_days_large: int = 250
     #: 前置最高收盘需高出箱体上沿多少（%）才算「跌下来过」
-    pre_drop_pct: float = 15.0
+    pre_drop_pct: float = 8.0
 
     # ---- 箱体（B）
     #: 振幅下限 / 上限（%）
-    amp_min: float = 5.0
+    amp_min: float = 4.0
     amp_max: float = 35.0
     #: 首尾收盘净位移上限（%）
-    max_disp: float = 20.0
+    max_disp: float = 25.0
     #: 箱体日均成交额下限（万元）
     amt_min_wan: float = 3000.0
     #: 箱体日均成交额 / 前置 ``pre_amt_days`` 日均（%），下限
@@ -1690,17 +1692,17 @@ class BoxParams(_Strict):
     #: 突破后多少个交易日内回踩
     retest_days: int = 15
     #: 最低价进入上沿多少（%）以内算回踩到位
-    retest_tol_pct: float = 5.0
+    retest_tol_pct: float = 6.0
     #: 回踩全程收盘不得跌破上沿多少（%）
     retest_hold_pct: float = 2.0
     #: 第一次回踩之后，多少个交易日内仍然算有效（0 = 只有回踩当天算）
-    retest_valid_days: int = 3
+    retest_valid_days: int = 5
     #: False = 不要回踩，突破当天即命中（只用于调试）
     require_retest: bool = True
 
-    # ---- 形状护栏（2026-12-03 命中率校准值）
+    # ---- 形状护栏（2026-12-04 调参后的默认值）
     #: 触碰 / 摆动点的容差（占箱体高度的百分比）
-    tol_zone: float = 15.0
+    tol_zone: float = 20.0
     #: 摆动点左右各看几根
     swing: int = 3
     #: 上沿、下沿各至少几次触碰
