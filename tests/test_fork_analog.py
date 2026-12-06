@@ -130,3 +130,58 @@ def test_normalize_infers_shenzhen_and_star():
     assert normalize_symbol("000975") == ("sz000975", "000975")
     assert normalize_symbol("300750") == ("sz300750", "300750")
     assert normalize_symbol("688808") == ("sh688808", "688808")
+
+
+# --------------------------------------------------- 取数入口必须自己归一代码
+
+class _EmptyCursor:
+    """只记参数、不返回任何行的游标（模拟「这只票查不到日线」）。"""
+
+    def __init__(self) -> None:
+        self.params: dict | None = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        self.params = params
+
+    def fetchall(self):
+        return []
+
+
+class _EmptyConn:
+    def __init__(self) -> None:
+        self.cursor_obj = _EmptyCursor()
+
+    def cursor(self):
+        return self.cursor_obj
+
+    def close(self):
+        return None
+
+
+def test_load_target_series_normalizes_bare_code(monkeypatch):
+    """裸代码也要能查：库里的 ``symbol`` 带 sh/sz 前缀。
+
+    回归 2026-12-06：股票推荐把筛选结果里的裸代码直接喂进来，查不到日线，
+    于是每一条推荐的分数都是 NULL（页面上全是「—」），而且只在 logger.info
+    里留一行，从外面看不出来。
+    """
+    from src.modules.market.fork_analog import service as analog_service
+    from src.modules.market.fork_screen import repository as repo
+
+    conn = _EmptyConn()
+    monkeypatch.setattr(analog_service.fork_market, "_connect", lambda: conn)
+    monkeypatch.setattr(analog_service, "latest_trade_date", lambda: _dt.date(2026, 12, 4))
+    monkeypatch.setattr(repo, "_tuple_cursor", lambda _conn: conn.cursor_obj)
+
+    with pytest.raises(AnalogError) as excinfo:
+        analog_service.load_target_series("300854")
+
+    # 查询参数里是归一后的代码，报错文案也是归一后的
+    assert conn.cursor_obj.params["symbols"] == ("sz300854",)
+    assert "sz300854" in str(excinfo.value)
