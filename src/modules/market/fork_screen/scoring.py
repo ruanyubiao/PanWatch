@@ -420,6 +420,24 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
             if pool_raw is not None:
                 per_day.append(day_sum / day_n - pool_raw)
 
+    return finalize_stats(hits, returns, wins, win_sum, loss_sum, per_day,
+                          hit_days, days, baseline=baseline, pool_win=pool_win,
+                          buckets=buckets, tier_key=tier_key)
+
+
+def finalize_stats(hits: list[float], returns: list[float], wins: int,
+                   win_sum: float, loss_sum: float, per_day: list[float],
+                   hit_days: list[int], days: Sequence[int],
+                   *, baseline: Optional[Baseline] = None,
+                   pool_win: Optional[dict[int, float]] = None,
+                   buckets: Optional[dict[str, list[float]]] = None,
+                   tier_key: Optional[Any] = None) -> dict[str, Any]:
+    """由累加器出最终结果 —— 收尾逻辑的单一出处。
+
+    ``score_request``（单条回放）与 ``score_batch``（多条共用一次序列构建）都走这里。
+    两边各写一份收尾的话，某天只改了一边，分数就会悄悄不同，而且不会有任何报错。
+    """
+    buckets = buckets or {}
     hit_mean = trimmed_mean(hits)
     pool_mean = baseline.mean_trimmed(hit_days) if baseline is not None else None
     excess = None
@@ -472,6 +490,104 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     }
 
 
+def score_batch(requests: Sequence[ScreenRequest], dataset: Any,
+                days: Sequence[int], *, baseline: Optional[Baseline] = None,
+                pool_win: Optional[dict[int, float]] = None) -> list[dict[str, Any]]:
+    """多条条件**共用一次序列构建**，逐条返回与 ``score_request`` 逐位相同的结果。
+
+    为什么要有它：``engine._series`` 是逐股逐日构建的，占了回放时间的绝大部分。
+    一次回放里评估 K 条条件，只要按「bar 需求的最大值」和「附加列需求的并集」各建
+    一次序列，再对每条条件各判一次，代价就接近 1 条而不是 K 条。
+    实测 71 条各跑一遍要 7 小时，共用之后十几分钟。
+
+    硬约束：所有请求必须共用同一组 ``markets`` / ``include_st``（股票池不同就不能
+    共用 ``keep``），否则直接报错 —— 静默按第一条的池子算才是灾难。
+    ``trading_days`` 可以不同（``EvalContext`` 逐条件构造，``bars`` 取最大值）。
+    """
+    from ..fork_infer.engine import Engine  # 延迟导入：评分脚本要能单独 import
+
+    if not requests:
+        return []
+    head = requests[0]
+    keep = universe_filter(head.markets, head.include_st)
+    for req in requests[1:]:
+        if (tuple(req.markets) != tuple(head.markets)
+                or bool(req.include_st) != bool(head.include_st)):
+            raise ValueError("score_batch 要求所有条件共用同一组 markets / include_st")
+
+    compiled_list = [compile_rule(req) for req in requests]
+    bars = max(1, max(required_bars_of_group(c, int(r.trading_days))
+                      for c, r in zip(compiled_list, requests)))
+    columns: list[str] = []
+    for compiled in compiled_list:
+        for column in extras_columns_of(compiled):
+            if column not in columns:
+                columns.append(column)
+    columns_set = frozenset(columns)
+
+    engine = Engine(dataset, head)
+    size = len(dataset.calendar)
+    acc: list[dict[str, Any]] = [
+        {"hits": [], "returns": [], "wins": 0, "win_sum": 0.0, "loss_sum": 0.0,
+         "per_day": [], "hit_days": []}
+        for _ in requests
+    ]
+
+    for day in days:
+        window = dataset.calendar_window(day, bars)
+        day_sum = [0.0] * len(requests)
+        day_n = [0] * len(requests)
+        for stock in dataset.stocks.values():
+            if not keep(stock):
+                continue
+            pos = stock.position(day)
+            if pos is None:
+                continue
+            series = engine._series(stock, pos, bars, columns_set)
+            gain: Optional[float] = None
+            skip = False
+            for index, compiled in enumerate(compiled_list):
+                context = EvalContext(calendar=window,
+                                      trading_days=int(requests[index].trading_days),
+                                      code=stock.code, name=stock.name)
+                if not evaluate_node(compiled, series, context):
+                    continue
+                if gain is None:
+                    gain = forward_gain(stock, pos, day, size)
+                    if gain is None:
+                        skip = True
+                        break
+                bucket = acc[index]
+                bucket["hits"].append(gain)
+                value = forward_return(stock, pos, day, size)
+                if value is not None:
+                    bucket["returns"].append(value)
+                    if value > 0:
+                        bucket["wins"] += 1
+                        bucket["win_sum"] += value
+                    else:
+                        bucket["loss_sum"] -= value
+                day_sum[index] += gain
+                day_n[index] += 1
+            if skip:
+                continue
+        for index in range(len(requests)):
+            if day_n[index]:
+                acc[index]["hit_days"].append(day)
+                if baseline is not None:
+                    pool_raw = baseline.raw.get(day)
+                    if pool_raw is not None:
+                        acc[index]["per_day"].append(day_sum[index] / day_n[index] - pool_raw)
+
+    out: list[dict[str, Any]] = []
+    for bucket in acc:
+        out.append(finalize_stats(bucket["hits"], bucket["returns"], bucket["wins"],
+                                  bucket["win_sum"], bucket["loss_sum"],
+                                  bucket["per_day"], bucket["hit_days"], days,
+                                  baseline=baseline, pool_win=pool_win))
+    return out
+
+
 def describe(result: dict[str, Any]) -> str:
     """一行摘要，给 CLI 与日志用：E×10 分数 + p / W / L 三个描述量。
 
@@ -501,6 +617,7 @@ __all__ = [
     "H", "COST", "TRIM", "SUSPEND_CAP", "SCALE",
     "Baseline", "forward_gain", "trimmed_mean", "t_stat",
     "universe_filter", "usable_days", "build_baseline", "score_request", "describe",
+    "score_batch", "finalize_stats",
     "forward_return", "wilson_interval", "pool_win_rate",
 ]
 
