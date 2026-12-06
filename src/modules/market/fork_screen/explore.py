@@ -560,8 +560,23 @@ def hold_pause(reason: str, *, pid: Optional[int] = None) -> Optional[dict[str, 
 
 
 def release_hold() -> Optional[dict[str, Any]]:
-    """恢复搜索：清掉占位文件，并立刻巡检一次（不等那 60 秒）。"""
+    """恢复搜索：清掉占位文件，并立刻巡检一次（不等那 60 秒）。
+
+    同时把续跑计数清零：``MAX_RESUMES`` 是给「一起来就崩」的候选准备的，
+    让位给推荐是**计划内**的中断，每天一次、不该吃掉崩溃预算
+    （不清零的话，二十天之后一次正常发布就会把搜索判成 failed）。
+    """
     _clear_hold()
+    session = running_session()
+    if session:
+        try:
+            with _connect() as conn, conn.cursor() as cur:
+                cur.execute(
+                    f"update {SESSION_TABLE} set resume_count = 0 where id = %s",
+                    (int(session["id"]),),
+                )
+        except Exception:  # noqa: BLE001 - 清零失败只是少一次余量
+            logger.warning("条件探索：清零续跑计数失败", exc_info=True)
     try:
         return supervise()
     except Exception:  # noqa: BLE001 - 恢复失败还有巡检线程兜底

@@ -30,6 +30,34 @@ def _hold_at(monkeypatch, tmp_path):
     return path
 
 
+class _Cur:
+    def __init__(self):
+        self.executed: list[tuple[str, tuple]] = []
+
+    def execute(self, sql, params=None):
+        self.executed.append((sql, tuple(params or ())))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Conn:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def cursor(self):
+        return self._cur
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 def test_没有占位文件就不拦巡检(monkeypatch, tmp_path):
     _hold_at(monkeypatch, tmp_path)
     assert explore.hold_active() is False
@@ -89,11 +117,16 @@ def test_暂停时没有搜索在跑就不报错(monkeypatch, tmp_path):
 def test_恢复清掉占位并立刻巡检(monkeypatch, tmp_path):
     path = _hold_at(monkeypatch, tmp_path)
     path.write_text(json.dumps({"pid": 1}), encoding="utf-8")
+    monkeypatch.setattr(explore, "running_session", lambda: {"id": 7, "status": "running", "worker_pid": None})
+    cur = _Cur()
+    monkeypatch.setattr(explore, "_connect", lambda: _Conn(cur))
     called: list[int] = []
     monkeypatch.setattr(explore, "supervise", lambda: called.append(1))
     explore.release_hold()
     assert not path.exists()
     assert called == [1], "恢复不能只清文件，要立刻接上（否则要等 60 秒巡检）"
+    assert any("resume_count = 0" in sql for sql, _ in cur.executed), \
+        "计划内的让位要吃崩溃预算的话，二十天后一次正常发布就会把搜索判成 failed"
 
 
 # --------------------------------------------------------------- pick_worker
