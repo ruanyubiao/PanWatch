@@ -48,6 +48,9 @@ class StartRequest(BaseModel):
     #: 结束时间默认今天
     start_date: str = "2000-01-01"
     end_date: Optional[str] = None
+    #: 市值分档：只在「小盘/中盘/大盘/超大盘」里搜（用户 2026-12-06）。
+    #: 不传 = 不分档，和以前完全一样。
+    tier: Optional[str] = None
 
 
 @router.post("/screen/explore/start")
@@ -66,7 +69,8 @@ def start(payload: StartRequest) -> dict[str, Any]:
     try:
         return explore.start(base_name=payload.base_name,
                              start_date=start_date.isoformat(),
-                             end_date=end_date.isoformat())
+                             end_date=end_date.isoformat(),
+                             tier=payload.tier)
     except explore.ExploreError as exc:
         raise _bad(409, "explore_running", str(exc)) from exc
 

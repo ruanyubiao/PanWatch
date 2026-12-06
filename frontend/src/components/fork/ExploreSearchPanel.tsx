@@ -46,6 +46,16 @@ import { listPresets, type ScreenPreset } from '@/lib/screen-presets'
 const POLL_MS = 5000
 // Radix 的 Select 不允许 value=""（空串=未选），所以空条件用一个哨兵值，提交前映射回 null
 const EMPTY_BASE = '__empty__'
+
+export const TIER_ALL = '__all__'
+
+/** 四档市值（亿元，下界含、上界不含），与后端 fork_screen/tiers.py 同一口径。 */
+export const TIER_OPTIONS = [
+  { value: '小盘', label: '小盘（< 50 亿）' },
+  { value: '中盘', label: '中盘（50–150 亿）' },
+  { value: '大盘', label: '大盘（150–300 亿）' },
+  { value: '超大盘', label: '超大盘（> 300 亿）' },
+] as const
 /** 输入控件固定宽度：w-60 = 240px（用户 2026-12-01 第 2 条，原来 160） */
 const CONTROL_WIDTH = 'w-60'
 
@@ -98,6 +108,8 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
   const [statusError, setStatusError] = useState<string | null>(null)
   const [presets, setPresets] = useState<ScreenPreset[]>([])
   const [baseName, setBaseName] = useState<string>('')
+  // 市值分档（用户 2026-12-06）：空 = 不分档。档位边界与后端 tiers.py 一一对应。
+  const [tier, setTier] = useState<string>('')
   const [startDate, setStartDate] = useState<string>(EXPLORE_DEFAULT_START)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -149,6 +161,7 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
         base_name: baseName || null,
         start_date: startDate || EXPLORE_DEFAULT_START,
         end_date: null,
+        tier: tier || null,
       })
       await loadStatus()
     } catch (error) {
@@ -273,6 +286,26 @@ export function ExploreSearchPanel({ onOpenHistory }: ExploreSearchPanelProps) {
                   {preset.score === null || preset.score === undefined
                     ? ''
                     : `（${formatScore(preset.score)} 分）`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </FieldRow>
+
+        <FieldRow label={T.tier} hint={T.tierHint} field="tier">
+          <Select
+            value={tier || TIER_ALL}
+            onValueChange={value => setTier(value === TIER_ALL ? '' : value)}
+            disabled={running}
+          >
+            <SelectTrigger data-fork-explore-tier="1" aria-label={T.tier} className="h-7 w-full text-[12px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={TIER_ALL} className="text-[12px]">{T.tierAll}</SelectItem>
+              {TIER_OPTIONS.map(option => (
+                <SelectItem key={option.value} value={option.value} className="text-[12px]">
+                  {option.label}
                 </SelectItem>
               ))}
             </SelectContent>

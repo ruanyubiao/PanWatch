@@ -303,9 +303,43 @@ def build_baseline(dataset: Any, days: Sequence[int], *, markets: Sequence[str],
 # --------------------------------------------------------------------------- #
 # 给一条条件打分
 # --------------------------------------------------------------------------- #
+def _stats(wins: int, losses: int, win_sum: float, loss_sum: float) -> dict[str, Any]:
+    """由四个累加量算 p / W / L / E / 分数。
+
+    全局结果与「按档分流」的每一档都走这一份实现 —— 两边各写一遍公式的话，
+    某次改口径只会改到一边，而另一边是无人值守跑的（这正是 ``mutate.py`` 当初
+    被搬成单一出处的原因）。
+    """
+    resolved = wins + losses
+    win_rate = (wins / resolved) if resolved else None
+    avg_win = (win_sum / wins) if wins else None
+    avg_loss = (loss_sum / losses) if losses else None
+    expectancy: Optional[float]
+    if resolved == 0:
+        expectancy = None
+    elif wins == 0:
+        expectancy = -(loss_sum / resolved)
+    elif losses == 0:
+        expectancy = win_sum / resolved
+    else:
+        expectancy = win_rate * avg_win - (1 - win_rate) * avg_loss  # type: ignore[operator]
+    score = None if expectancy is None else round(expectancy * SCALE, 1)
+    return {
+        "score": score,
+        "win_rate": None if win_rate is None else round(win_rate, 4),
+        "avg_win": None if avg_win is None else round(avg_win, 5),
+        "avg_loss": None if avg_loss is None else round(avg_loss, 5),
+        "expectancy": None if expectancy is None else round(expectancy, 5),
+        "wins": wins,
+        "resolved": resolved,
+        "signals": resolved,
+    }
+
+
 def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Baseline],
                   days: Sequence[int],
-                  pool_win: Optional[dict[int, float]] = None) -> dict[str, Any]:
+                  pool_win: Optional[dict[int, float]] = None,
+                  tier_key: Optional[Any] = None) -> dict[str, Any]:
     """回放一条条件，算出分数、胜率与显著性。返回的字典就是落库/上报的形状。
 
     ``baseline`` 只用来算 ``excess`` 与 ``t``（参考值，不进分数）；传 ``None``
@@ -314,6 +348,10 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     ``pool_win`` 是逐日全池胜率（``pool_win_rate`` 的产物），用来算
     ``win_base``（同期随机买的胜率）。传 ``None`` 时该字段为 ``None``。
     胜率的定义：**持有到期（d0+20 收盘）为正的命中占比**，不是「最高价摸到过」。
+
+    ``tier_key(stock, pos)`` 给了就额外返回 ``by_tier``：把命中按档位分流，每档
+    一套 p/W/L/E/分数。它和「分别回放带市值约束的条件」等价（见 ``tiers`` 模块
+    docstring），所以 4 档只需一次回放。传 ``None`` 时结果形状与以前逐字相同。
     """
     from ..fork_infer.engine import Engine  # 延迟导入：评分脚本要能单独 import
 
@@ -332,6 +370,8 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
     win_sum = 0.0     # 盈利样本的到期收益之和
     loss_sum = 0.0    # 亏损样本的到期亏损之和（取正数）
     returns: list[float] = []
+    #: 档位 → [wins, losses, win_sum, loss_sum]；只有给了 tier_key 才会被填
+    buckets: dict[str, list[float]] = {}
     for day in days:
         window = dataset.calendar_window(day, bars)
         day_sum = 0.0
@@ -359,6 +399,19 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
                     win_sum += value
                 else:
                     loss_sum -= value
+            if tier_key is not None:
+                label = tier_key(stock, pos)
+                if label is not None:
+                    acc = buckets.get(label)
+                    if acc is None:
+                        acc = buckets[label] = [0, 0, 0.0, 0.0]
+                    if value is not None:
+                        if value > 0:
+                            acc[0] += 1
+                            acc[2] += value
+                        else:
+                            acc[1] += 1
+                            acc[3] -= value
             day_sum += gain
             day_n += 1
         if day_n:
@@ -376,21 +429,12 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
 
     resolved = len(returns)
     losses = resolved - wins
-    win_rate = (wins / resolved) if resolved else None
-    avg_win = (win_sum / wins) if wins else None
-    avg_loss = (loss_sum / losses) if losses else None
-    # 期望值 E = p×W − (1−p)×L。全胜 / 全负时另一侧没有样本，退化成单边均值。
-    expectancy: Optional[float]
-    if resolved == 0:
-        expectancy = None
-    elif wins == 0:
-        expectancy = -(loss_sum / resolved)
-    elif losses == 0:
-        expectancy = win_sum / resolved
-    else:
-        expectancy = win_rate * avg_win - (1 - win_rate) * avg_loss  # type: ignore[operator]
-    # 分数 = E × 1000，0.1% 记 1 分；负分照实返回（2026-11-30 末定稿口径）
-    score = None if expectancy is None else round(expectancy * SCALE, 1)
+    base_stats = _stats(wins, losses, win_sum, loss_sum)
+    win_rate = base_stats["win_rate"]
+    avg_win = base_stats["avg_win"]
+    avg_loss = base_stats["avg_loss"]
+    expectancy = base_stats["expectancy"]
+    score = base_stats["score"]
     win_base = None
     if pool_win is not None:
         picked = [pool_win[day] for day in hit_days if day in pool_win]
@@ -421,6 +465,10 @@ def score_request(request: ScreenRequest, dataset: Any, baseline: Optional[Basel
         "horizon": H,
         "cost": COST,
         "mode": "expectancy",
+        "by_tier": None if tier_key is None else {
+            label: _stats(int(acc[0]), int(acc[1]), acc[2], acc[3])
+            for label, acc in buckets.items()
+        },
     }
 
 

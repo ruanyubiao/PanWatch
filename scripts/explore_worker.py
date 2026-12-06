@@ -54,7 +54,13 @@ from src.modules.market.fork_infer.data import (  # noqa: E402
     load_dataset,
     load_universe,
 )
-from src.modules.market.fork_screen import explore, mutate, presets as preset_api, scoring  # noqa: E402
+from src.modules.market.fork_screen import (  # noqa: E402
+    explore,
+    mutate,
+    presets as preset_api,
+    scoring,
+    tiers,
+)
 from src.modules.market.fork_screen.evaluator import validate_rule  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
 
@@ -173,6 +179,12 @@ def main() -> int:
     start = dt.date.fromisoformat(str(session["start_date"]))
     end = dt.date.fromisoformat(str(session["end_date"]))
     rule, parent_name, parent_score = _base_rule(session.get("base_name"))
+    tier = session.get("tier") or None
+    if tier:
+        # 市值分档（用户 2026-12-06）：压到基础条件上，后代候选全部继承。
+        # 名字也带档位后缀，否则「条件列表」里看不出这几个是同一条的四个档。
+        rule = tiers.with_tier(rule, tier)
+        _log(f"市值分档：只在「{tier}」里搜索（基础条件 {parent_name}）")
 
     explore.update_session(sid, message=f"正在载入行情面板（{start} ~ {end}）")
 
