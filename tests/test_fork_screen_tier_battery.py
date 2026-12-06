@@ -271,3 +271,29 @@ def test_合并累加器与scoring同量纲():
     assert pooled["score"] == direct["score"]
     assert pooled["win_rate"] == direct["win_rate"]
     assert pooled["expectancy"] == pytest.approx(direct["expectancy"])
+
+
+def test_所有档位的所有候选都能编译():
+    """候选必须逐条过 ``compile_rule``。
+
+    一批候选里只要有一条参数越界（例如 ``new_high`` 的回看 60 天 > 上限 30），
+    ``score_batch`` 会在 compile 阶段整批抛错，几十分钟的面板载入全部白跑。
+    这条测试让它在本地一秒内暴露。
+    """
+    from src.modules.market.fork_screen.evaluator import compile_rule
+
+    def production_request(rule: dict) -> ScreenRequest:
+        """生产口径：``trading_days=30``。用 5 会误报（阴阳线窗口 m 不能超过窗口）。"""
+        return ScreenRequest.model_validate({
+            "trading_days": tb.TRADING_DAYS,
+            "markets": ALL_MARKETS,
+            "include_st": tb.INCLUDE_ST,
+            "rule": rule,
+        })
+
+    for label in tiers.TIER_LABELS:
+        for cand in tb.battery(label):
+            compile_rule(production_request(cand["rule"]))
+        keys = [key for key, _text, _nodes in tb.factors_for(label)][:3]
+        for cand in tb.pair_battery(label, keys):
+            compile_rule(production_request(cand["rule"]))
