@@ -79,6 +79,7 @@ export async function getExploreStatus(): Promise<ExploreStatus> {
 export async function startExplore(payload: {
   base_name?: string | null
   start_date: string
+  tier?: string | null
   end_date?: string | null
 }): Promise<{ id: number; status: string }> {
   return fetchAPI('/stocks/screen/explore/start', {

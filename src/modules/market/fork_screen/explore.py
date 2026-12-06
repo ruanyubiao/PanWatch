@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS {table} (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   status VARCHAR(16) NOT NULL,
   base_name VARCHAR(64) DEFAULT NULL,
+  tier VARCHAR(8) DEFAULT NULL,
   start_date DATE NOT NULL,
   end_date DATE NOT NULL,
   searched INT NOT NULL DEFAULT 0,
@@ -149,6 +150,9 @@ def ensure_schema() -> None:
             # resume_count 给自动续跑封顶，避免一个必然失败的会话无限重试。
             "worker_pid": "INT DEFAULT NULL",
             "resume_count": "INT NOT NULL DEFAULT 0",
+            # 市值分档（用户 2026-12-06）：搜索基础条件上再压一条市值约束，
+            # 所有后代候选都继承它。空 = 不分档。
+            "tier": "VARCHAR(8) DEFAULT NULL",
         })
     _ready = True
 
@@ -203,8 +207,16 @@ def running_session() -> Optional[dict[str, Any]]:
         return cur.fetchone()
 
 
-def start(*, base_name: Optional[str], start_date: str, end_date: str) -> dict[str, Any]:
-    """开一条搜索会话。已经在跑就报错（总共只有一条任务）。"""
+def start(*, base_name: Optional[str], start_date: str, end_date: str,
+          tier: Optional[str] = None) -> dict[str, Any]:
+    """开一条搜索会话。已经在跑就报错（总共只有一条任务）。
+
+    ``tier`` 给了就表示「只在这一个市值档里搜」：worker 会把这条约束压到基础条件上，
+    所有后代候选都继承它（用户 2026-12-06）。
+    """
+    if tier:
+        from . import tiers as _tiers
+        _tiers.tier_bounds(tier)      # 未知档位直接报错，不静默当「全部分档」
     ensure_schema()
     # 先救一次：进程可能刚被重启过，会话还挂着 running 但没有 worker。
     # 直接判死会让用户「重启后搜索就没了」（用户 2026-12-03 第 3 条）。
@@ -215,9 +227,10 @@ def start(*, base_name: Optional[str], start_date: str, end_date: str) -> dict[s
     started = _now()
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(
-            f"insert into {SESSION_TABLE} (status, base_name, start_date, end_date, searched,"
-            " kept, started_at, updated_at) values ('running', %s, %s, %s, 0, 0, %s, %s)",
-            (base_name, start_date, end_date, started, started),
+            f"insert into {SESSION_TABLE} (status, base_name, tier, start_date, end_date,"
+            " searched, kept, started_at, updated_at)"
+            " values ('running', %s, %s, %s, %s, 0, 0, %s, %s)",
+            (base_name, tier, start_date, end_date, started, started),
         )
         session_id = int(cur.lastrowid)
     _spawn_worker(session_id)
