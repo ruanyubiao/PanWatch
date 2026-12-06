@@ -44,6 +44,7 @@ import os
 import sys
 import time
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 APP = "/opt/PanWatch/app"
@@ -78,9 +79,21 @@ def _store() -> preset_store.MysqlPresetStore:
     return st
 
 
+def _fallback(value):
+    """备份里常见 MySQL 的 Decimal / date / bytes —— 转成 JSON 能表达的类型。"""
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat(sep=" ") if isinstance(value, datetime) else value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return str(value)
+
+
 def _dump(path: Path, payload) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=1, default=_fallback),
+                    encoding="utf-8")
 
 
 def _jsonable(rows) -> list:
@@ -110,8 +123,9 @@ def reset_all(store) -> dict:
                      "note": item.get("note"), "score": item.get("score")})
     _dump(BACKUP_DIR / f"presets_predel_{stamp}.json", rows)
 
-    conn = explore._connect()  # noqa: SLF001 - 备份/清理是一次性运维动作
-    with conn, conn.cursor() as cur:
+    # 每次操作单独开连接：``with conn`` 退出时会关连接，
+    # 复用同一个对象会在第二次拿到「Already closed」。
+    with explore._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
         cur.execute(f"select * from {explore.LOG_TABLE} order by id")
         logs = list(cur.fetchall() or [])
         cur.execute(f"select * from {explore.SESSION_TABLE} order by id")
@@ -119,12 +133,13 @@ def reset_all(store) -> dict:
     _dump(BACKUP_DIR / f"explore_history_{stamp}.json",
           {"log": _jsonable(logs), "session": _jsonable(sessions)})
 
-    with conn, conn.cursor() as cur:
+    del_log = del_sess = 0
+    with explore._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
         cur.execute(f"delete from {explore.LOG_TABLE}")
         del_log = cur.rowcount
         cur.execute(f"delete from {explore.SESSION_TABLE}")
         del_sess = cur.rowcount
-    with conn, conn.cursor() as cur:
+    with explore._connect() as conn, conn.cursor() as cur:  # noqa: SLF001
         cur.execute("delete from screen_preset")
         del_preset = cur.rowcount
     return {"presets": del_preset, "log": del_log, "session": del_sess, "stamp": stamp}
@@ -179,7 +194,8 @@ def _pool(acc: dict) -> dict:
         "avg_win": avg_win,
         "avg_loss": avg_loss,
         "expectancy": expct,
-        "score": expct * 10.0,
+        # 与 scoring._stats 同一个量纲（SCALE = 千分制），别自己再乘一个 10
+        "score": round(expct * scoring.SCALE, 1),
         "resolved": resolved,
         "wins": wins,
         "signals": acc["signals"],

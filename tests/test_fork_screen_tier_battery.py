@@ -239,3 +239,35 @@ def test_条件名带档位前缀():
 def test_未知档位直接报错():
     with pytest.raises(ValueError):
         tb.factors_for("巨盘")
+
+
+# --------------------------------------------------------------------------- #
+# 合并口径：分市场回放后按 sums 相加，必须与 scoring._stats 同值
+# --------------------------------------------------------------------------- #
+def test_合并累加器与scoring同量纲():
+    """``_pool`` 是分市场合并用的公式 —— 它和 ``scoring._stats`` 差一个倍数的话，
+    分档条件的分数会整体小十倍（或大十倍），而门槛判断照样跑，看不出来。"""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "scripts" / "tier_seed_search.py"
+    spec = importlib.util.spec_from_file_location("tier_seed_search", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(module)
+
+    acc = {"wins": 0, "resolved": 0, "win_sum": 0.0, "loss_sum": 0.0, "signals": 0}
+    # 两个「市场」各一批样本，累加后再出结果
+    for wins, win_sum, loss_sum in ((120, 30.0, 18.0), (80, 22.0, 14.0)):
+        acc["wins"] += wins
+        acc["resolved"] += wins + 60
+        acc["win_sum"] += win_sum
+        acc["loss_sum"] += loss_sum
+        acc["signals"] += wins + 60
+
+    pooled = module._pool(acc)
+    direct = scoring._stats(acc["wins"], acc["resolved"] - acc["wins"],
+                            acc["win_sum"], acc["loss_sum"])
+    assert pooled["score"] == direct["score"]
+    assert pooled["win_rate"] == direct["win_rate"]
+    assert pooled["expectancy"] == pytest.approx(direct["expectancy"])
