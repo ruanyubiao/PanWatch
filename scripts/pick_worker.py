@@ -66,24 +66,43 @@ def main() -> int:
         if _rss_bytes() > MAX_RSS_BYTES:
             raise MemoryError(f"RSS 超限 {_rss_bytes() / 1e6:.0f}MB")
 
-    try:
-        summary = service.run(day, window=int(args.window), progress=_progress)
-    except MemoryError as exc:
-        _say(f"内存超限，主动退出：{exc}")
-        row = st.run_of(day)
-        if row:
-            st.finish_run(int(row["id"]), store.RUN_FAILED, message="内存超限，已中止（不影响服务）")
-        return 1
-    except Exception as exc:  # noqa: BLE001
-        _say(f"推荐失败：{exc}")
-        traceback.print_exc()
-        row = st.run_of(day)
-        if row and row.get("status") == store.RUN_RUNNING:
-            st.finish_run(int(row["id"]), store.RUN_FAILED, message=str(exc)[:480])
-        return 1
+    # 推荐与条件搜索都要几百 MB 的全市场面板，同机并跑会 OOM（2026-12-03 已发生过）。
+    # 所以推荐开跑前先把搜索让出来，跑完（成功、失败、被杀）都放它自己按断点续跑。
+    from src.modules.market.fork_screen import explore
 
-    _say(f"完成：{summary}")
-    return 0
+    try:
+        paused = explore.hold_pause("股票推荐运行中")
+    except Exception as exc:  # noqa: BLE001 - 暂停失败不该挡着推荐开工
+        paused = None
+        _say(f"暂停条件搜索失败，继续跑推荐：{exc}")
+    if paused:
+        _say(f"已暂停条件搜索（会话 {paused['id']}），推荐跑完自动继续")
+
+    try:
+        try:
+            summary = service.run(day, window=int(args.window), progress=_progress)
+        except MemoryError as exc:
+            _say(f"内存超限，主动退出：{exc}")
+            row = st.run_of(day)
+            if row:
+                st.finish_run(int(row["id"]), store.RUN_FAILED, message="内存超限，已中止（不影响服务）")
+            return 1
+        except Exception as exc:  # noqa: BLE001
+            _say(f"推荐失败：{exc}")
+            traceback.print_exc()
+            row = st.run_of(day)
+            if row and row.get("status") == store.RUN_RUNNING:
+                st.finish_run(int(row["id"]), store.RUN_FAILED, message=str(exc)[:480])
+            return 1
+
+        _say(f"完成：{summary}")
+        return 0
+    finally:
+        try:
+            explore.release_hold()
+            _say("条件搜索已恢复")
+        except Exception as exc:  # noqa: BLE001 - 还有 60 秒巡检兜底
+            _say(f"恢复条件搜索失败（巡检会在一分钟内兜底）：{exc}")
 
 
 if __name__ == "__main__":

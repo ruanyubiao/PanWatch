@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -468,6 +469,106 @@ def _pid_alive(pid: Any) -> bool:
     return state != "Z"
 
 
+# ---- 让位给别的重作业（用户 2026-12-05：跑股票推荐时停搜索，跑完再开） ----
+
+#: 占位文件：里面记着「谁让我们暂停」和那个进程的 pid。
+#:
+#: 存在且占位进程还活着 → :func:`supervise` 不续跑；占位进程死了 → 自动清掉。
+#: 这比「暂停置位 + 人工恢复」稳：推荐脚本被 OOM 杀掉、机器重启、发布打断，
+#: 都不会把搜索永久停在「暂停」上。
+HOLD_FILE_NAME = ".explore_hold"
+
+
+def _hold_path() -> Path:
+    from src.platform.runtime.paths import get_data_dir
+
+    return get_data_dir() / HOLD_FILE_NAME
+
+
+def _read_hold() -> Optional[dict[str, Any]]:
+    try:
+        raw = _hold_path().read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_hold(reason: str, pid: int) -> None:
+    path = _hold_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"reason": reason, "pid": int(pid), "at": _now().isoformat(" ")},
+                       ensure_ascii=False),
+            encoding="utf-8",
+        )
+        tmp.replace(path)
+    except OSError:
+        logger.warning("条件探索：写占位文件失败，暂停可能被巡检打断", exc_info=True)
+
+
+def _clear_hold() -> None:
+    try:
+        _hold_path().unlink()
+    except OSError:
+        pass
+
+
+def hold_active() -> bool:
+    """现在是不是该让位。
+
+    占位进程已经不在（推荐跑完、被杀、机器重启）就顺手清掉并返回 False ——
+    遗留的占位文件不该让搜索永远不开工。
+    """
+    data = _read_hold()
+    if data is None:
+        return False
+    pid = data.get("pid")
+    if pid and _pid_alive(pid):
+        return True
+    _clear_hold()
+    return False
+
+
+def hold_pause(reason: str, *, pid: Optional[int] = None) -> Optional[dict[str, Any]]:
+    """暂停搜索：挡住巡检 + 杀掉正在跑的 worker。
+
+    **不改会话状态**（仍是 ``running``）：状态一改成 stopped，巡检就不会再拉起它，
+    还得另存一个「该恢复哪条」的指针。保持 running + 占位文件，恢复时只是让巡检
+    重新看到「running 但没进程」，它自己会按断点续跑。
+    """
+    _write_hold(reason, pid or os.getpid())
+    session = running_session()
+    if not session:
+        return None
+    worker = session.get("worker_pid")
+    if worker and _pid_alive(worker):
+        try:
+            os.kill(int(worker), signal.SIGTERM)
+        except (OSError, TypeError, ValueError):
+            pass
+    try:
+        update_session(int(session["id"]), message=f"{reason}，已暂停（跑完自动继续）")
+    except Exception:  # noqa: BLE001 - 记账失败不该挡着推荐开工
+        logger.warning("条件探索：写暂停说明失败", exc_info=True)
+    return session
+
+
+def release_hold() -> Optional[dict[str, Any]]:
+    """恢复搜索：清掉占位文件，并立刻巡检一次（不等那 60 秒）。"""
+    _clear_hold()
+    try:
+        return supervise()
+    except Exception:  # noqa: BLE001 - 恢复失败还有巡检线程兜底
+        logger.exception("条件探索：恢复失败")
+        return None
+
+
 def resume_progress(session_id: int) -> dict[str, Any]:
     """从 ``screen_explore_log`` 重建 worker 的进度：已搜过哪些、搜了多少条。
 
@@ -524,6 +625,9 @@ def supervise() -> Optional[dict[str, Any]]:
     """
     session = running_session()
     if not session:
+        return None
+    # 有别的重作业占着机器（股票推荐）就先别续跑：两个全市场面板同时在场会 OOM。
+    if hold_active():
         return None
     if _pid_alive(session.get("worker_pid")):
         return session
