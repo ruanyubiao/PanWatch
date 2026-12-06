@@ -223,3 +223,34 @@ def test_routes_do_not_repeat_the_stocks_prefix():
     for path in ('"/pick/dates"', '"/pick/day"', '"/pick/run"'):
         assert path in source, f"路由应该是 {path}（不带 /stocks 前缀）"
     assert '"/stocks/pick/' not in source, "不要在 router 里重复 /stocks 前缀"
+
+
+# ------------------------------------------------- 分数/胜率的单位与取数入口
+
+def test_score_one_converts_win_rate_to_percent(monkeypatch):
+    """胜率必须写成百分数。
+
+    regression 2026-12-06：scoring 的 win_rate 是小数（0.5426），直接塞进
+    DECIMAL(6,1) 的 analog_prob 会变成 0.5，页面上显示「0.5%」。
+    """
+    from src.modules.market.fork_analog import service as analog_service
+    from src.modules.market.fork_screen import scoring
+
+    class _Gen:
+        request = {"conditions": []}
+
+    class _Req:
+        @staticmethod
+        def model_validate(value):
+            return object()
+
+    monkeypatch.setattr(analog_service, "load_target_series", lambda s: (object(), "2026-12-04", "天微电子"))
+    monkeypatch.setattr(service.features, "build_request", lambda series, window: _Gen())
+    monkeypatch.setattr(service, "ScreenRequest", _Req)
+    monkeypatch.setattr(scoring, "score_request", lambda *a, **k: {"score": 32.2, "win_rate": 0.563, "signals": 8314})
+
+    out = service._score_one("688511", dataset=None, days=[], window=30)
+
+    assert out["analog_score"] == 32.2
+    assert out["analog_prob"] == 56.3          # 百分数，不是 0.563
+    assert out["analog_samples"] == 8314

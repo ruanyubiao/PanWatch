@@ -200,9 +200,13 @@ def _score_one(symbol: str, dataset: Any, days: Sequence[int], window: int) -> O
     except Exception as exc:  # noqa: BLE001
         logger.warning("%s 回放失败，跳过打分：%s", symbol, exc)
         return None
+    # scoring 的 win_rate 是**小数**（0.5426），而这一列和页面都是百分数
+    # （`pred_percentile` 同口径，页面 `${v.toFixed(1)}%`）。不乘 100 会写成
+    # DECIMAL(6,1) 的 0.5，页面上显示「0.5%」（2026-12-06 实测踩到）。
+    win = result.get("win_rate")
     return {
         "analog_score": result.get("score"),
-        "analog_prob": result.get("win_rate"),
+        "analog_prob": None if win is None else round(float(win) * 100, 1),
         "analog_samples": result.get("signals"),
         "analog_rule": generated.request,
     }
