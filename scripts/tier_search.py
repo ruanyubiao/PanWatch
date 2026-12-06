@@ -138,6 +138,7 @@ def main() -> int:
     ap.add_argument("--every", type=int, default=1, help="每 N 个交易日取 1 天")
     ap.add_argument("--limit", type=int, default=0, help="最多跑几条（0=全部）")
     ap.add_argument("--only", default="", help="只跑这一条（名字）")
+    ap.add_argument("--skip", default="", help="跳过这些名字（逗号分隔）：结构判定类条件一天要扫几百根日线")
     ap.add_argument("--out", default=str(Path("/opt/PanWatch/data") / "tier_search" / "run.jsonl") if os.path.isdir("/opt/PanWatch/data") else "data/tier_search/run.jsonl")
     ap.add_argument("--fresh", action="store_true", help="忽略已有结果重跑")
     ap.add_argument("--verify", action="store_true", help="每条都做分流 vs 真回放对照")
@@ -160,6 +161,9 @@ def main() -> int:
             continue
         seen.add(key)
         todo.append({"name": name, "payload": payload})
+    skip = {x.strip() for x in args.skip.split(",") if x.strip()}
+    if skip:
+        todo = [item for item in todo if item["name"] not in skip]
     if args.limit:
         todo = todo[: args.limit]
     if not todo:
