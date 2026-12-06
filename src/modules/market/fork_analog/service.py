@@ -142,6 +142,11 @@ def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
     """
     from ..fork_screen.repository import _tuple_cursor
 
+    # 调用方可能传裸代码（``300854``）：库里的 ``symbol`` 一律带 sh/sz 前缀，
+    # 不归一就查不到日线（股票推荐曾因此每一条都拿不到分，2026-12-06 修）。
+    # ``normalize_symbol`` 对已带前缀的输入是幂等的，/analog 那条路径不受影响。
+    symbol, _code = normalize_symbol(symbol)
+
     conn = fork_market._connect()
     try:
         asof = latest_trade_date()
