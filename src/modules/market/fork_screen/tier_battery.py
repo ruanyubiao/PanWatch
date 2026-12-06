@@ -53,9 +53,11 @@ BASE_FACTORS: tuple[tuple[str, str, tuple[Rule, ...]], ...] = (
     ("rise_3", "连续 3 日收涨", (_node("consecutive_rising", start=1, days=3),)),
     ("bull_candles_5", "近 5 日阳多于阴", (_node("more_bullish_candles", n=1, m=5),)),
     ("bull_candles_10", "近 10 日阳多于阴", (_node("more_bullish_candles", n=1, m=10),)),
-    ("high_60", "创 60 日新高", (_node("new_high", m=60, n=1),)),
-    ("high_120", "创 120 日新高", (_node("new_high", m=120, n=1),)),
-    ("low_60", "创 60 日新低", (_node("new_low", m=60, n=1),)),
+    # 回看天数上限是 30（evaluator 的 _validate_lookback），写 60/120 会直接
+    # 抛 ScreenRuleInvalid —— 一批候选里只要有一条非法，整批评估都起不来。
+    ("high_20", "创 20 日新高", (_node("new_high", m=20, n=1),)),
+    ("high_30", "创 30 日新高", (_node("new_high", m=30, n=1),)),
+    ("low_20", "创 20 日新低", (_node("new_low", m=20, n=1),)),
     ("vr_12_10", "量比 1.2~10", (_node("vol_ratio_single", n=1, min=1.2, max=10.0, window=5),)),
     ("vr_15_6", "量比 1.5~6", (_node("vol_ratio_single", n=1, min=1.5, max=6.0, window=5),)),
 )
