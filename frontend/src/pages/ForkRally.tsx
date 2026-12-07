@@ -157,7 +157,7 @@ export default function ForkRally() {
         <div className="flex-1">
           <h1 className="text-lg font-semibold text-white">大涨数据</h1>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到）。「涨50%用」= 从谷底首次涨够的交易日数；
+            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到，默认只看 60 日内涨够的）。「涨50%用了几天」= 从谷底首次涨够 50% 的交易日数（不是到峰值的天数）；
             「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。条件用起涨点当天的窗口生成，评分 = 期望值 × 10。
           </p>
         </div>
@@ -249,9 +249,9 @@ export default function ForkRally() {
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">股票</th>
               {sortTh('start_date', '起涨日期')}
               {sortTh('gain_pct', '峰值涨幅')}
-              {sortTh('days_to_50', '涨50%用')}
+              {sortTh('days_to_50', '涨50%用了几天')}
               {sortTh('pre_dd_pct', '起涨前回撤')}
-              <th className="border-b border-slate-800 py-2 pr-2 font-normal">可买</th>
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">可买性</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">市值档</th>
               {sortTh('score', '条件评分')}
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">胜率 P</th>
@@ -284,13 +284,19 @@ export default function ForkRally() {
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-500">
                   {item.pre_dd_pct === null ? '—' : `${item.pre_dd_pct.toFixed(1)}%`}
                 </td>
-                <td className="border-b border-slate-800/60 py-1.5 pr-2">
-                  {item.buyable === null ? (
+                <td className="border-b border-slate-800/60 py-1.5 pr-2" data-fork-rally-buycell>
+                  {item.halt_days !== null && item.halt_days > 0 ? (
+                    <span className="text-amber-300" title={`起涨到涨够 50% 这段里停牌 ${item.halt_days} 个交易日`}>
+                      含停牌 {item.halt_days} 日
+                    </span>
+                  ) : item.buyable === null ? (
                     <span className="text-slate-600">—</span>
                   ) : item.buyable ? (
-                    <span className="text-emerald-300">可买</span>
+                    <span className="text-emerald-300" title="起涨次日有振幅（不是一字板），这段也没停牌">
+                      可买
+                    </span>
                   ) : (
-                    <span className="text-rose-300">一字板</span>
+                    <span className="text-rose-300" title="起涨次日一字板（high = low），买不进去">一字板</span>
                   )}
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2">
@@ -355,6 +361,9 @@ export default function ForkRally() {
                   {detail.gain_pct === null ? '—' : ` +${detail.gain_pct.toFixed(1)}%`}
                   {detail.days_to_50 === null ? '' : `；涨 50% 用了 ${detail.days_to_50} 日`}
                   {detail.buyable === false ? '；起涨次日一字板，买不进' : ''}
+                  {detail.halt_days !== null && detail.halt_days > 0
+                    ? `；这段里停牌 ${detail.halt_days} 个交易日`
+                    : ''}
                 </p>
               </div>
               <button type="button" onClick={() => setDetail(null)} className="text-slate-400 hover:text-white">
@@ -373,6 +382,7 @@ export default function ForkRally() {
                 ['涨 50% 用', detail.days_to_50 === null ? '—' : `${detail.days_to_50} 日`],
                 ['起涨前回撤', detail.pre_dd_pct === null ? '—' : `${detail.pre_dd_pct.toFixed(1)}%`],
                 ['半路最大回撤', detail.max_dd_pct === null ? '—' : `${detail.max_dd_pct.toFixed(1)}%`],
+                ['停牌天数', detail.halt_days === null ? '—' : `${detail.halt_days} 日`],
               ].map(([label, value]) => (
                 <div key={label} className="rounded border border-slate-700/60 bg-slate-900/50 px-2 py-1.5">
                   <div className="text-[10px] text-slate-500">{label}</div>

@@ -49,3 +49,66 @@ def test_merge_all_wins_has_no_loss_side():
     out = _merge([{"wins": 10, "resolved": 10, "signals": 10, "avg_win": 0.05, "avg_loss": None}])
     assert out["avg_loss"] is None
     assert out["score"] is None  # 没有亏损样本算不出期望，不许当满分
+
+
+class _FakeCursor:
+    def __init__(self, log):
+        self.log = log
+
+    def execute(self, sql, params=()):
+        self.log.append((sql, params))
+
+    def fetchone(self):
+        return {"n": 0}
+
+    def fetchall(self):
+        return []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        pass
+
+
+class _FakeConn:
+    def __init__(self, log):
+        self.log = log
+
+    def cursor(self):
+        return _FakeCursor(self.log)
+
+    def close(self):
+        pass
+
+
+def test_buyable_only_excludes_suspended_events_too(monkeypatch):
+    """「买得进」必须同时挡掉一字板和停牌 —— 只挡一字板会把停牌那一批放进来。"""
+    from src.modules.market.fork_rally import store
+
+    log: list = []
+    monkeypatch.setattr(store, "_connect", lambda: _FakeConn(log))
+    store.list_events(buyable_only=True)
+    sql = log[0][0]
+    assert "buyable = 1" in sql
+    assert "halt_days IS NULL OR halt_days = 0" in sql
+
+
+def test_row_exposes_halt_days():
+    from src.modules.market.fork_rally.store import _row
+
+    base = {
+        "id": 1,
+        "symbol": "sz000001",
+        "code": "000001",
+        "start_date": "2024-01-01",
+        "peak_date": "2024-02-01",
+        "days": 20,
+        "buyable": 1,
+        "halt_days": 4,
+    }
+    assert _row(base)["halt_days"] == 4
+    assert _row({**base, "halt_days": None})["halt_days"] is None

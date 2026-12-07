@@ -26,6 +26,10 @@
   天数，两者不是一回事，页面上必须分开显示，否则会被读成「涨 50% 用了几天」。
 * ``buyable``：谷底次日 ``high > low``（不是一字板）。重组复牌连拉一字板的事件
   买不进去，用它生成的「起涨前夜条件」也就没有实操意义。
+* ``halt_days``：谷底到**首次**涨够 ``gain`` 这段里，该票缺了多少个「交易日历上
+  本该交易、但它没有 ``traded=1`` 记录」的日子 = 停牌天数（2026-12-08 加）。
+  和 ``buyable`` 分开两个字段，因为两种「买不进」不同：一字板是**买不到**，
+  停牌是**根本不能交易**，复盘时该分开看。
 * ``pre_dd_pct``：谷底相对前 ``--pre-window``（默认 60）个交易日最高收盘的跌幅，
   用来区分「先跌 40% 再涨」和「横盘直接涨」。
 * ``max_dd_pct``：谷底到峰值之间的最大回撤，衡量「拿不拿得住」。
@@ -64,6 +68,7 @@ CREATE TABLE IF NOT EXISTS `{TABLE}` (
   `pre_dd_pct` DECIMAL(8,2) NULL,
   `max_dd_pct` DECIMAL(8,2) NULL,
   `buyable` TINYINT NULL,
+  `halt_days` INT NULL,
   `base_close` DECIMAL(16,4) NULL,
   `peak_close` DECIMAL(16,4) NULL,
   `gain_pct` DECIMAL(10,2) NOT NULL,
@@ -188,15 +193,17 @@ def find_rallies(
     max_days: int = DEFAULT_MAX_DAYS,
     k: int = DEFAULT_K,
     pre_window: int = DEFAULT_PRE_WINDOW,
+    seq_map: dict[Any, int] | None = None,
 ) -> list[dict[str, Any]]:
     """在一只票的（trade_date, c_adj, mcap[, high, low]）序列里找出所有 ≥gain 的起涨波。
 
     返回每条：start_index / peak_index / start_date / peak_date / days /
     base_close / peak_close / gain_pct / cap_yi，外加 2026-12-08 新增的
-    days_to_50 / pre_dd_pct / max_dd_pct / buyable（见模块 docstring）。
+    days_to_50 / pre_dd_pct / max_dd_pct / buyable / halt_days（见模块 docstring）。
 
     ``rows`` 允许只有 3 列（老测试与本函数的纯函数性质），此时 ``buyable``
-    返回 ``None``（未知），不猜。
+    返回 ``None``（未知），不猜。``seq_map`` 是「交易日 → 日历序号」，
+    不给时 ``halt_days`` 为 ``None``（同样不猜）。
     """
     n = len(rows)
     if n < k * 2 + 2:
@@ -224,6 +231,7 @@ def find_rallies(
         pct = (peak_gain / base - 1.0) * 100.0 if base > 0 else 0.0
         if pct >= gain:
             mcap = rows[index][2]
+            days_to_50 = _days_to_target(prices, index, peak_index, base, gain)
             events.append(
                 {
                     "start_index": index,
@@ -235,10 +243,11 @@ def find_rallies(
                     "peak_close": peak_gain,
                     "gain_pct": round(pct, 2),
                     "cap_yi": round(mcap / 1e8, 2) if mcap else None,
-                    "days_to_50": _days_to_target(prices, index, peak_index, base, gain),
+                    "days_to_50": days_to_50,
                     "pre_dd_pct": _pre_drawdown(prices, index, base, pre_window),
                     "max_dd_pct": _max_drawdown(prices, index, peak_index, base),
                     "buyable": _buyable(rows, index + 1),
+                    "halt_days": _halt_days(rows, index, days_to_50, seq_map),
                 }
             )
             index = peak_index + 1  # 同一波不重复计
@@ -258,6 +267,52 @@ def _days_to_target(
         if prices[start + offset] >= target:
             return offset
     return None
+
+
+def _halt_days(
+    rows: Sequence[tuple], start: int, offset: int | None, seq_map: dict[Any, int] | None
+) -> int | None:
+    """谷底到首次涨够 gain 这段里缺了几个交易日（= 停牌天数）。
+
+    ``offset`` 是 ``_days_to_target`` 的结果（相对谷底的交易日数，不含谷底当天）。
+    没给日历（``seq_map``）、或算不出来时返回 ``None`` —— 不猜、不填 0。
+    """
+    if seq_map is None or offset is None:
+        return None
+    if offset <= 0:
+        return 0
+    hit = start + offset
+    if hit >= len(rows):
+        return None
+    s0 = _cal_seq(seq_map, rows[start][0])
+    s1 = _cal_seq(seq_map, rows[hit][0])
+    if s0 is None or s1 is None:
+        return None
+    return max(0, (s1 - s0) - offset)
+
+
+def _cal_seq(seq_map: dict[Any, int], day: Any) -> int | None:
+    """把行里的日期换成日历序号。行给的是 date，日历也是 date；字符串也兜一下。"""
+    if day in seq_map:
+        return seq_map[day]
+    text = str(day)[:10]
+    return seq_map.get(text)
+
+
+def _load_calendar(conn: Any) -> dict[Any, int]:
+    """交易日 → 日历序号（只取 is_trading=1）。"""
+    cur = conn.cursor()
+    try:
+        cur.execute("SELECT trade_date, seq FROM trade_calendar WHERE is_trading = 1")
+        out: dict[Any, int] = {}
+        for day, seq in cur.fetchall():
+            if seq is None:
+                continue
+            out[day] = int(seq)
+            out[str(day)[:10]] = int(seq)
+        return out
+    finally:
+        cur.close()
 
 
 def _pre_drawdown(prices: Sequence[float], start: int, base: float, pre_window: int) -> float | None:
@@ -332,6 +387,7 @@ _EXTRA_COLUMNS_MIGRATION = {
     "pre_dd_pct": "DECIMAL(8,2) NULL",
     "max_dd_pct": "DECIMAL(8,2) NULL",
     "buyable": "TINYINT NULL",
+    "halt_days": "INT NULL",
 }
 
 
@@ -402,6 +458,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         ensure_table(out)
 
     conn = fork_market._connect()
+    try:
+        seq_map: dict[Any, int] | None = _load_calendar(conn)
+    except Exception as exc:  # noqa: BLE001 —— 日历拉不到不该让整轮扫描失败
+        print(f"警告：交易日历不可用，halt_days 将为空（{exc}）", flush=True)
+        seq_map = None
     total_events = 0
     total_stocks = 0
     started = _dt.datetime.now()
@@ -419,6 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_days=args.max_days,
                 k=args.k,
                 pre_window=args.pre_window,
+                seq_map=seq_map,
             )
             for event in events:
                 event["symbol"] = symbol
@@ -461,13 +523,14 @@ def _flush(out: Any, batch: list[dict[str, Any]], symbols: list[str], write: boo
     sql = f"""
         INSERT INTO `{TABLE}`
             (symbol, code, name, start_date, peak_date, days, days_to_50,
-             pre_dd_pct, max_dd_pct, buyable,
+             pre_dd_pct, max_dd_pct, buyable, halt_days,
              base_close, peak_close, gain_pct, cap_yi, tier)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         ON DUPLICATE KEY UPDATE
             peak_date=VALUES(peak_date), days=VALUES(days),
             days_to_50=VALUES(days_to_50), pre_dd_pct=VALUES(pre_dd_pct),
             max_dd_pct=VALUES(max_dd_pct), buyable=VALUES(buyable),
+            halt_days=VALUES(halt_days),
             base_close=VALUES(base_close), peak_close=VALUES(peak_close),
             gain_pct=VALUES(gain_pct), cap_yi=VALUES(cap_yi), tier=VALUES(tier)
     """
@@ -476,6 +539,7 @@ def _flush(out: Any, batch: list[dict[str, Any]], symbols: list[str], write: boo
             e["symbol"], e["code"], names.get(e["symbol"], ""), e["start_date"],
             e["peak_date"], e["days"], e.get("days_to_50"),
             e.get("pre_dd_pct"), e.get("max_dd_pct"), e.get("buyable"),
+            e.get("halt_days"),
             round(e["base_close"], 4), round(e["peak_close"], 4),
             e["gain_pct"], e["cap_yi"], e["tier"],
         )
