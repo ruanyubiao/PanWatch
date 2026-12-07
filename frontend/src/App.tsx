@@ -37,6 +37,8 @@ const {
   ForkAnalogPage,
   // fork：股票推荐（每日盘后清单，新窗口）
   ForkPickPage,
+  // fork：大涨数据（全库 ≥50% 起涨点，新窗口）
+  ForkRallyPage,
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
@@ -183,7 +185,10 @@ function App() {
     location.pathname.startsWith('/analog/') ||
     // fork：股票推荐（每日盘后清单，新窗口独立页，无导航）
     location.pathname === '/pick' ||
-    location.pathname === '/pick/'
+    location.pathname === '/pick/' ||
+    // fork：大涨数据（新窗口独立页，无导航）
+    location.pathname === '/rally' ||
+    location.pathname === '/rally/'
 
   // 登录页面不显示导航
   if (location.pathname === '/login') {
@@ -388,6 +393,8 @@ function App() {
               <Route path="/analog/:symbol" element={<ForkAnalogPage />} />
               {/* fork：股票推荐（分析页那颗按钮新窗口打开；无导航） */}
               <Route path="/pick" element={<ForkPickPage />} />
+              {/* fork：大涨数据（分析页那颗按钮新窗口打开；无导航） */}
+              <Route path="/rally" element={<ForkRallyPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />

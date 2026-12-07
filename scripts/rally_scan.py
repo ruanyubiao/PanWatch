@@ -1,0 +1,359 @@
+"""扫全库，找出每只票历史上的「大涨一波」起涨点，落库成 rally_event。
+
+口径（本文件是唯一出处）
+------------------------
+* **价格一律用后复权收盘**（``COALESCE(close_adj, close*adj_factor)``）。用不复权
+  的收盘价会凭空造出 50%+：除权除息当天的价格断层会被当成暴涨，这是这类扫描
+  最常见的错，而且错得悄无声息。
+* **只在 ``traded=1`` 的交易日上找**。停牌日的收盘是沿用的，连续停牌会造出
+  「几十天横盘后突然涨 60%」的假事件。
+* **谷底（起涨点）必须是局部低点**：左右各 ``--k``（默认 10）个交易日内最低，
+  且右侧要有 ``k`` 根来确认 —— 不确认的谷底会随着新数据不断后移，今天扫出来的
+  事件明天就变了，条件也就不可复现。
+* **起涨 = 从谷底往后至多 ``--max-days``（默认 120）个交易日内，后复权涨幅
+  ≥ ``--gain``（默认 50%）**。取该窗口内的最高收盘作为峰值日。
+* 一波只记一条：记完跳到峰值日之后再继续找下一个谷底，所以同一波不会因为
+  「中间有回撤」被拆成好几条，也不会因为「涨得更久」重复计数。
+* 北交所（symbol 以 bj 开头、或代码 4/8/92 开头）不进池 —— 这是全局规则。
+
+输出表 ``panwatch.rally_event``：一行 = 一只票的一波大涨（symbol+start_date 唯一）。
+条件生成与评分结果回填在同一行（cond_* 列），扫描和评分可以分开跑、断点续跑。
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import os
+import sys
+from typing import Any, Iterator, Sequence
+
+DEFAULT_GAIN = 50.0
+DEFAULT_MAX_DAYS = 120
+DEFAULT_K = 10
+
+TABLE = "rally_event"
+
+DDL = f"""
+CREATE TABLE IF NOT EXISTS `{TABLE}` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `symbol` VARCHAR(16) NOT NULL,
+  `code` VARCHAR(8) NOT NULL,
+  `name` VARCHAR(32) NULL,
+  `start_date` DATE NOT NULL,
+  `peak_date` DATE NOT NULL,
+  `days` INT NOT NULL,
+  `base_close` DECIMAL(16,4) NULL,
+  `peak_close` DECIMAL(16,4) NULL,
+  `gain_pct` DECIMAL(10,2) NOT NULL,
+  `cap_yi` DECIMAL(14,2) NULL,
+  `tier` VARCHAR(8) NULL,
+  `window_days` INT NULL,
+  `cond_json` JSON NULL,
+  `cond_score` DECIMAL(8,1) NULL,
+  `cond_prob` DECIMAL(6,2) NULL,
+  `cond_avg_win` DECIMAL(8,2) NULL,
+  `cond_avg_loss` DECIMAL(8,2) NULL,
+  `cond_expect` DECIMAL(8,2) NULL,
+  `cond_samples` INT NULL,
+  `cond_status` VARCHAR(12) NOT NULL DEFAULT 'pending',
+  `cond_msg` VARCHAR(255) NULL,
+  `scored_at` DATETIME NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_symbol_start` (`symbol`,`start_date`),
+  KEY `idx_start` (`start_date`),
+  KEY `idx_gain` (`gain_pct`),
+  KEY `idx_tier` (`tier`),
+  KEY `idx_status` (`cond_status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+"""
+
+#: 四档的边界与 fork_screen.tiers 同源（下界含、上界不含）
+TIERS: tuple[tuple[str, float | None, float | None], ...] = (
+    ("小盘", None, 50.0),
+    ("中盘", 50.0, 150.0),
+    ("大盘", 150.0, 300.0),
+    ("超大盘", 300.0, None),
+)
+
+
+def tier_of(cap_yi: float | None) -> str | None:
+    if cap_yi is None or cap_yi <= 0:
+        return None
+    for name, low, high in TIERS:
+        if low is not None and cap_yi < low:
+            continue
+        if high is not None and cap_yi >= high:
+            continue
+        return name
+    return None
+
+
+def is_beijing(symbol: str, code: str) -> bool:
+    """北交所：bj 前缀，或 4/8/92 开头的 6 位码。"""
+    if symbol.lower().startswith("bj"):
+        return True
+    return code[:2] in {"43", "83", "87", "88"} or code.startswith("92")
+
+
+# ---------------------------------------------------------------- 数据读取
+
+
+def _symbols(conn: Any) -> list[str]:
+    """全部股票代码。走 ``uk_symbol_date`` 的索引前缀做松散扫描，不做全表。"""
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT DISTINCT symbol FROM stock_daily WHERE symbol NOT LIKE 'bj%%'")
+        return [str(row["symbol"] if isinstance(row, dict) else row[0]) for row in cursor.fetchall() or []]
+
+
+def _stock_quotes(conn: Any, limit: int | None) -> Iterator[tuple[str, list[tuple]]]:
+    """按 symbol 逐个产出 ``(symbol, rows)``；rows 已按 trade_date 升序。
+
+    逐只查而不是一条 ``ORDER BY symbol, trade_date`` 扫全表：后者在 1800 万行上
+    要几十秒才开始吐第一行，会直接撞上连接读超时（实测 2013 Lost connection）。
+    逐只查走 ``uk_symbol_date (symbol, trade_date)``，一只几十毫秒，
+    而且天然的断点就是「第几只」。
+    """
+    from pymysql.cursors import SSCursor
+
+    symbols = _symbols(conn)
+    columns = 4
+    for index, symbol in enumerate(symbols):
+        if limit is not None and index >= limit:
+            return
+        cursor = conn.cursor(SSCursor)
+        try:
+            cursor.execute(
+                "SELECT symbol, trade_date, "
+                "COALESCE(close_adj, close * COALESCE(adj_factor, 1)) AS c_adj, "
+                "total_market_cap "
+                "FROM stock_daily WHERE traded = 1 AND symbol = %s ORDER BY trade_date",
+                (symbol,),
+            )
+            bucket: list[tuple] = []
+            for row in cursor:
+                if len(row) != columns:
+                    raise RuntimeError(f"列数不对：{len(row)}")
+                _sym, trade_date, c_adj, mcap = row
+                if c_adj is None:
+                    continue
+                bucket.append((trade_date, float(c_adj), float(mcap) if mcap else None))
+        finally:
+            cursor.close()
+        if bucket:
+            yield symbol, bucket
+
+
+# ---------------------------------------------------------------- 波谷识别
+
+
+def find_rallies(
+    rows: Sequence[tuple],
+    *,
+    gain: float = DEFAULT_GAIN,
+    max_days: int = DEFAULT_MAX_DAYS,
+    k: int = DEFAULT_K,
+) -> list[dict[str, Any]]:
+    """在一只票的（trade_date, c_adj, mcap）序列里找出所有 ≥gain 的起涨波。
+
+    返回每条：start_index / peak_index / start_date / peak_date / days /
+    base_close / peak_close / gain_pct / cap_yi。
+    """
+    n = len(rows)
+    if n < k * 2 + 2:
+        return []
+    prices = [row[1] for row in rows]
+    events: list[dict[str, Any]] = []
+    index = k
+    while index <= n - 1 - k:  # 右侧要留 k 根确认谷底
+        # 局部低点：左右各 k 根之内最低
+        window = prices[index - k: index + k + 1]
+        if prices[index] != min(window):
+            index += 1
+            continue
+        # 从谷底往后找峰值
+        end = min(index + max_days, n - 1)
+        if end <= index:
+            break
+        forward = prices[index + 1: end + 1]
+        peak_gain = max(forward)
+        if peak_gain <= 0:
+            index += 1
+            continue
+        peak_index = index + 1 + forward.index(peak_gain)
+        base = prices[index]
+        pct = (peak_gain / base - 1.0) * 100.0 if base > 0 else 0.0
+        if pct >= gain:
+            mcap = rows[index][2]
+            events.append(
+                {
+                    "start_index": index,
+                    "peak_index": peak_index,
+                    "start_date": rows[index][0],
+                    "peak_date": rows[peak_index][0],
+                    "days": peak_index - index,
+                    "base_close": base,
+                    "peak_close": peak_gain,
+                    "gain_pct": round(pct, 2),
+                    "cap_yi": round(mcap / 1e8, 2) if mcap else None,
+                }
+            )
+            index = peak_index + 1  # 同一波不重复计
+        else:
+            index += 1
+    return events
+
+
+# ---------------------------------------------------------------- 写库
+
+
+def _preset_connect() -> Any:
+    """连 ``panwatch`` 库（PRESET_DB_*）。读行情用 stock 库，写事件用这个库。"""
+    import pymysql
+    from pymysql.cursors import DictCursor
+
+    user = os.environ.get("PRESET_DB_USER")
+    password = os.environ.get("PRESET_DB_PASSWORD")
+    if not user or not password:
+        raise SystemExit("未配置 PRESET_DB_USER / PRESET_DB_PASSWORD，无法写事件表")
+    return pymysql.connect(
+        host=os.environ.get("PRESET_DB_HOST", "127.0.0.1"),
+        port=int(os.environ.get("PRESET_DB_PORT") or 3306),
+        user=user,
+        password=password,
+        database=os.environ.get("PRESET_DB_NAME", "panwatch"),
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+        autocommit=True,
+        connect_timeout=8,
+    )
+
+
+def ensure_table(conn: Any) -> None:
+    with conn.cursor() as cursor:
+        cursor.execute(DDL)
+
+
+def _names(conn: Any, symbols: Sequence[str]) -> dict[str, str]:
+    """一次查一批名字（stock_info），查不到就给空串，不抛错。"""
+    if not symbols:
+        return {}
+    import pymysql
+    from pymysql.cursors import DictCursor
+
+    out: dict[str, str] = {}
+    conn2 = pymysql.connect(
+        host=os.environ["STOCK_DB_HOST"],
+        port=int(os.environ.get("STOCK_DB_PORT") or 3306),
+        user=os.environ.get("STOCK_DB_RO_USER") or os.environ["STOCK_DB_USER"],
+        password=os.environ.get("STOCK_DB_RO_PASSWORD") or os.environ["STOCK_DB_PASSWORD"],
+        database=os.environ.get("STOCK_DB_NAME", "stock"),
+        charset="utf8mb4",
+        cursorclass=DictCursor,
+        connect_timeout=8,
+    )
+    try:
+        marks = ",".join(["%s"] * len(symbols))
+        with conn2.cursor() as cursor:
+            cursor.execute(f"SELECT symbol, name FROM stock_info WHERE symbol IN ({marks})", tuple(symbols))
+            for row in cursor.fetchall() or []:
+                out[str(row["symbol"])] = str(row.get("name") or "")
+    finally:
+        conn2.close()
+    return out
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="扫描全库大涨起涨点")
+    parser.add_argument("--gain", type=float, default=DEFAULT_GAIN)
+    parser.add_argument("--max-days", type=int, default=DEFAULT_MAX_DAYS)
+    parser.add_argument("--k", type=int, default=DEFAULT_K)
+    parser.add_argument("--limit", type=int, default=None, help="只扫前 N 只（自测用）")
+    parser.add_argument("--dry-run", action="store_true", help="只打印，不写库")
+    parser.add_argument("--no-write", action="store_true", help="同 --dry-run，兼容旧写法")
+    args = parser.parse_args(argv)
+
+    from src.modules.market.api import fork_market
+
+    write = not (args.dry_run or args.no_write)
+    out = _preset_connect() if write else None
+    if out is not None:
+        ensure_table(out)
+
+    conn = fork_market._connect()
+    total_events = 0
+    total_stocks = 0
+    started = _dt.datetime.now()
+    try:
+        batch: list[dict[str, Any]] = []
+        batch_symbols: list[str] = []
+        for symbol, rows in _stock_quotes(conn, args.limit):
+            code = symbol[-6:] if len(symbol) >= 6 else symbol
+            if is_beijing(symbol, code):
+                continue
+            total_stocks += 1
+            events = find_rallies(rows, gain=args.gain, max_days=args.max_days, k=args.k)
+            for event in events:
+                event["symbol"] = symbol
+                event["code"] = code
+                event["tier"] = tier_of(event["cap_yi"])
+                batch.append(event)
+            batch_symbols.append(symbol)
+            if len(batch) >= 500:
+                total_events += _flush(out, batch, batch_symbols, write)
+                batch, batch_symbols = [], []
+            if total_stocks % 500 == 0:
+                elapsed = (_dt.datetime.now() - started).total_seconds()
+                print(
+                    f"[{elapsed:6.0f}s] 股票 {total_stocks}，事件 {total_events + len(batch)}",
+                    flush=True,
+                )
+        total_events += _flush(out, batch, batch_symbols, write)
+    finally:
+        conn.close()
+        if out is not None:
+            out.close()
+
+    elapsed = (_dt.datetime.now() - started).total_seconds()
+    print(f"完成：股票 {total_stocks} 只，事件 {total_events} 条，耗时 {elapsed:.0f}s", flush=True)
+    return 0
+
+
+def _flush(out: Any, batch: list[dict[str, Any]], symbols: list[str], write: bool) -> int:
+    if not batch:
+        return 0
+    names = _names(out, sorted(set(symbols))) if write else {}
+    if not write:
+        for event in batch[:5]:
+            print(
+                f"  {event['symbol']} {event['start_date']} → {event['peak_date']} "
+                f"+{event['gain_pct']:.1f}% ({event['days']}日) {event['tier']}",
+                flush=True,
+            )
+        return len(batch)
+    sql = f"""
+        INSERT INTO `{TABLE}`
+            (symbol, code, name, start_date, peak_date, days, base_close, peak_close,
+             gain_pct, cap_yi, tier)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        ON DUPLICATE KEY UPDATE
+            peak_date=VALUES(peak_date), days=VALUES(days),
+            base_close=VALUES(base_close), peak_close=VALUES(peak_close),
+            gain_pct=VALUES(gain_pct), cap_yi=VALUES(cap_yi), tier=VALUES(tier)
+    """
+    rows = [
+        (
+            e["symbol"], e["code"], names.get(e["symbol"], ""), e["start_date"],
+            e["peak_date"], e["days"], round(e["base_close"], 4), round(e["peak_close"], 4),
+            e["gain_pct"], e["cap_yi"], e["tier"],
+        )
+        for e in batch
+    ]
+    with out.cursor() as cursor:
+        cursor.executemany(sql, rows)
+    return len(rows)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

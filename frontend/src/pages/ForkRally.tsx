@@ -1,0 +1,354 @@
+/**
+ * 「大涨数据」独立页（/rally）—— 分析页「大涨数据」按钮新窗口打开。
+ *
+ * 一张大表：每行 = 一只票历史上一波 ≥50% 的大涨（起涨点、涨幅、条件、条件评分）。
+ * 点一行看那条条件的完整预览与评分明细。
+ *
+ * 口径（页面上也要写清，否则三个月后没人分得清）
+ * ------------------------------------------
+ * 1. 涨幅用**后复权**收盘算：不复权的话除权日的价格断层会被当成暴涨。
+ * 2. 条件是用**起涨点当天为止**的窗口生成的（收盘后可知，不算穿越未来）。
+ * 3. 评分 = 期望值 × 10（0 分 = 不赚不赔），与条件列表同口径。
+ * 4. 分数说明「这种形态历史上出现过几次、后来 20 天平均怎么走」，不是买入建议。
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, ArrowDown, ArrowUp, Loader2, RefreshCw, X } from 'lucide-react'
+import { Button } from '@panwatch/base-ui/components/ui/button'
+import {
+  getRally,
+  listRally,
+  rallyStats,
+  type RallyDetail,
+  type RallyItem,
+  type RallyList,
+  type RallyStats,
+} from '@/lib/rally-api'
+import { formatRule, type GroupNode } from '@/lib/screen-rule'
+
+const TIERS = ['小盘', '中盘', '大盘', '超大盘'] as const
+
+const SORTS: { key: string; label: string }[] = [
+  { key: 'start_date', label: '起涨日期' },
+  { key: 'gain_pct', label: '涨幅' },
+  { key: 'days', label: '天数' },
+  { key: 'score', label: '条件评分' },
+]
+
+function tierClass(tier: string | null): string {
+  switch (tier) {
+    case '小盘':
+      return 'text-emerald-300 border-emerald-500/40'
+    case '中盘':
+      return 'text-cyan-300 border-cyan-500/40'
+    case '大盘':
+      return 'text-amber-300 border-amber-500/40'
+    case '超大盘':
+      return 'text-fuchsia-300 border-fuchsia-500/40'
+    default:
+      return 'text-slate-400 border-slate-600/50'
+  }
+}
+
+function statusBadge(item: RallyItem) {
+  if (item.status === 'done' && item.score !== null) {
+    const tone = item.score >= 20 ? 'text-emerald-300' : item.score > 0 ? 'text-amber-300' : 'text-rose-300'
+    return <span className={`tabular-nums ${tone}`}>{item.score.toFixed(1)}</span>
+  }
+  if (item.status === 'failed') return <span className="text-slate-500">失败</span>
+  return <span className="text-slate-500">未评分</span>
+}
+
+export default function ForkRally() {
+  const [list, setList] = useState<RallyList | null>(null)
+  const [stats, setStats] = useState<RallyStats | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [page, setPage] = useState(1)
+  const [sort, setSort] = useState('start_date')
+  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  const [tier, setTier] = useState<string | null>(null)
+  const [minGain, setMinGain] = useState<number | null>(50)
+  const [onlyScored, setOnlyScored] = useState(false)
+  const [detail, setDetail] = useState<RallyDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [rows, counters] = await Promise.all([
+        listRally({
+          page,
+          size: 50,
+          sort,
+          order,
+          tier,
+          min_gain: minGain,
+          status: onlyScored ? 'scored' : null,
+        }),
+        rallyStats(),
+      ])
+      setList(rows)
+      setStats(counters)
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '读取失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [page, sort, order, tier, minGain, onlyScored])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const toggleSort = (key: string) => {
+    if (sort === key) {
+      setOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'))
+    } else {
+      setSort(key)
+      setOrder('desc')
+    }
+    setPage(1)
+  }
+
+  const openRow = async (item: RallyItem) => {
+    setDetailLoading(true)
+    try {
+      setDetail(await getRally(item.id))
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '读取详情失败')
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  const pages = list?.pages ?? 1
+  const total = list?.total ?? 0
+  const conditionText = useMemo(() => {
+    const rule = (detail?.condition ?? null) as GroupNode | null
+    if (!rule) return null
+    try {
+      return formatRule(rule)
+    } catch {
+      return null
+    }
+  }, [detail])
+
+  return (
+    <div className="fixed inset-0 flex flex-col bg-[#0b1220] text-slate-200">
+      <header className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-5 py-3">
+        <div className="flex-1">
+          <h1 className="text-lg font-semibold text-white">大涨数据</h1>
+          <p className="mt-0.5 text-[11px] text-slate-400">
+            全库扫出的 ≥{minGain ?? 50}% 起涨点；条件用起涨点当天的窗口生成，评分与条件列表同口径（期望值 × 10）。
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+          {stats ? (
+            <>
+              <span data-fork-rally-total>共 {stats.total} 条</span>
+              <span className="text-slate-600">·</span>
+              <span data-fork-rally-scored>已评分 {stats.scored}</span>
+              {stats.failed > 0 && <span className="text-rose-300">失败 {stats.failed}</span>}
+            </>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={() => void load()} data-fork-rally-refresh>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            刷新
+          </Button>
+        </div>
+      </header>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-5 py-2 text-xs">
+        <button
+          type="button"
+          onClick={() => { setTier(null); setPage(1) }}
+          className={`rounded border px-2 py-1 ${tier === null ? 'border-cyan-500 text-cyan-300' : 'border-slate-700 text-slate-400'}`}
+        >
+          全部档
+        </button>
+        {TIERS.map((label) => (
+          <button
+            key={label}
+            type="button"
+            data-fork-rally-tier={label}
+            onClick={() => { setTier(label); setPage(1) }}
+            className={`rounded border px-2 py-1 ${tier === label ? tierClass(label) : 'border-slate-700 text-slate-400'}`}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="mx-1 text-slate-700">|</span>
+        <label className="flex items-center gap-1 text-slate-400">
+          涨幅 ≥
+          <input
+            type="number"
+            value={minGain ?? ''}
+            onChange={(event) => { setMinGain(event.target.value === '' ? null : Number(event.target.value)); setPage(1) }}
+            className="w-16 rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-200"
+          />
+          %
+        </label>
+        <label className="flex items-center gap-1 text-slate-400">
+          <input type="checkbox" checked={onlyScored} onChange={(event) => { setOnlyScored(event.target.checked); setPage(1) }} />
+          只看已评分
+        </label>
+        <span className="ml-auto text-[11px] text-slate-500">
+          点一行看那条条件的完整预览与评分明细
+        </span>
+      </div>
+
+      {error && (
+        <div className="mx-5 mt-2 flex items-center gap-2 rounded border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+          <AlertTriangle className="h-3.5 w-3.5" />
+          {error}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-auto scrollbar px-5 py-3">
+        <table className="w-full min-w-[980px] border-separate border-spacing-0 text-xs">
+          <thead className="sticky top-0 z-10 bg-[#0b1220]">
+            <tr className="text-left text-slate-400">
+              <th className="w-14 border-b border-slate-800 py-2 pr-2 font-normal">序号</th>
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">股票</th>
+              {SORTS.map((item) => (
+                <th key={item.key} className="border-b border-slate-800 py-2 pr-2 font-normal">
+                  <button type="button" onClick={() => toggleSort(item.key)} className="inline-flex items-center gap-1 hover:text-slate-200">
+                    {item.label}
+                    {sort === item.key ? (order === 'desc' ? <ArrowDown className="h-3 w-3" /> : <ArrowUp className="h-3 w-3" />) : null}
+                  </button>
+                </th>
+              ))}
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">市值档</th>
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">条件评分</th>
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">胜率 P</th>
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">样本 N</th>
+              <th className="border-b border-slate-800 py-2 font-normal">条件</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(list?.items ?? []).map((item, index) => (
+              <tr
+                key={item.id}
+                data-fork-rally-row={item.id}
+                onClick={() => void openRow(item)}
+                className="cursor-pointer text-slate-300 hover:bg-slate-800/40"
+              >
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-500">
+                  {(page - 1) * 50 + index + 1}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2">
+                  <span className="text-slate-100">{item.name || item.code}</span>
+                  <span className="ml-1.5 font-mono text-[11px] text-slate-500">{item.code}</span>
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums">{item.start_date}</td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-300">
+                  {item.gain_pct === null ? '—' : `+${item.gain_pct.toFixed(1)}%`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-400">{item.days}</td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2">
+                  {item.tier ? (
+                    <span className={`rounded border px-1.5 py-0.5 text-[11px] ${tierClass(item.tier)}`}>{item.tier}</span>
+                  ) : (
+                    <span className="text-slate-600">—</span>
+                  )}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2">{statusBadge(item)}</td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-400">
+                  {item.prob === null ? '—' : `${item.prob.toFixed(2)}%`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-500">{item.samples ?? '—'}</td>
+                <td className="border-b border-slate-800/60 py-1.5 text-slate-500">
+                  {item.status === 'done' ? '已生成' : item.status === 'failed' ? (item.message || '失败') : '待生成'}
+                </td>
+              </tr>
+            ))}
+            {!loading && (list?.items ?? []).length === 0 && (
+              <tr>
+                <td colSpan={11} className="py-10 text-center text-slate-500">
+                  没有符合条件的数据。扫描还没跑完时这里会是空的。
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+        {loading && (
+          <div className="flex items-center gap-2 py-6 text-xs text-slate-500">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" /> 读取中…
+          </div>
+        )}
+      </div>
+
+      <footer className="flex items-center gap-3 border-t border-slate-800 px-5 py-2 text-xs text-slate-400">
+        <span>共 {total} 条 · 第 {page}/{pages} 页</span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button size="sm" variant="ghost" disabled={page <= 1} onClick={() => setPage((prev) => Math.max(1, prev - 1))}>
+            上一页
+          </Button>
+          <Button size="sm" variant="ghost" disabled={page >= pages} onClick={() => setPage((prev) => Math.min(pages, prev + 1))}>
+            下一页
+          </Button>
+        </div>
+      </footer>
+
+      {detail && (
+        <div className="absolute inset-0 z-20 flex justify-end bg-black/50" onClick={() => setDetail(null)}>
+          <aside
+            className="flex h-full w-[560px] max-w-full flex-col overflow-y-auto scrollbar border-l border-slate-700 bg-[#0f1729] p-5"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between">
+              <div>
+                <h2 className="text-base font-semibold text-white">
+                  {detail.name || detail.code}
+                  <span className="ml-2 font-mono text-xs text-slate-500">{detail.code}</span>
+                </h2>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {detail.start_date} 起涨 → {detail.peak_date}，{detail.days} 个交易日，
+                  {detail.gain_pct === null ? '—' : ` +${detail.gain_pct.toFixed(1)}%`}
+                </p>
+              </div>
+              <button type="button" onClick={() => setDetail(null)} className="text-slate-400 hover:text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 grid grid-cols-3 gap-3 text-xs">
+              {[
+                ['条件评分', detail.score === null ? '—' : detail.score.toFixed(1)],
+                ['胜率 P', detail.prob === null ? '—' : `${detail.prob.toFixed(2)}%`],
+                ['样本 N', detail.samples === null ? '—' : String(detail.samples)],
+                ['平均盈利 W', detail.avg_win === null ? '—' : `${detail.avg_win.toFixed(2)}%`],
+                ['平均亏损 L', detail.avg_loss === null ? '—' : `${detail.avg_loss.toFixed(2)}%`],
+                ['期望 E', detail.expectancy === null ? '—' : `${detail.expectancy.toFixed(2)}%`],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded border border-slate-700/60 bg-slate-900/50 px-2 py-1.5">
+                  <div className="text-[10px] text-slate-500">{label}</div>
+                  <div className="mt-0.5 tabular-nums text-slate-100">{value}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4">
+              <div className="text-[11px] text-slate-400">条件（窗口 {detail.window_days ?? '—'} 个交易日）</div>
+              <div className="mt-1 rounded border border-slate-700/60 bg-slate-900/60 p-2.5 text-[11px] leading-relaxed text-slate-300">
+                {conditionText ?? '这条事件还没有生成条件（待评分）。'}
+              </div>
+            </div>
+
+            <p className="mt-4 text-[10px] leading-relaxed text-slate-500">
+              分数 = 期望值 × 10，0 分 = 不赚不赔。它说明「这种形态历史上出现过几次、之后 20 天平均怎么走」，
+              不是买入建议。条件是事后从起涨点前夜生成的，天然带选择性，跨时段是否成立要另做样本外验证。
+            </p>
+          </aside>
+        </div>
+      )}
+
+      {detailLoading && (
+        <div className="absolute bottom-4 left-1/2 z-30 -translate-x-1/2 rounded bg-slate-800 px-3 py-1.5 text-xs text-slate-300">
+          读取详情…
+        </div>
+      )}
+    </div>
+  )
+}

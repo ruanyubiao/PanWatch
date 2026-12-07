@@ -185,3 +185,62 @@ def test_load_target_series_normalizes_bare_code(monkeypatch):
     # 查询参数里是归一后的代码，报错文案也是归一后的
     assert conn.cursor_obj.params["symbols"] == ("sz300854",)
     assert "sz300854" in str(excinfo.value)
+
+
+# ---- 市值分档（用户 2026-12-07：不再用「实测值 ±50%」，改成四档固定区间）
+
+#: 档位 → (下界, 上界)，与 fork_screen.tiers.TIERS 同源；下界在开区间里要 -1e-6
+TIER_CASES = [
+    (30e8, "小盘", 0.0, 50.0),
+    (50e8, "中盘", 50.0, 150.0),      # 下界含：正好 50 亿进中盘
+    (60e8, "中盘", 50.0, 150.0),
+    (150e8, "大盘", 150.0, 300.0),
+    (200e8, "大盘", 150.0, 300.0),
+    (300e8, "超大盘", 300.0, 1e6),    # 上界无：1e6 兜底
+    (400e8, "超大盘", 300.0, 1e6),
+]
+
+
+def _cap_node(request: dict) -> dict:
+    for child in request["rule"]["children"]:
+        if child["name"] == "market_cap_single":
+            return child["params"]
+    raise AssertionError("没有生成 market_cap_single")
+
+
+@pytest.mark.parametrize("mcap_yuan,tier,low,high", TIER_CASES)
+def test_market_cap_uses_fixed_tier_band(mcap_yuan, tier, low, high):
+    """市值条件必须落在档位边界上，而不是跟着这只票的实测值浮动。"""
+    generated = features.build_request(_series(mcap=mcap_yuan), 30)
+    assert generated.tier == tier
+    params = _cap_node(generated.request)
+    if low > 0:
+        assert params["min"] == pytest.approx(low - 1e-6)
+    else:
+        assert params["min"] == 0.0
+    assert params["max"] == pytest.approx(high)
+    # 实测值必须仍然被这条条件选中（否则自检会抛错，这里顺带把边界钉死）
+    # 档位是「下界含、上界不含」：正好 50 亿属于中盘，所以这边是 <=
+    assert low <= mcap_yuan / 1e8 < high
+
+
+def test_tier_band_is_identical_within_a_tier():
+    """同档里市值差很远的票，生成的市值条件必须逐字相同。
+
+    这正是修掉「离群值把带宽拉宽/拉窄、样本量塌成个位数」的那条：
+    原来 646 亿的票取 ±50% 得到 323~969 亿，历史里几乎无同类。
+    """
+    a = _cap_node(features.build_request(_series(mcap=55e8), 30).request)
+    b = _cap_node(features.build_request(_series(mcap=145e8), 30).request)
+    assert a == b
+    assert a["min"] == pytest.approx(50.0 - 1e-6)
+    assert a["max"] == pytest.approx(150.0)
+
+
+def test_tier_boundary_does_not_fall_into_a_gap():
+    """正好等于边界的票不能「哪一档都不属于」—— 开区间必须把下界包进来。"""
+    for cap_yi in (50.0, 150.0, 300.0):
+        generated = features.build_request(_series(mcap=cap_yi * 1e8), 30)
+        assert generated.tier is not None
+        params = _cap_node(generated.request)
+        assert params["min"] < cap_yi < params["max"]
