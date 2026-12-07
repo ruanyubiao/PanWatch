@@ -227,6 +227,7 @@ def start(symbol: str, window: int = WINDOW_DEFAULT) -> dict[str, Any]:
     updated = store.get(run_id) or row
     updated["values"] = generated.values
     updated["skipped"] = generated.skipped
+    updated["tier"] = generated.tier
     return updated
 
 

@@ -35,6 +35,7 @@ from ..fork_screen.conditions import (
 )
 from ..fork_screen.evaluator import compile_rule, evaluate_node
 from ..fork_screen.models import ScreenRequest
+from ..fork_screen.tiers import TIERS
 
 #: 窗口长度（交易日）：默认 30，可调 20–60（用户 Q3=A）
 WINDOW_MIN = 20
@@ -43,6 +44,9 @@ WINDOW_DEFAULT = 30
 
 #: 量比回看几日均量（与条件的默认值一致）
 VOL_RATIO_WINDOW = 5
+
+#: 档位名 → 序号（页面按序号排序/上色，不解析中文）
+TIER_INDEX: dict[str, int] = {name: index for index, (name, _l, _h) in enumerate(TIERS)}
 
 #: 各维度的容差（相对值）与最小绝对跨度。
 #: 容差太紧 → 历史里一个同类窗口都找不到，样本为空；太松 → 等于没筛。
@@ -82,6 +86,43 @@ class Generated:
     values: dict[str, float] = field(default_factory=dict)
     #: 因为数据不全而没写进条件的维度
     skipped: list[str] = field(default_factory=list)
+    #: 这只票所属的市值档（小盘/中盘/大盘/超大盘）；市值缺失时为 None
+    tier: str | None = None
+
+
+def tier_of_cap_yi(cap_yi: float | None) -> str | None:
+    """市值（**亿元**）→ 档位名。区间下界含、上界不含，与 ``fork_screen.tiers`` 一致。
+
+    单独写一个「按亿元取档」的函数而不是复用 ``tiers.tier_of``（那个吃「元」），
+    是因为这里的 ``_metric_at`` 返回的就是亿元 —— 单位混用一次就会静默错档。
+    """
+    if cap_yi is None or cap_yi <= 0:
+        return None
+    for name, low, high in TIERS:
+        if low is not None and cap_yi < low:
+            continue
+        if high is not None and cap_yi >= high:
+            continue
+        return name
+    return None
+
+
+def tier_span(label: str) -> tuple[float, float]:
+    """档位 → (min, max)，单位亿元，供 ``market_cap_single`` 的开区间用。
+
+    ``market_cap_single`` 是**开区间**（``min < 值 < max``），而档位定义是
+    「下界含、上界不含」。所以下界要往下推一丁点，否则正好等于 50 亿的票
+    会被判在中盘之外 —— 它既不在小盘（<50）也不在中盘（>50），凭空消失。
+
+    上界不推：``max`` 保持原值，正好 150 亿的票落进大盘，不会同时属于中盘。
+    无界的两端用 0 与 1e6 兜底（市值 > 0 恒成立；1e6 亿元不可能被触到）。
+    """
+    for name, low, high in TIERS:
+        if name == label:
+            low_eff = 0.0 if low is None else float(low) - 1e-6
+            high_eff = 1e6 if high is None else float(high)
+            return low_eff, high_eff
+    raise AnalogFeatureError(f"未知的市值档位：{label}")
 
 
 def _round(value: float) -> float:
@@ -212,12 +253,21 @@ def build_request(
     else:
         skipped.append("vol_ratio_span")
 
-    # ⑥ 总市值：同体量的票才可比（半个档位）
+    # ⑥ 总市值：改成**按档取整区间**（用户 2026-12-07）。
+    # 原来用「实测值 ±50%」，实测出来是个离群值（比如 646 亿），带宽跟着它走，
+    # 结果历史里同类样本只剩个位数 —— 同一功能在 600519 上只匹配到 4 条信号，
+    # 分数没有意义。改成四档边界后，同档的票一起参与对照，样本量才够。
+    tier: str | None = None
     market_cap = _finite(_metric_at(series, last, "market_cap", 0))
     if market_cap is not None and market_cap > 0:
-        values["market_cap_single"] = market_cap
-        low, high = _bound("market_cap_single", market_cap)
-        children.append(_condition("market_cap_single", n=1, min=low, max=high))
+        tier = tier_of_cap_yi(market_cap)
+        if tier is not None:
+            low, high = tier_span(tier)
+            values["market_cap_single"] = market_cap
+            children.append(_condition("market_cap_single", n=1, min=low, max=high))
+            values["market_cap_tier"] = float(TIER_INDEX[tier])
+        else:
+            skipped.append("market_cap_single")
     else:
         skipped.append("market_cap_single")
 
@@ -279,6 +329,7 @@ def build_request(
         asof=bars[-1].trade_date,
         values=values,
         skipped=skipped,
+        tier=tier,
     )
     _self_check(series, generated)
     return generated

@@ -39,6 +39,7 @@ from src.modules.market.api import (
     fork_market,
     fork_pick,
     fork_predict,
+    fork_rally,
     fork_review,
     fork_screen,
     klines,
@@ -165,6 +166,12 @@ app.include_router(
 # 路径 /api/stocks/pick/*，业务逻辑在 src/modules/market/fork_pick/。
 app.include_router(
     fork_pick.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork：大涨数据（分析页「大涨数据」按钮 → /rally 新窗口）。只读 panwatch.rally_event，
+# 写库由 scripts/rally_scan.py / rally_score.py 负责，服务进程不写这张表。
+# 路径 /api/stocks/rally/*，业务逻辑在 src/modules/market/fork_rally/。
+app.include_router(
+    fork_rally.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork（深度分析2）：队列消费线程随服务启动拉起 —— 否则重启前排队的任务要等到
 # 下一次有人点「分析」才会被认领。ensure_started 幂等，重复注册无副作用。

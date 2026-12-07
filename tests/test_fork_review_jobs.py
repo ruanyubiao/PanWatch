@@ -20,12 +20,12 @@ def _fake_scheduler():
     return SimpleNamespace(scheduler=aps)
 
 
-def test_registers_three_review_ticks_one_preset_and_one_pick_job():
+def test_registers_three_review_ticks_preset_pick_and_rally_jobs():
     from src.modules.market.fork_review import jobs
 
     sched = _fake_scheduler()
     # 4 条（复盘 3 + 条件维护 1）+ 1 条股票推荐（2026-12-05）= 5
-    assert jobs.register_fork_jobs(sched) == 5
+    assert jobs.register_fork_jobs(sched) == 6
 
     calls = sched.scheduler.add_job.call_args_list
     review = [c for c in calls if str(c.kwargs["id"]).startswith("fork_market_review")]
@@ -62,6 +62,7 @@ def test_job_ids_are_stable_so_reload_does_not_duplicate():
         "fork_market_review_1830",
         "fork_preset_daily",
         "fork_pick_daily",
+        "fork_rally_score",
     }
 
 

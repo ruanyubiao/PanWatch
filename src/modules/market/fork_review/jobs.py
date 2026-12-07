@@ -197,6 +197,15 @@ def register_fork_jobs(sched: Any) -> int:
         registered += 1
     except Exception as exc:  # noqa: BLE001 - 推荐作业挂不上不该拖累复盘
         logger.warning("fork 股票推荐作业注册失败：%s", exc)
+    # 大涨数据评分（2026-12-07）：每晚一批，排在推荐之后（22:00），
+    # 避免两个全市场面板同时在场。
+    try:
+        from ..fork_rally import jobs as rally_jobs
+
+        rally_jobs.register_jobs(aps)
+        registered += 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fork 大涨数据评分作业注册失败：%s", exc)
     return registered
 
 
