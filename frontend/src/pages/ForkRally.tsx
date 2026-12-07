@@ -70,7 +70,7 @@ export default function ForkRally() {
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [tier, setTier] = useState<string | null>(null)
   const [minGain, setMinGain] = useState<number | null>(50)
-  const [fastOnly, setFastOnly] = useState(false)
+  const [fastOnly, setFastOnly] = useState(true)
   const [buyableOnly, setBuyableOnly] = useState(false)
   const [onlyScored, setOnlyScored] = useState(false)
   const [detail, setDetail] = useState<RallyDetail | null>(null)
@@ -164,7 +164,7 @@ export default function ForkRally() {
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
           {stats ? (
             <>
-              <span data-fork-rally-total>共 {stats.total} 条</span>
+              <span data-fork-rally-total>全表 {stats.total} 条</span>
               <span className="text-slate-600">·</span>
               <span data-fork-rally-scored>已评分 {stats.scored}</span>
               {stats.failed > 0 && <span className="text-rose-300">失败 {stats.failed}</span>}
