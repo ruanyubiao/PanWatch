@@ -1441,7 +1441,7 @@ export const CONDITION_DEFS_ZH: ConditionDefMap = {
       '命中含义是「今天就是回踩确认日」，买入点是次日开盘。箱体长度与前置回看按市值分档：' +
       '中小盘 60/120 日，大盘 120/250 日，超过大盘上限（默认 300 亿）不做。',
     defaults: {
-      cap_mid_yi: 150,
+      cap_mid_yi: 100,
       cap_large_yi: 300,
       box_days_small: 60,
       box_days_large: 120,

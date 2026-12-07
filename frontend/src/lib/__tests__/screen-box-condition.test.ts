@@ -17,7 +17,7 @@ const defaults = def.defaults as BoxParams
 describe('箱体突破回踩条件定义', () => {
   it('默认值与后端一致', () => {
     expect(defaults).toEqual({
-      cap_mid_yi: 150,
+      cap_mid_yi: 100,
       cap_large_yi: 300,
       box_days_small: 60,
       box_days_large: 120,

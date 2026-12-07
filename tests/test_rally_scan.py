@@ -87,8 +87,8 @@ def test_beijing_exclusion(symbol, code, expected):
 
 @pytest.mark.parametrize(
     "cap_yi,tier",
-    [(30.0, "小盘"), (49.99, "小盘"), (50.0, "中盘"), (149.9, "中盘"),
-     (150.0, "大盘"), (299.9, "大盘"), (300.0, "超大盘"), (None, None)],
+    [(30.0, "小盘"), (49.99, "小盘"), (50.0, "中盘"), (99.9, "中盘"),
+     (100.0, "大盘"), (299.9, "大盘"), (300.0, "超大盘"), (None, None)],
 )
 def test_tier_boundaries(cap_yi, tier):
     assert tier_of(cap_yi) == tier

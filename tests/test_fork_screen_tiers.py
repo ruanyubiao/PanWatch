@@ -19,8 +19,8 @@ def test_tier_of_boundaries_are_half_open():
     assert tiers.tier_of(30 * 1e8) == "小盘"
     assert tiers.tier_of(49.99 * 1e8) == "小盘"
     assert tiers.tier_of(50 * 1e8) == "中盘"
-    assert tiers.tier_of(149.99 * 1e8) == "中盘"
-    assert tiers.tier_of(150 * 1e8) == "大盘"
+    assert tiers.tier_of(99.99 * 1e8) == "中盘"
+    assert tiers.tier_of(100 * 1e8) == "大盘"
     assert tiers.tier_of(299.99 * 1e8) == "大盘"
     assert tiers.tier_of(300 * 1e8) == "超大盘"
     assert tiers.tier_of(5000 * 1e8) == "超大盘"
@@ -42,7 +42,7 @@ def test_with_tier_adds_bounds_and_leaves_input_untouched():
     out = tiers.with_tier(rule, "中盘")
     caps = [c for c in out["children"] if c.get("name") == "market_cap"]
     assert {c["params"]["op"] for c in caps} == {"gte", "lt"}
-    assert {c["params"]["value"] for c in caps} == {50.0, 150.0}
+    assert {c["params"]["value"] for c in caps} == {50.0, 100.0}
     assert all(c["params"]["n"] == 1 for c in caps), "分档必须看信号日（n=1）"
     # 原对象不能被改：同一棵树要用于四个档位
     assert len(rule["children"]) == 1

@@ -192,10 +192,10 @@ def test_load_target_series_normalizes_bare_code(monkeypatch):
 #: 档位 → (下界, 上界)，与 fork_screen.tiers.TIERS 同源；下界在开区间里要 -1e-6
 TIER_CASES = [
     (30e8, "小盘", 0.0, 50.0),
-    (50e8, "中盘", 50.0, 150.0),      # 下界含：正好 50 亿进中盘
-    (60e8, "中盘", 50.0, 150.0),
-    (150e8, "大盘", 150.0, 300.0),
-    (200e8, "大盘", 150.0, 300.0),
+    (50e8, "中盘", 50.0, 100.0),      # 下界含：正好 50 亿进中盘
+    (60e8, "中盘", 50.0, 100.0),
+    (150e8, "大盘", 100.0, 300.0),
+    (200e8, "大盘", 100.0, 300.0),
     (300e8, "超大盘", 300.0, 1e6),    # 上界无：1e6 兜底
     (400e8, "超大盘", 300.0, 1e6),
 ]
@@ -231,15 +231,15 @@ def test_tier_band_is_identical_within_a_tier():
     原来 646 亿的票取 ±50% 得到 323~969 亿，历史里几乎无同类。
     """
     a = _cap_node(features.build_request(_series(mcap=55e8), 30).request)
-    b = _cap_node(features.build_request(_series(mcap=145e8), 30).request)
+    b = _cap_node(features.build_request(_series(mcap=95e8), 30).request)
     assert a == b
     assert a["min"] == pytest.approx(50.0 - 1e-6)
-    assert a["max"] == pytest.approx(150.0)
+    assert a["max"] == pytest.approx(100.0)
 
 
 def test_tier_boundary_does_not_fall_into_a_gap():
     """正好等于边界的票不能「哪一档都不属于」—— 开区间必须把下界包进来。"""
-    for cap_yi in (50.0, 150.0, 300.0):
+    for cap_yi in (50.0, 100.0, 300.0):
         generated = features.build_request(_series(mcap=cap_yi * 1e8), 30)
         assert generated.tier is not None
         params = _cap_node(generated.request)

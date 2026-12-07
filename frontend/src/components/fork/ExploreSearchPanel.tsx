@@ -52,8 +52,8 @@ export const TIER_ALL = '__all__'
 /** 四档市值（亿元，下界含、上界不含），与后端 fork_screen/tiers.py 同一口径。 */
 export const TIER_OPTIONS = [
   { value: '小盘', label: '小盘（< 50 亿）' },
-  { value: '中盘', label: '中盘（50–150 亿）' },
-  { value: '大盘', label: '大盘（150–300 亿）' },
+  { value: '中盘', label: '中盘（50–100 亿）' },
+  { value: '大盘', label: '大盘（100–300 亿）' },
   { value: '超大盘', label: '超大盘（> 300 亿）' },
 ] as const
 /** 输入控件固定宽度：w-60 = 240px（用户 2026-12-01 第 2 条，原来 160） */
