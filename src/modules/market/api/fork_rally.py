@@ -57,6 +57,8 @@ def rally_list(
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    max_d50: Optional[int] = Query(None, ge=0, le=250, description="只看 N 个交易日内涨够目标幅度的事件"),
+    buyable: bool = Query(False, description="只看起涨次日不是一字板（买得进）的事件"),
 ) -> dict[str, Any]:
     for value in (date_from, date_to):
         if value and not _DATE_RE.match(value):
@@ -80,6 +82,8 @@ def rally_list(
             date_from=date_from,
             date_to=date_to,
             status=status,
+            max_d50=max_d50,
+            buyable_only=buyable,
         )
     )
 

@@ -16,6 +16,21 @@
   「中间有回撤」被拆成好几条，也不会因为「涨得更久」重复计数。
 * 北交所（symbol 以 bj 开头、或代码 4/8/92 开头）不进池 —— 这是全局规则。
 
+为什么 120 天之外还要多记四个字段（2026-12-08 加）
+--------------------------------------------------
+120 天是「一波」的上限，但「起涨」本身有快慢之分：半年涨 50% 和两周涨 50%，
+起涨前的形态完全不是一回事。所以不缩小事件集合（否则旧数据不可比），而是把
+快慢、可买性、起涨前的回撤记下来，由查询侧筛：
+
+* ``days_to_50``：从谷底**首次**达到 +gain 用了几个交易日。``days`` 是到峰值的
+  天数，两者不是一回事，页面上必须分开显示，否则会被读成「涨 50% 用了几天」。
+* ``buyable``：谷底次日 ``high > low``（不是一字板）。重组复牌连拉一字板的事件
+  买不进去，用它生成的「起涨前夜条件」也就没有实操意义。
+* ``pre_dd_pct``：谷底相对前 ``--pre-window``（默认 60）个交易日最高收盘的跌幅，
+  用来区分「先跌 40% 再涨」和「横盘直接涨」。
+* ``max_dd_pct``：谷底到峰值之间的最大回撤，衡量「拿不拿得住」。
+
+
 输出表 ``panwatch.rally_event``：一行 = 一只票的一波大涨（symbol+start_date 唯一）。
 条件生成与评分结果回填在同一行（cond_* 列），扫描和评分可以分开跑、断点续跑。
 """
@@ -31,6 +46,8 @@ from typing import Any, Iterator, Sequence
 DEFAULT_GAIN = 50.0
 DEFAULT_MAX_DAYS = 120
 DEFAULT_K = 10
+#: 起涨前回撤的参照窗口（交易日）
+DEFAULT_PRE_WINDOW = 60
 
 TABLE = "rally_event"
 
@@ -43,6 +60,10 @@ CREATE TABLE IF NOT EXISTS `{TABLE}` (
   `start_date` DATE NOT NULL,
   `peak_date` DATE NOT NULL,
   `days` INT NOT NULL,
+  `days_to_50` INT NULL,
+  `pre_dd_pct` DECIMAL(8,2) NULL,
+  `max_dd_pct` DECIMAL(8,2) NULL,
+  `buyable` TINYINT NULL,
   `base_close` DECIMAL(16,4) NULL,
   `peak_close` DECIMAL(16,4) NULL,
   `gain_pct` DECIMAL(10,2) NOT NULL,
@@ -122,7 +143,7 @@ def _stock_quotes(conn: Any, limit: int | None) -> Iterator[tuple[str, list[tupl
     from pymysql.cursors import SSCursor
 
     symbols = _symbols(conn)
-    columns = 4
+    columns = 6
     for index, symbol in enumerate(symbols):
         if limit is not None and index >= limit:
             return
@@ -131,7 +152,7 @@ def _stock_quotes(conn: Any, limit: int | None) -> Iterator[tuple[str, list[tupl
             cursor.execute(
                 "SELECT symbol, trade_date, "
                 "COALESCE(close_adj, close * COALESCE(adj_factor, 1)) AS c_adj, "
-                "total_market_cap "
+                "total_market_cap, high, low "
                 "FROM stock_daily WHERE traded = 1 AND symbol = %s ORDER BY trade_date",
                 (symbol,),
             )
@@ -139,10 +160,18 @@ def _stock_quotes(conn: Any, limit: int | None) -> Iterator[tuple[str, list[tupl
             for row in cursor:
                 if len(row) != columns:
                     raise RuntimeError(f"列数不对：{len(row)}")
-                _sym, trade_date, c_adj, mcap = row
+                _sym, trade_date, c_adj, mcap, high, low = row
                 if c_adj is None:
                     continue
-                bucket.append((trade_date, float(c_adj), float(mcap) if mcap else None))
+                bucket.append(
+                    (
+                        trade_date,
+                        float(c_adj),
+                        float(mcap) if mcap else None,
+                        float(high) if high is not None else None,
+                        float(low) if low is not None else None,
+                    )
+                )
         finally:
             cursor.close()
         if bucket:
@@ -158,11 +187,16 @@ def find_rallies(
     gain: float = DEFAULT_GAIN,
     max_days: int = DEFAULT_MAX_DAYS,
     k: int = DEFAULT_K,
+    pre_window: int = DEFAULT_PRE_WINDOW,
 ) -> list[dict[str, Any]]:
-    """在一只票的（trade_date, c_adj, mcap）序列里找出所有 ≥gain 的起涨波。
+    """在一只票的（trade_date, c_adj, mcap[, high, low]）序列里找出所有 ≥gain 的起涨波。
 
     返回每条：start_index / peak_index / start_date / peak_date / days /
-    base_close / peak_close / gain_pct / cap_yi。
+    base_close / peak_close / gain_pct / cap_yi，外加 2026-12-08 新增的
+    days_to_50 / pre_dd_pct / max_dd_pct / buyable（见模块 docstring）。
+
+    ``rows`` 允许只有 3 列（老测试与本函数的纯函数性质），此时 ``buyable``
+    返回 ``None``（未知），不猜。
     """
     n = len(rows)
     if n < k * 2 + 2:
@@ -201,12 +235,70 @@ def find_rallies(
                     "peak_close": peak_gain,
                     "gain_pct": round(pct, 2),
                     "cap_yi": round(mcap / 1e8, 2) if mcap else None,
+                    "days_to_50": _days_to_target(prices, index, peak_index, base, gain),
+                    "pre_dd_pct": _pre_drawdown(prices, index, base, pre_window),
+                    "max_dd_pct": _max_drawdown(prices, index, peak_index, base),
+                    "buyable": _buyable(rows, index + 1),
                 }
             )
             index = peak_index + 1  # 同一波不重复计
         else:
             index += 1
     return events
+
+
+def _days_to_target(
+    prices: Sequence[float], start: int, peak: int, base: float, gain: float
+) -> int | None:
+    """从谷底**首次**达到 ``base*(1+gain%)`` 用了几个交易日（不含谷底当天）。"""
+    if base <= 0:
+        return None
+    target = base * (1.0 + gain / 100.0)
+    for offset in range(1, peak - start + 1):
+        if prices[start + offset] >= target:
+            return offset
+    return None
+
+
+def _pre_drawdown(prices: Sequence[float], start: int, base: float, pre_window: int) -> float | None:
+    """谷底相对前 ``pre_window`` 根最高收盘的跌幅（负数 = 先跌后涨）。"""
+    prior = prices[max(0, start - pre_window): start]
+    if not prior or base <= 0:
+        return None
+    prior_max = max(prior)
+    if prior_max <= 0:
+        return None
+    return round((base / prior_max - 1.0) * 100.0, 2)
+
+
+def _max_drawdown(prices: Sequence[float], start: int, peak: int, base: float) -> float | None:
+    """谷底到峰值之间的最大回撤（%）。衡量半路能不能拿住。"""
+    if base <= 0 or peak <= start:
+        return None
+    run_max = base
+    worst = 0.0
+    for offset in range(1, peak - start + 1):
+        value = prices[start + offset]
+        if value > run_max:
+            run_max = value
+        if run_max > 0:
+            dd = (1.0 - value / run_max) * 100.0
+            if dd > worst:
+                worst = dd
+    return round(worst, 2)
+
+
+def _buyable(rows: Sequence[tuple], day: int) -> int | None:
+    """起涨次日 ``high > low``（不是一字板）→ 1；一字板 → 0；缺 high/low → None。"""
+    if day < 0 or day >= len(rows):
+        return None
+    row = rows[day]
+    if len(row) < 5:
+        return None
+    high, low = row[3], row[4]
+    if high is None or low is None:
+        return None
+    return 1 if high > low else 0
 
 
 # ---------------------------------------------------------------- 写库
@@ -234,9 +326,32 @@ def _preset_connect() -> Any:
     )
 
 
+#: 后加的列（CREATE TABLE IF NOT EXISTS 不会给已有表补列，必须显式迁移）
+_EXTRA_COLUMNS_MIGRATION = {
+    "days_to_50": "INT NULL",
+    "pre_dd_pct": "DECIMAL(8,2) NULL",
+    "max_dd_pct": "DECIMAL(8,2) NULL",
+    "buyable": "TINYINT NULL",
+}
+
+
 def ensure_table(conn: Any) -> None:
     with conn.cursor() as cursor:
         cursor.execute(DDL)
+        # information_schema 在 MySQL 8 返回的列名是大写 COLUMN_NAME，
+        # dict 游标的键不可靠，所以按「第一个值」取，不按名字取。
+        cursor.execute(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s",
+            (TABLE,),
+        )
+        existing = set()
+        for row in cursor.fetchall() or []:
+            value = next(iter(row.values())) if isinstance(row, dict) else row[0]
+            existing.add(str(value).lower())
+        for name, spec in _EXTRA_COLUMNS_MIGRATION.items():
+            if name not in existing:
+                cursor.execute(f"ALTER TABLE `{TABLE}` ADD COLUMN `{name}` {spec}")
 
 
 def _names(conn: Any, symbols: Sequence[str]) -> dict[str, str]:
@@ -273,6 +388,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--gain", type=float, default=DEFAULT_GAIN)
     parser.add_argument("--max-days", type=int, default=DEFAULT_MAX_DAYS)
     parser.add_argument("--k", type=int, default=DEFAULT_K)
+    parser.add_argument("--pre-window", type=int, default=DEFAULT_PRE_WINDOW)
     parser.add_argument("--limit", type=int, default=None, help="只扫前 N 只（自测用）")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不写库")
     parser.add_argument("--no-write", action="store_true", help="同 --dry-run，兼容旧写法")
@@ -297,7 +413,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             if is_beijing(symbol, code):
                 continue
             total_stocks += 1
-            events = find_rallies(rows, gain=args.gain, max_days=args.max_days, k=args.k)
+            events = find_rallies(
+                rows,
+                gain=args.gain,
+                max_days=args.max_days,
+                k=args.k,
+                pre_window=args.pre_window,
+            )
             for event in events:
                 event["symbol"] = symbol
                 event["code"] = code
@@ -338,18 +460,23 @@ def _flush(out: Any, batch: list[dict[str, Any]], symbols: list[str], write: boo
         return len(batch)
     sql = f"""
         INSERT INTO `{TABLE}`
-            (symbol, code, name, start_date, peak_date, days, base_close, peak_close,
-             gain_pct, cap_yi, tier)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            (symbol, code, name, start_date, peak_date, days, days_to_50,
+             pre_dd_pct, max_dd_pct, buyable,
+             base_close, peak_close, gain_pct, cap_yi, tier)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         ON DUPLICATE KEY UPDATE
             peak_date=VALUES(peak_date), days=VALUES(days),
+            days_to_50=VALUES(days_to_50), pre_dd_pct=VALUES(pre_dd_pct),
+            max_dd_pct=VALUES(max_dd_pct), buyable=VALUES(buyable),
             base_close=VALUES(base_close), peak_close=VALUES(peak_close),
             gain_pct=VALUES(gain_pct), cap_yi=VALUES(cap_yi), tier=VALUES(tier)
     """
     rows = [
         (
             e["symbol"], e["code"], names.get(e["symbol"], ""), e["start_date"],
-            e["peak_date"], e["days"], round(e["base_close"], 4), round(e["peak_close"], 4),
+            e["peak_date"], e["days"], e.get("days_to_50"),
+            e.get("pre_dd_pct"), e.get("max_dd_pct"), e.get("buyable"),
+            round(e["base_close"], 4), round(e["peak_close"], 4),
             e["gain_pct"], e["cap_yi"], e["tier"],
         )
         for e in batch

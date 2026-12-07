@@ -28,12 +28,13 @@ import { formatRule, type GroupNode } from '@/lib/screen-rule'
 
 const TIERS = ['小盘', '中盘', '大盘', '超大盘'] as const
 
-const SORTS: { key: string; label: string }[] = [
-  { key: 'start_date', label: '起涨日期' },
-  { key: 'gain_pct', label: '涨幅' },
-  { key: 'days', label: '天数' },
-  { key: 'score', label: '条件评分' },
-]
+/** 「涨 50% 用几个交易日」这一列的分档：≤20 快、21~60 中、>60 慢。 */
+function speedClass(days: number | null): string {
+  if (days === null) return 'text-slate-600'
+  if (days <= 20) return 'text-emerald-300'
+  if (days <= 60) return 'text-slate-300'
+  return 'text-amber-300'
+}
 
 function tierClass(tier: string | null): string {
   switch (tier) {
@@ -69,6 +70,8 @@ export default function ForkRally() {
   const [order, setOrder] = useState<'asc' | 'desc'>('desc')
   const [tier, setTier] = useState<string | null>(null)
   const [minGain, setMinGain] = useState<number | null>(50)
+  const [fastOnly, setFastOnly] = useState(false)
+  const [buyableOnly, setBuyableOnly] = useState(false)
   const [onlyScored, setOnlyScored] = useState(false)
   const [detail, setDetail] = useState<RallyDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
@@ -88,6 +91,8 @@ export default function ForkRally() {
           tier,
           min_gain: minGain,
           status: onlyScored ? 'scored' : null,
+          max_d50: fastOnly ? 60 : null,
+          buyable: buyableOnly,
         }),
         rallyStats(),
       ])
@@ -98,7 +103,7 @@ export default function ForkRally() {
     } finally {
       setLoading(false)
     }
-  }, [page, sort, order, tier, minGain, onlyScored])
+  }, [page, sort, order, tier, minGain, onlyScored, fastOnly, buyableOnly])
 
   useEffect(() => {
     void load()
@@ -137,13 +142,23 @@ export default function ForkRally() {
     }
   }, [detail])
 
+  const sortTh = (key: string, label: string) => (
+    <th key={key} className="border-b border-slate-800 py-2 pr-2 font-normal">
+      <button type="button" onClick={() => toggleSort(key)} className="inline-flex items-center gap-1 hover:text-slate-200">
+        {label}
+        {sort === key ? (order === 'desc' ? <ArrowDown className="h-3 w-3" /> : <ArrowUp className="h-3 w-3" />) : null}
+      </button>
+    </th>
+  )
+
   return (
     <div className="fixed inset-0 flex flex-col bg-[#0b1220] text-slate-200">
       <header className="flex flex-wrap items-center gap-3 border-b border-slate-800 px-5 py-3">
         <div className="flex-1">
           <h1 className="text-lg font-semibold text-white">大涨数据</h1>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            全库扫出的 ≥{minGain ?? 50}% 起涨点；条件用起涨点当天的窗口生成，评分与条件列表同口径（期望值 × 10）。
+            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到）。「涨50%用」= 从谷底首次涨够的交易日数；
+            「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。条件用起涨点当天的窗口生成，评分 = 期望值 × 10。
           </p>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -196,6 +211,24 @@ export default function ForkRally() {
           <input type="checkbox" checked={onlyScored} onChange={(event) => { setOnlyScored(event.target.checked); setPage(1) }} />
           只看已评分
         </label>
+        <label className="flex items-center gap-1 text-cyan-300">
+          <input
+            type="checkbox"
+            data-fork-rally-fast
+            checked={fastOnly}
+            onChange={(event) => { setFastOnly(event.target.checked); setPage(1) }}
+          />
+          只看快速起涨（60 日内涨够）
+        </label>
+        <label className="flex items-center gap-1 text-cyan-300">
+          <input
+            type="checkbox"
+            data-fork-rally-buyable
+            checked={buyableOnly}
+            onChange={(event) => { setBuyableOnly(event.target.checked); setPage(1) }}
+          />
+          只看买得进（次日非一字板）
+        </label>
         <span className="ml-auto text-[11px] text-slate-500">
           点一行看那条条件的完整预览与评分明细
         </span>
@@ -209,21 +242,18 @@ export default function ForkRally() {
       )}
 
       <div className="min-h-0 flex-1 overflow-auto scrollbar px-5 py-3">
-        <table className="w-full min-w-[980px] border-separate border-spacing-0 text-xs">
+        <table className="w-full min-w-[1180px] border-separate border-spacing-0 text-xs">
           <thead className="sticky top-0 z-10 bg-[#0b1220]">
             <tr className="text-left text-slate-400">
               <th className="w-14 border-b border-slate-800 py-2 pr-2 font-normal">序号</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">股票</th>
-              {SORTS.map((item) => (
-                <th key={item.key} className="border-b border-slate-800 py-2 pr-2 font-normal">
-                  <button type="button" onClick={() => toggleSort(item.key)} className="inline-flex items-center gap-1 hover:text-slate-200">
-                    {item.label}
-                    {sort === item.key ? (order === 'desc' ? <ArrowDown className="h-3 w-3" /> : <ArrowUp className="h-3 w-3" />) : null}
-                  </button>
-                </th>
-              ))}
+              {sortTh('start_date', '起涨日期')}
+              {sortTh('gain_pct', '峰值涨幅')}
+              {sortTh('days_to_50', '涨50%用')}
+              {sortTh('pre_dd_pct', '起涨前回撤')}
+              <th className="border-b border-slate-800 py-2 pr-2 font-normal">可买</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">市值档</th>
-              <th className="border-b border-slate-800 py-2 pr-2 font-normal">条件评分</th>
+              {sortTh('score', '条件评分')}
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">胜率 P</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">样本 N</th>
               <th className="border-b border-slate-800 py-2 font-normal">条件</th>
@@ -248,7 +278,21 @@ export default function ForkRally() {
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-300">
                   {item.gain_pct === null ? '—' : `+${item.gain_pct.toFixed(1)}%`}
                 </td>
-                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-400">{item.days}</td>
+                <td className={`border-b border-slate-800/60 py-1.5 pr-2 tabular-nums ${speedClass(item.days_to_50)}`}>
+                  {item.days_to_50 === null ? '—' : `${item.days_to_50} 日`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-500">
+                  {item.pre_dd_pct === null ? '—' : `${item.pre_dd_pct.toFixed(1)}%`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2">
+                  {item.buyable === null ? (
+                    <span className="text-slate-600">—</span>
+                  ) : item.buyable ? (
+                    <span className="text-emerald-300">可买</span>
+                  ) : (
+                    <span className="text-rose-300">一字板</span>
+                  )}
+                </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2">
                   {item.tier ? (
                     <span className={`rounded border px-1.5 py-0.5 text-[11px] ${tierClass(item.tier)}`}>{item.tier}</span>
@@ -268,7 +312,7 @@ export default function ForkRally() {
             ))}
             {!loading && (list?.items ?? []).length === 0 && (
               <tr>
-                <td colSpan={11} className="py-10 text-center text-slate-500">
+                <td colSpan={12} className="py-10 text-center text-slate-500">
                   没有符合条件的数据。扫描还没跑完时这里会是空的。
                 </td>
               </tr>
@@ -307,8 +351,10 @@ export default function ForkRally() {
                   <span className="ml-2 font-mono text-xs text-slate-500">{detail.code}</span>
                 </h2>
                 <p className="mt-1 text-[11px] text-slate-400">
-                  {detail.start_date} 起涨 → {detail.peak_date}，{detail.days} 个交易日，
+                  {detail.start_date} 起涨 → {detail.peak_date}，到峰值 {detail.days} 个交易日，
                   {detail.gain_pct === null ? '—' : ` +${detail.gain_pct.toFixed(1)}%`}
+                  {detail.days_to_50 === null ? '' : `；涨 50% 用了 ${detail.days_to_50} 日`}
+                  {detail.buyable === false ? '；起涨次日一字板，买不进' : ''}
                 </p>
               </div>
               <button type="button" onClick={() => setDetail(null)} className="text-slate-400 hover:text-white">
@@ -324,6 +370,9 @@ export default function ForkRally() {
                 ['平均盈利 W', detail.avg_win === null ? '—' : `${detail.avg_win.toFixed(2)}%`],
                 ['平均亏损 L', detail.avg_loss === null ? '—' : `${detail.avg_loss.toFixed(2)}%`],
                 ['期望 E', detail.expectancy === null ? '—' : `${detail.expectancy.toFixed(2)}%`],
+                ['涨 50% 用', detail.days_to_50 === null ? '—' : `${detail.days_to_50} 日`],
+                ['起涨前回撤', detail.pre_dd_pct === null ? '—' : `${detail.pre_dd_pct.toFixed(1)}%`],
+                ['半路最大回撤', detail.max_dd_pct === null ? '—' : `${detail.max_dd_pct.toFixed(1)}%`],
               ].map(([label, value]) => (
                 <div key={label} className="rounded border border-slate-700/60 bg-slate-900/50 px-2 py-1.5">
                   <div className="text-[10px] text-slate-500">{label}</div>

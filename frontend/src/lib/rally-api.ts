@@ -15,6 +15,10 @@ export interface RallyItem {
   start_date: string
   peak_date: string
   days: number
+  days_to_50: number | null
+  pre_dd_pct: number | null
+  max_dd_pct: number | null
+  buyable: boolean | null
   gain_pct: number | null
   tier: string | null
   cap_yi: number | null
@@ -60,6 +64,8 @@ export interface RallyQuery {
   date_from?: string | null
   date_to?: string | null
   status?: 'scored' | 'pending' | null
+  max_d50?: number | null
+  buyable?: boolean
 }
 
 function query(params: Record<string, unknown>): string {

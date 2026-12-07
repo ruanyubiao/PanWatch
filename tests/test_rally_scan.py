@@ -92,3 +92,68 @@ def test_beijing_exclusion(symbol, code, expected):
 )
 def test_tier_boundaries(cap_yi, tier):
     assert tier_of(cap_yi) == tier
+
+
+# ---------------------------------------------------------------- 2026-12-08 新增字段
+
+
+def _rows5(prices: list[float], *, mcap: float = 60e8, one_word: set[int] | None = None) -> list[tuple]:
+    """带 high/low 的 5 列行；``one_word`` 里的下标是「一字板」（high == low）。"""
+    one_word = one_word or set()
+    start = _dt.date(2024, 1, 1)
+    rows = []
+    for index, price in enumerate(prices):
+        day = start + _dt.timedelta(days=index)
+        if index in one_word:
+            rows.append((day, float(price), mcap, float(price), float(price)))
+        else:
+            rows.append((day, float(price), mcap, float(price) * 1.01, float(price) * 0.99))
+    return rows
+
+
+def _dip_then_ramp() -> list[float]:
+    prices = [20.0 - 0.5 * index for index in range(12)]  # 20.0 → 14.5
+    for _ in range(20):
+        prices.append(prices[-1] + 0.5)                   # 14.5 → 24.5
+    return prices
+
+
+def test_days_to_50_counts_from_valley_not_peak():
+    """days 是「到峰值」，days_to_50 是「首次涨够 50%」，两者必须分开。"""
+    event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, max_days=120, k=10)[0]
+    assert event["days"] == 20          # 到峰值
+    assert event["days_to_50"] == 15    # 14.5 → 21.75 要用 15 根
+    assert event["days_to_50"] < event["days"]
+
+
+def test_pre_drawdown_measures_the_drop_before_the_rally():
+    """谷底相对前 60 根最高收盘的跌幅：20.0 → 14.5 是 −27.5%。"""
+    event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, k=10, pre_window=60)[0]
+    assert event["pre_dd_pct"] == pytest.approx(-27.5, abs=0.05)
+
+
+def test_max_drawdown_is_zero_on_a_monotone_ramp_and_positive_with_a_dip():
+    event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, k=10)[0]
+    assert event["max_dd_pct"] == pytest.approx(0.0, abs=0.01)
+
+    prices = [20.0 - 0.5 * index for index in range(12)]
+    for step in (0.5, 0.5, 0.5, 0.5, 0.5, -1.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+                 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5):
+        prices.append(prices[-1] + step)
+    event = find_rallies(_rows(prices), gain=50.0, k=10)[0]
+    assert event["max_dd_pct"] > 0
+
+
+def test_buyable_flags_one_word_limit_up_day_after_valley():
+    """谷底次日一字板（high == low）买不进，必须标 0，不能当成正常起涨。"""
+    rows = _rows5(_dip_then_ramp(), one_word={12})
+    assert find_rallies(rows, gain=50.0, k=10)[0]["buyable"] == 0
+    rows = _rows5(_dip_then_ramp())
+    assert find_rallies(rows, gain=50.0, k=10)[0]["buyable"] == 1
+
+
+def test_buyable_is_none_when_rows_have_no_high_low():
+    """老的三列行不知道 high/low，返回 None（未知），绝不猜成 1。"""
+    event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, k=10)[0]
+    assert event["buyable"] is None
+

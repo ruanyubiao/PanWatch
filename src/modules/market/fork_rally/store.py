@@ -18,6 +18,9 @@ SORT_COLUMNS = {
     "start_date": "start_date",
     "peak_date": "peak_date",
     "days": "days",
+    "days_to_50": "days_to_50",
+    "pre_dd_pct": "pre_dd_pct",
+    "max_dd_pct": "max_dd_pct",
     "score": "cond_score",
     "symbol": "symbol",
 }
@@ -86,6 +89,10 @@ def _row(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "start_date": _as_date(row.get("start_date")),
         "peak_date": _as_date(row.get("peak_date")),
         "days": int(row.get("days") or 0),
+        "days_to_50": row.get("days_to_50"),
+        "pre_dd_pct": _as_float(row.get("pre_dd_pct")),
+        "max_dd_pct": _as_float(row.get("max_dd_pct")),
+        "buyable": None if row.get("buyable") is None else bool(int(row["buyable"])),
         "gain_pct": _as_float(row.get("gain_pct")),
         "tier": row.get("tier"),
         "cap_yi": _as_float(row.get("cap_yi")),
@@ -120,6 +127,8 @@ def list_events(
     date_from: str | None = None,
     date_to: str | None = None,
     status: str | None = None,
+    max_d50: int | None = None,
+    buyable_only: bool = False,
 ) -> dict[str, Any]:
     column = SORT_COLUMNS.get(sort, "start_date")
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
@@ -144,6 +153,11 @@ def list_events(
         clauses.append("cond_status = 'done'")
     elif status == "pending":
         clauses.append("cond_status <> 'done'")
+    if max_d50 is not None:
+        clauses.append("days_to_50 IS NOT NULL AND days_to_50 <= %s")
+        params.append(int(max_d50))
+    if buyable_only:
+        clauses.append("buyable = 1")
     where = " AND ".join(clauses)
 
     size = max(1, min(int(size), 200))
