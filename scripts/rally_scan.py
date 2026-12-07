@@ -305,8 +305,14 @@ def _load_calendar(conn: Any) -> dict[Any, int]:
     try:
         cur.execute("SELECT trade_date, seq FROM trade_calendar WHERE is_trading = 1")
         out: dict[Any, int] = {}
-        for day, seq in cur.fetchall():
-            if seq is None:
+        for row in cur.fetchall() or []:
+            # 这个库连接是 DictCursor，行是 dict 不是 tuple —— 按元组解包会把键名
+            # 'seq' 拿去 int() 而静默失败（2026-12-08 实际踩过：日历整份作废）。
+            if isinstance(row, dict):
+                day, seq = row.get("trade_date"), row.get("seq")
+            else:
+                day, seq = row[0], row[1]
+            if day is None or seq is None:
                 continue
             out[day] = int(seq)
             out[str(day)[:10]] = int(seq)

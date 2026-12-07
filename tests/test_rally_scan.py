@@ -187,3 +187,29 @@ def test_halt_days_ignores_suspensions_before_the_valley():
     rows = _rows(_dip_then_ramp())
     shifted = {row[0]: index + (5 if index < 5 else 0) for index, row in enumerate(rows)}
     assert find_rallies(rows, gain=50.0, k=10, seq_map=shifted)[0]["halt_days"] == 0
+
+
+def test_load_calendar_accepts_dict_rows():
+    """行情库连接是 DictCursor，日历必须能吃 dict 行 —— 否则会静默返回空日历。"""
+    from scripts.rally_scan import _load_calendar
+
+    class _Cur:
+        def execute(self, sql):
+            pass
+
+        def fetchall(self):
+            return [
+                {"trade_date": _dt.date(2024, 1, 2), "seq": 1},
+                {"trade_date": _dt.date(2024, 1, 3), "seq": 2},
+            ]
+
+        def close(self):
+            pass
+
+    class _Conn:
+        def cursor(self):
+            return _Cur()
+
+    seq_map = _load_calendar(_Conn())
+    assert seq_map[_dt.date(2024, 1, 2)] == 1
+    assert seq_map["2024-01-03"] == 2
