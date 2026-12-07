@@ -80,6 +80,14 @@ export function getRally(id: number): Promise<RallyDetail> {
   return fetchAPI(`/stocks/rally/${id}`) as Promise<RallyDetail>
 }
 
+export function scoreRally(id: number): Promise<{ id: number; pid: number; started: boolean }> {
+  return fetchAPI(`/stocks/rally/${id}/score`, { method: 'POST' }) as Promise<{
+    id: number
+    pid: number
+    started: boolean
+  }>
+}
+
 export function rallyStats(): Promise<RallyStats> {
   return fetchAPI('/stocks/rally/stats') as Promise<RallyStats>
 }

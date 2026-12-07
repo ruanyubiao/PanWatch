@@ -23,8 +23,10 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: 每晚跑多少条。400 条约 1.5~2 小时，留足余量给 mysqld 和搜索 worker。
-NIGHTLY_LIMIT = 400
+#: 每晚跑多少条。实测 12 条 / 653 秒（max_days=400、每批 12 条共用面板），
+#: 即约 54 秒/条；150 条约 2.2 小时，留足余量给 mysqld 和搜索 worker。
+#: 要更快就调小 ``MAX_DAYS``（评估日抽稀），但那会改分数口径，不在作业里偷偷改。
+NIGHTLY_LIMIT = 150
 #: 每批共用一个面板的事件数。
 BATCH = 25
 SCORE_TIME = "22:00"
@@ -63,6 +65,28 @@ def spawn_score(limit: int = NIGHTLY_LIMIT, batch: int = BATCH) -> int:
             start_new_session=True,
         )
     logger.info("fork_rally_score 已启动 pid=%s limit=%s", proc.pid, limit)
+    return proc.pid
+
+
+def spawn_for_ids(ids: list[int], batch: int = 1) -> int:
+    """页面上「立即评分」用：只评这几条。子进程与定时作业同一条路径。"""
+    script = _repo_root() / "scripts" / "rally_score.py"
+    if not script.exists():
+        raise FileNotFoundError(f"评分脚本不存在：{script}")
+    log_dir = _log_dir()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"rally-score-{_dt.date.today().isoformat()}.log"
+    args = [sys.executable, str(script), "--batch", str(int(batch))]
+    for event_id in ids:
+        args += ["--id", str(int(event_id))]
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    with log_path.open("ab") as log:
+        proc = subprocess.Popen(  # noqa: S603
+            args, cwd=str(_repo_root()), env=env,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        )
+    logger.info("fork_rally 单条评分已启动 pid=%s ids=%s", proc.pid, ids)
     return proc.pid
 
 

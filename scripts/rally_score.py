@@ -29,11 +29,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--years", type=int, default=3)
     parser.add_argument("--max-days", type=int, default=400)
     parser.add_argument("--dry", action="store_true", help="只打印，不回写")
+    parser.add_argument("--id", type=int, action="append", default=None,
+                        help="只评这几条 id（可重复）；给了就忽略 --limit")
     args = parser.parse_args(argv)
 
     from src.modules.market.fork_rally import service, store
 
-    rows = store.pending(args.limit, order="gain")
+    if args.id:
+        rows = store.by_ids(args.id)
+    else:
+        rows = store.pending(args.limit, order="gain")
     if not rows:
         print("没有待评分的事件")
         return 0

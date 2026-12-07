@@ -225,6 +225,21 @@ def pending(limit: int = 50, *, order: str = "gain") -> list[dict[str, Any]]:
     return [_row(row, detail=True) for row in rows]
 
 
+def by_ids(ids: list[int]) -> list[dict[str, Any]]:
+    """按 id 取事件（页面上的「立即评分」用）。"""
+    if not ids:
+        return []
+    marks = ",".join(["%s"] * len(ids))
+    conn = _connect()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(f"SELECT * FROM `{TABLE}` WHERE id IN ({marks})", tuple(int(i) for i in ids))
+            rows = cursor.fetchall() or []
+    finally:
+        conn.close()
+    return [_row(row, detail=True) for row in rows]
+
+
 def mark(event_id: int, *, status: str, result: dict[str, Any] | None = None,
          message: str | None = None) -> None:
     import json
