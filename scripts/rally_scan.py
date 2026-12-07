@@ -69,22 +69,26 @@ CREATE TABLE IF NOT EXISTS `{TABLE}` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 """
 
-#: 四档的边界与 fork_screen.tiers 同源（下界含、上界不含）
-TIERS: tuple[tuple[str, float | None, float | None], ...] = (
-    ("小盘", None, 50.0),
-    ("中盘", 50.0, 150.0),
-    ("大盘", 150.0, 300.0),
-    ("超大盘", 300.0, None),
-)
-
-
+#: 四档的边界**不在本文件定义**：唯一出处是 ``src.modules.market.fork_screen.tiers``。
+#: 2026-12-07 这里曾抄过一份 50/150/300，用户改分档后两份就会悄悄分叉 —— 抄一份是
+#: 最容易漏改的地方，所以改成惰性 import（本脚本是脱离应用单独跑的，模块级 import
+#: 会在 sys.path 还没配好时炸）。
 def tier_of(cap_yi: float | None) -> str | None:
-    if cap_yi is None or cap_yi <= 0:
+    """市值（**亿元**）→ 档位名；缺失/非法返回 ``None``（不分档）。下界含、上界不含。"""
+    from src.modules.market.fork_screen.tiers import TIERS
+
+    if cap_yi is None:
+        return None
+    try:
+        cap = float(cap_yi)
+    except (TypeError, ValueError):
+        return None
+    if cap <= 0:
         return None
     for name, low, high in TIERS:
-        if low is not None and cap_yi < low:
+        if low is not None and cap < low:
             continue
-        if high is not None and cap_yi >= high:
+        if high is not None and cap >= high:
             continue
         return name
     return None
