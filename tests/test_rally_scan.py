@@ -157,3 +157,33 @@ def test_buyable_is_none_when_rows_have_no_high_low():
     event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, k=10)[0]
     assert event["buyable"] is None
 
+
+
+def _seq_map(rows, *, extra: int = 0, after: int = 0) -> dict:
+    """造一份日历序号：在 ``after`` 之后插入 ``extra`` 个「本该交易但该票没记录」的日子。"""
+    return {
+        row[0]: index + (extra if index > after else 0)
+        for index, row in enumerate(rows)
+    }
+
+
+def test_halt_days_is_none_without_calendar():
+    """没给交易日历就算不出停牌，返回 None —— 不能静默当成 0（0 会被读成「没停牌」）。"""
+    event = find_rallies(_rows(_dip_then_ramp()), gain=50.0, k=10)[0]
+    assert event["halt_days"] is None
+
+
+def test_halt_days_counts_missing_trading_days_up_to_the_target():
+    """日历里多出 3 个交易日、而该票没有记录 → 这段里停牌 3 天。"""
+    rows = _rows(_dip_then_ramp())
+    assert find_rallies(rows, gain=50.0, k=10, seq_map=_seq_map(rows))[0]["halt_days"] == 0
+    start = find_rallies(rows, gain=50.0, k=10)[0]["start_index"]
+    event = find_rallies(rows, gain=50.0, k=10, seq_map=_seq_map(rows, extra=3, after=start))[0]
+    assert event["halt_days"] == 3
+
+
+def test_halt_days_ignores_suspensions_before_the_valley():
+    """谷底之前的停牌不属于这一波，不能算进来。"""
+    rows = _rows(_dip_then_ramp())
+    shifted = {row[0]: index + (5 if index < 5 else 0) for index, row in enumerate(rows)}
+    assert find_rallies(rows, gain=50.0, k=10, seq_map=shifted)[0]["halt_days"] == 0

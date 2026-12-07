@@ -19,6 +19,7 @@ export interface RallyItem {
   pre_dd_pct: number | null
   max_dd_pct: number | null
   buyable: boolean | null
+  halt_days: number | null
   gain_pct: number | null
   tier: string | null
   cap_yi: number | null

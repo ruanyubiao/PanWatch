@@ -21,6 +21,7 @@ SORT_COLUMNS = {
     "days_to_50": "days_to_50",
     "pre_dd_pct": "pre_dd_pct",
     "max_dd_pct": "max_dd_pct",
+    "halt_days": "halt_days",
     "score": "cond_score",
     "symbol": "symbol",
 }
@@ -93,6 +94,7 @@ def _row(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "pre_dd_pct": _as_float(row.get("pre_dd_pct")),
         "max_dd_pct": _as_float(row.get("max_dd_pct")),
         "buyable": None if row.get("buyable") is None else bool(int(row["buyable"])),
+        "halt_days": None if row.get("halt_days") is None else int(row["halt_days"]),
         "gain_pct": _as_float(row.get("gain_pct")),
         "tier": row.get("tier"),
         "cap_yi": _as_float(row.get("cap_yi")),
@@ -157,7 +159,8 @@ def list_events(
         clauses.append("days_to_50 IS NOT NULL AND days_to_50 <= %s")
         params.append(int(max_d50))
     if buyable_only:
-        clauses.append("buyable = 1")
+        # 「买得进」= 不是一字板 **且** 这段里没停牌。两个是不同的事，一起挡才可用。
+        clauses.append("buyable = 1 AND (halt_days IS NULL OR halt_days = 0)")
     where = " AND ".join(clauses)
 
     size = max(1, min(int(size), 200))
