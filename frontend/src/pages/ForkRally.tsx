@@ -18,6 +18,7 @@ import {
   getRally,
   listRally,
   rallyStats,
+  scoreRally,
   type RallyDetail,
   type RallyItem,
   type RallyList,
@@ -71,6 +72,8 @@ export default function ForkRally() {
   const [onlyScored, setOnlyScored] = useState(false)
   const [detail, setDetail] = useState<RallyDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [scoring, setScoring] = useState(false)
+  const [scoreHint, setScoreHint] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -335,6 +338,32 @@ export default function ForkRally() {
                 {conditionText ?? '这条事件还没有生成条件（待评分）。'}
               </div>
             </div>
+
+            {detail.status !== 'done' && (
+              <div className="mt-4 flex items-center gap-2">
+                <Button
+                  size="sm"
+                  data-fork-rally-score={detail.id}
+                  disabled={scoring}
+                  onClick={async () => {
+                    setScoring(true)
+                    try {
+                      await scoreRally(detail.id)
+                      setScoreHint('已提交，约 1 分钟后点「刷新」看结果')
+                    } catch (exc) {
+                      setError(exc instanceof Error ? exc.message : '提交失败')
+                    } finally {
+                      setScoring(false)
+                    }
+                  }}
+                >
+                  {scoring ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                  立即评分
+                </Button>
+                {scoreHint && <span className="text-[11px] text-emerald-300">{scoreHint}</span>}
+                {!scoreHint && <span className="text-[11px] text-slate-500">约 1 分钟，只算这一条</span>}
+              </div>
+            )}
 
             <p className="mt-4 text-[10px] leading-relaxed text-slate-500">
               分数 = 期望值 × 10，0 分 = 不赚不赔。它说明「这种形态历史上出现过几次、之后 20 天平均怎么走」，

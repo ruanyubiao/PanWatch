@@ -21,7 +21,8 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ..fork_rally import service, store
+from ..fork_rally import jobs as jobs_mod
+from ..fork_rally import store
 
 router = APIRouter()
 
@@ -81,6 +82,23 @@ def rally_list(
             status=status,
         )
     )
+
+
+@router.post("/rally/{event_id}/score")
+def rally_score_one(event_id: int) -> dict[str, Any]:
+    """立即给一条事件生成条件并打分（子进程跑，约 1 分钟）。"""
+    if event_id <= 0:
+        raise _bad(400, "bad_id", "id 必须是正整数")
+    row = _guard(lambda: store.get_event(event_id))
+    if row is None:
+        raise _bad(404, "not_found", f"没有 id={event_id} 的事件")
+    if row["status"] == "pending":
+        _guard(lambda: store.mark(event_id, status="pending", message="排队中：已提交计算"))
+    try:
+        pid = jobs_mod.spawn_for_ids([event_id])
+    except Exception as exc:  # noqa: BLE001
+        raise _bad(503, "spawn_failed", f"启动评分进程失败：{exc}") from exc
+    return {"id": event_id, "pid": pid, "started": True}
 
 
 @router.get("/rally/{event_id}")
