@@ -295,13 +295,14 @@ export default function ForkRally() {
       )}
 
       <div className="min-h-0 flex-1 overflow-auto scrollbar px-5 py-3">
-        <table className="w-full min-w-[1270px] border-separate border-spacing-0 text-xs">
+        <table className="w-full min-w-[1350px] border-separate border-spacing-0 text-xs">
           <thead className="sticky top-0 z-10 bg-[#0b1220]">
             <tr className="text-left text-slate-400">
               <th className="w-14 border-b border-slate-800 py-2 pr-2 font-normal">序号</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">股票</th>
               {sortTh('start_date', '起涨日期')}
               {sortTh('gain_pct', '峰值涨幅')}
+              {sortTh('max_gain_pct', '最高涨幅')}
               {sortTh('days_to_50', '涨50%用了几天')}
               {sortTh('pre_dd_pct', '起涨前回撤')}
               {sortTh('dd_bucket', '回撤分组')}
@@ -331,6 +332,9 @@ export default function ForkRally() {
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums">{item.start_date}</td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-300">
                   {item.gain_pct === null ? '—' : `+${item.gain_pct.toFixed(1)}%`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-400/80">
+                  {item.max_gain_pct === null ? '—' : `+${item.max_gain_pct.toFixed(1)}%`}
                 </td>
                 <td className={`border-b border-slate-800/60 py-1.5 pr-2 tabular-nums ${speedClass(item.days_to_50)}`}>
                   {item.days_to_50 === null ? '—' : `${item.days_to_50} 日`}

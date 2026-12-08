@@ -40,6 +40,7 @@ _DD_RANK_SQL = (
 #: 值可以是列名，也可以是固定表达式（如分档序号），都不是前端传入的字符串。
 SORT_COLUMNS = {
     "gain_pct": "gain_pct",
+    "max_gain_pct": "max_gain_pct",
     "start_date": "start_date",
     "peak_date": "peak_date",
     "days": "days",
@@ -140,6 +141,7 @@ def _row(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "buyable": None if row.get("buyable") is None else bool(int(row["buyable"])),
         "halt_days": None if row.get("halt_days") is None else int(row["halt_days"]),
         "gain_pct": _as_float(row.get("gain_pct")),
+        "max_gain_pct": _as_float(row.get("max_gain_pct")),
         "tier": row.get("tier"),
         "cap_yi": _as_float(row.get("cap_yi")),
         "status": row.get("cond_status") or "pending",
@@ -287,14 +289,26 @@ def stats() -> dict[str, Any]:
 
 
 def pending(limit: int = 50, *, order: str = "gain") -> list[dict[str, Any]]:
-    """取待评分的队列（worker 用）。默认按涨幅降序 —— 大涨的样本先有结论。"""
+    """取待评分的队列（worker 用）。
+
+    默认顺序不是「涨幅最大优先」，而是「能买进 + 涨得快」优先：
+    按涨幅降序会把重组复牌连拉一字板的历史怪物排在最前面（实测前 11 条全是
+    2005–2014 年停牌千日复牌的 900%~1600%），它们买不进、形态也不可学，
+    占掉整晚的算力却给不出能用的条件。所以：
+
+    1. ``buyable=1``（谷底次日不是一字板）优先；
+    2. ``days_to_50<=60``（60 日内涨够）优先，慢牛排后面；
+    3. 同样快慢的，涨得快的先算，最后用 id 兜住顺序稳定。
+    """
     column = "gain_pct" if order == "gain" else "start_date"
     conn = _connect()
     try:
         with conn.cursor() as cursor:
             cursor.execute(
                 f"SELECT * FROM `{TABLE}` WHERE cond_status = 'pending' "
-                f"ORDER BY {column} DESC, id LIMIT %s",
+                f"ORDER BY (buyable IS NULL OR buyable = 0), "
+                f"(days_to_50 IS NULL OR days_to_50 > 60), "
+                f"days_to_50, {column} DESC, id LIMIT %s",
                 (max(1, int(limit)),),
             )
             rows = cursor.fetchall() or []

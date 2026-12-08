@@ -190,3 +190,48 @@ def test_dd_compare_script_uses_shared_thresholds():
     assert "DD_DEEP_MAX" in text and "DD_MID_MAX" in text
     assert "pre_dd_pct <= -30" not in text
     assert "pre_dd_pct <= -15" not in text
+
+
+# ---------------------------------------------------------------- 最高涨幅 + 队列顺序
+# 用户 2026-12-08：页面要「最高涨幅」列；评分队列不能按涨幅降序（那样排在最前面
+# 的全是 2005–2014 年停牌千日复牌的 900%~1600% 怪物，买不进、形态也不可学）。
+
+
+def test_row_exposes_max_gain_pct():
+    from src.modules.market.fork_rally.store import _row
+
+    base = {
+        "id": 1,
+        "symbol": "sz000001",
+        "code": "000001",
+        "start_date": "2024-01-01",
+        "peak_date": "2024-02-01",
+        "days": 20,
+        "gain_pct": 80.0,
+        "max_gain_pct": 215.5,
+    }
+    assert _row(base)["max_gain_pct"] == 215.5
+    assert _row({**base, "max_gain_pct": None})["max_gain_pct"] is None
+
+
+def test_max_gain_pct_is_sortable():
+    from src.modules.market.fork_rally.store import SORT_COLUMNS
+
+    assert SORT_COLUMNS["max_gain_pct"] == "max_gain_pct"
+
+
+def test_pending_puts_tradeable_fast_events_first(monkeypatch):
+    """队列顺序：买得进 → 60 日内涨够 → 天数少的先 → 涨幅大的先。
+
+    钉住 SQL 里的三个优先键。只有涨幅排序时，前 11 条实测全是停牌复牌怪物。
+    """
+    from src.modules.market.fork_rally import store
+
+    log: list = []
+    monkeypatch.setattr(store, "_connect", lambda: _FakeConn(log))
+    store.pending(10, order="gain")
+    sql = log[0][0]
+    assert "buyable IS NULL OR buyable = 0" in sql, "没把「买不进」的排到最后"
+    assert "days_to_50 IS NULL OR days_to_50 > 60" in sql, "没把慢牛排到最后"
+    assert "days_to_50," in sql, "同档内没有按「涨50%用了几天」升序"
+    assert "gain_pct DESC" in sql, "同快慢的没有按涨幅降序兜底"

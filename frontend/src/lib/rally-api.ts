@@ -22,6 +22,7 @@ export interface RallyItem {
   buyable: boolean | null
   halt_days: number | null
   gain_pct: number | null
+  max_gain_pct: number | null
   tier: string | null
   cap_yi: number | null
   status: 'pending' | 'done' | 'failed'
