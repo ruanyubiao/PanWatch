@@ -215,7 +215,7 @@ export default function ForkRally() {
               key={bucket.key}
               type="button"
               data-fork-rally-dd={bucket.key}
-              title={`${bucket.hint}${count === undefined ? '' : ` · ${count} 条`}`}
+              title={`${bucket.hint}${count === undefined ? '' : ` · 全表 ${count} 条（不随下方筛选变化）`}`}
               onClick={() => { setDd(bucket.key); setPage(1) }}
               className={`rounded border px-2 py-1 ${dd === bucket.key ? bucket.cls : 'border-slate-700 text-slate-400'}`}
             >
