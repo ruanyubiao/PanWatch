@@ -71,13 +71,14 @@ describe('条件选股弹窗的「条件搜索」tab', () => {
     expect(tabs).toEqual(['新建条件', '条件列表', '条件搜索'])
   })
 
-  it('点进去渲染搜索面板：三行设置 + 历史条件按钮，没有「设置搜索条件」标题', async () => {
+  it('点进去渲染搜索面板：四行设置（条件/市值分档/起始/结束）+ 历史条件按钮，没有「设置搜索条件」标题', async () => {
     const user = userEvent.setup()
     renderDialog()
     await user.click(screen.getByRole('tab', { name: '条件搜索' }))
     await waitForReady(() => expect(getStatus).toHaveBeenCalled())
     expect(document.querySelector('[data-fork-explore-panel="1"]')).toBeTruthy()
-    expect(document.querySelectorAll('[data-fork-explore-field]')).toHaveLength(3)
+    // 4 = 搜索基础条件 / 市值分档 / 起始时间 / 结束时间
+    expect(document.querySelectorAll('[data-fork-explore-field]')).toHaveLength(4)
     expect(screen.getByText(EXPLORE.historyButton)).toBeTruthy()
     expect(screen.queryByText('设置搜索条件')).toBeNull()
   })

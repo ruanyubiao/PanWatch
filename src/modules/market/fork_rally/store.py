@@ -12,7 +12,32 @@ from typing import Any, Optional
 
 TABLE = "rally_event"
 
-#: 允许排序的列（白名单 —— 排序字段是拼进 SQL 的，不能直接吃前端入参）
+#: 起涨前回撤分档的门槛（百分数，负数）。深跌反弹 / 中跌启动 / 浅跌启动。
+#: 这三个名字和阈值是 2026-12-08 那轮对照实测的产物：深跌反弹组是三类里
+#: 唯一形态可被刻画的（同档内胜率比浅跌高 7~11pp），所以页面默认深跌优先。
+DD_DEEP_MAX = -30.0
+DD_MID_MAX = -15.0
+
+#: 分档 -> WHERE 片段。全部是常量，不含任何入参拼接。
+DD_BUCKETS = {
+    "deep": f"pre_dd_pct IS NOT NULL AND pre_dd_pct <= {DD_DEEP_MAX}",
+    "mid": (
+        f"pre_dd_pct IS NOT NULL AND pre_dd_pct > {DD_DEEP_MAX} "
+        f"AND pre_dd_pct <= {DD_MID_MAX}"
+    ),
+    "shallow": f"pre_dd_pct IS NOT NULL AND pre_dd_pct > {DD_MID_MAX}",
+    "unknown": "pre_dd_pct IS NULL",
+}
+
+#: 排序用：把分档排成一个序号（深跌 0 → 未知 3）。
+_DD_RANK_SQL = (
+    "CASE WHEN pre_dd_pct IS NULL THEN 3 "
+    f"WHEN pre_dd_pct <= {DD_DEEP_MAX} THEN 0 "
+    f"WHEN pre_dd_pct <= {DD_MID_MAX} THEN 1 ELSE 2 END"
+)
+
+#: 允许排序的列（白名单 —— 排序字段是拼进 SQL 的，不能直接吃前端入参）。
+#: 值可以是列名，也可以是固定表达式（如分档序号），都不是前端传入的字符串。
 SORT_COLUMNS = {
     "gain_pct": "gain_pct",
     "start_date": "start_date",
@@ -24,7 +49,25 @@ SORT_COLUMNS = {
     "halt_days": "halt_days",
     "score": "cond_score",
     "symbol": "symbol",
+    "dd_bucket": _DD_RANK_SQL,
 }
+
+#: 同一分档内部怎么排。按分档排的时候，档内必须按涨幅降序，
+#: 否则「深跌反弹」第一屏看到的是随机几只，看不出这批票强在哪。
+SORT_TIEBREAK = {
+    "dd_bucket": "gain_pct DESC",
+}
+
+
+def dd_bucket(pre_dd_pct: float | None) -> str | None:
+    """起涨前回撤 -> 分档 key（``deep`` / ``mid`` / ``shallow`` / ``None``）。"""
+    if pre_dd_pct is None:
+        return None
+    if pre_dd_pct <= DD_DEEP_MAX:
+        return "deep"
+    if pre_dd_pct <= DD_MID_MAX:
+        return "mid"
+    return "shallow"
 
 
 class RallyStoreError(RuntimeError):
@@ -92,6 +135,7 @@ def _row(row: dict[str, Any], *, detail: bool = False) -> dict[str, Any]:
         "days": int(row.get("days") or 0),
         "days_to_50": row.get("days_to_50"),
         "pre_dd_pct": _as_float(row.get("pre_dd_pct")),
+        "dd_bucket": dd_bucket(_as_float(row.get("pre_dd_pct"))),
         "max_dd_pct": _as_float(row.get("max_dd_pct")),
         "buyable": None if row.get("buyable") is None else bool(int(row["buyable"])),
         "halt_days": None if row.get("halt_days") is None else int(row["halt_days"]),
@@ -121,8 +165,8 @@ def list_events(
     *,
     page: int = 1,
     size: int = 50,
-    sort: str = "start_date",
-    order: str = "desc",
+    sort: str = "dd_bucket",
+    order: str = "asc",
     tier: str | None = None,
     min_gain: float | None = None,
     max_gain: float | None = None,
@@ -131,11 +175,18 @@ def list_events(
     status: str | None = None,
     max_d50: int | None = None,
     buyable_only: bool = False,
+    dd: str | None = None,
 ) -> dict[str, Any]:
     column = SORT_COLUMNS.get(sort, "start_date")
     direction = "ASC" if str(order).lower() == "asc" else "DESC"
+    tie = SORT_TIEBREAK.get(sort) or f"id {direction}"
     clauses = [_WHERE]
     params: list[Any] = []
+    if dd:
+        frag = DD_BUCKETS.get(dd)
+        if frag is None:
+            raise ValueError(f"不支持的回撤分档：{dd}")
+        clauses.append(f"({frag})")
     if tier:
         clauses.append("tier = %s")
         params.append(tier)
@@ -174,7 +225,7 @@ def list_events(
             total = int((cursor.fetchone() or {}).get("n") or 0)
             cursor.execute(
                 f"SELECT * FROM `{TABLE}` WHERE {where} "
-                f"ORDER BY {column} {direction}, id {direction} LIMIT %s OFFSET %s",
+                f"ORDER BY {column} {direction}, {tie} LIMIT %s OFFSET %s",
                 tuple(params) + (size, offset),
             )
             rows = cursor.fetchall() or []
@@ -215,6 +266,15 @@ def stats() -> dict[str, Any]:
                 f"SELECT tier, COUNT(*) AS n FROM `{TABLE}` GROUP BY tier ORDER BY tier"
             )
             tiers = [{"tier": r.get("tier"), "count": int(r.get("n") or 0)} for r in cursor.fetchall() or []]
+            cursor.execute(
+                f"SELECT {_DD_RANK_SQL} AS rank_no, COUNT(*) AS n "
+                f"FROM `{TABLE}` GROUP BY rank_no ORDER BY rank_no"
+            )
+            keys = ("deep", "mid", "shallow", "unknown")
+            buckets = [
+                {"bucket": keys[int(r.get("rank_no") or 0)], "count": int(r.get("n") or 0)}
+                for r in cursor.fetchall() or []
+            ]
     finally:
         conn.close()
     return {
@@ -222,6 +282,7 @@ def stats() -> dict[str, Any]:
         "scored": int(row.get("scored") or 0),
         "failed": int(row.get("failed") or 0),
         "tiers": tiers,
+        "buckets": buckets,
     }
 
 
