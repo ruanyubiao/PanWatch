@@ -49,9 +49,10 @@ def rally_stats() -> dict[str, Any]:
 def rally_list(
     page: int = Query(1, ge=1),
     size: int = Query(50, ge=1, le=200),
-    sort: str = Query("start_date"),
-    order: str = Query("desc"),
+    sort: str = Query("dd_bucket", description="默认按起涨前回撤分档排，深跌反弹在前"),
+    order: str = Query("asc"),
     tier: Optional[str] = Query(None),
+    dd: Optional[str] = Query(None, description="起涨前回撤分档：deep / mid / shallow / unknown"),
     min_gain: Optional[float] = Query(None, ge=0),
     max_gain: Optional[float] = Query(None, ge=0),
     date_from: Optional[str] = Query(None),
@@ -69,6 +70,8 @@ def rally_list(
         raise _bad(400, "bad_order", "order 只能是 asc 或 desc")
     if tier and tier not in {"小盘", "中盘", "大盘", "超大盘"}:
         raise _bad(400, "bad_tier", f"未知的市值档：{tier}")
+    if dd and dd not in store.DD_BUCKETS:
+        raise _bad(400, "bad_dd", f"未知的回撤分档：{dd}")
 
     return _guard(
         lambda: store.list_events(
@@ -77,6 +80,7 @@ def rally_list(
             sort=sort,
             order=order,
             tier=tier,
+            dd=dd,
             min_gain=min_gain,
             max_gain=max_gain,
             date_from=date_from,

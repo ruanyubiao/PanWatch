@@ -112,3 +112,81 @@ def test_row_exposes_halt_days():
     }
     assert _row(base)["halt_days"] == 4
     assert _row({**base, "halt_days": None})["halt_days"] is None
+
+
+# ---------------------------------------------------------------- 起涨前回撤分组
+# 用户 2026-12-08：页面默认深跌反弹优先。阈值 -30% / -15% 是那轮对照实测定的，
+# 这里钉住三件事：边界归属、默认排序把深跌排在最前、过滤只能走白名单常量。
+
+def test_dd_bucket_boundaries():
+    from src.modules.market.fork_rally.store import dd_bucket
+
+    assert dd_bucket(None) is None
+    assert dd_bucket(-30.0) == "deep"      # 边界含在深跌里
+    assert dd_bucket(-45.2) == "deep"
+    assert dd_bucket(-29.99) == "mid"
+    assert dd_bucket(-15.0) == "mid"       # 边界含在中跌里
+    assert dd_bucket(-14.99) == "shallow"
+    assert dd_bucket(0.0) == "shallow"
+
+
+def test_default_sort_is_dd_bucket_deep_first(monkeypatch):
+    """不传 sort 时必须按分档序号升序（深跌 0 在前），档内按涨幅降序。"""
+    from src.modules.market.fork_rally import store
+
+    log: list = []
+    monkeypatch.setattr(store, "_connect", lambda: _FakeConn(log))
+    store.list_events()
+    sql = log[-1][0]
+    assert "CASE WHEN pre_dd_pct IS NULL THEN 3" in sql
+    assert "THEN 0" in sql
+    assert "ORDER BY CASE" in sql
+    assert "ASC" in sql
+    assert "gain_pct DESC" in sql
+
+
+def test_dd_filter_is_constant_fragment(monkeypatch):
+    from src.modules.market.fork_rally import store
+
+    log: list = []
+    monkeypatch.setattr(store, "_connect", lambda: _FakeConn(log))
+    store.list_events(dd="deep")
+    sql = log[0][0]
+    assert "pre_dd_pct <= -30.0" in sql
+    # 参数列表里不该多出任何东西 —— 分档是常量，不是入参拼接
+    assert log[0][1] == ()
+
+
+def test_dd_filter_rejects_unknown_value(monkeypatch):
+    from src.modules.market.fork_rally import store
+
+    monkeypatch.setattr(store, "_connect", lambda: _FakeConn([]))
+    with pytest.raises(ValueError):
+        store.list_events(dd="deep' OR 1=1 --")
+
+
+def test_row_exposes_dd_bucket():
+    from src.modules.market.fork_rally.store import _row
+
+    base = {"id": 1, "symbol": "sz000001", "code": "000001",
+            "start_date": "2024-01-01", "peak_date": "2024-02-01", "days": 20}
+    assert _row({**base, "pre_dd_pct": -41.5})["dd_bucket"] == "deep"
+    assert _row({**base, "pre_dd_pct": -20.0})["dd_bucket"] == "mid"
+    assert _row({**base, "pre_dd_pct": -3.0})["dd_bucket"] == "shallow"
+    assert _row({**base, "pre_dd_pct": None})["dd_bucket"] is None
+
+
+def test_dd_compare_script_uses_shared_thresholds():
+    """分析脚本不许自己再写一份 -30/-15 —— 分叉了页面筛选和报告结论就对不上。
+
+    不能直接 import（脚本启动要读 /opt/stock/.env），所以读源码断言：
+    阈值来自 store 的常量，而不是字面量。
+    """
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "scripts" / "rally_dd_compare.py"
+    text = src.read_text(encoding="utf-8")
+    assert "from src.modules.market.fork_rally.store import" in text
+    assert "DD_DEEP_MAX" in text and "DD_MID_MAX" in text
+    assert "pre_dd_pct <= -30" not in text
+    assert "pre_dd_pct <= -15" not in text

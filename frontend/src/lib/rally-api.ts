@@ -17,6 +17,7 @@ export interface RallyItem {
   days: number
   days_to_50: number | null
   pre_dd_pct: number | null
+  dd_bucket: 'deep' | 'mid' | 'shallow' | null
   max_dd_pct: number | null
   buyable: boolean | null
   halt_days: number | null
@@ -52,6 +53,7 @@ export interface RallyStats {
   scored: number
   failed: number
   tiers: { tier: string | null; count: number }[]
+  buckets?: { bucket: 'deep' | 'mid' | 'shallow' | 'unknown'; count: number }[]
 }
 
 export interface RallyQuery {
@@ -67,6 +69,7 @@ export interface RallyQuery {
   status?: 'scored' | 'pending' | null
   max_d50?: number | null
   buyable?: boolean
+  dd?: 'deep' | 'mid' | 'shallow' | 'unknown' | null
 }
 
 function query(params: Record<string, unknown>): string {

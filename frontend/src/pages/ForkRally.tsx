@@ -28,6 +28,26 @@ import { formatRule, type GroupNode } from '@/lib/screen-rule'
 
 const TIERS = ['小盘', '中盘', '大盘', '超大盘'] as const
 
+/**
+ * 起涨前回撤分档。阈值与后端 `fork_rally/store.py` 的 DD_DEEP_MAX / DD_MID_MAX 同源
+ * （-30% / -15%），后端负责判定并回传 key，这里只做显示，不重算。
+ * 默认深跌反弹优先 —— 2026-12-08 那轮对照里，只有这一组的形态可被 30 日窗口刻画。
+ */
+const DD_BUCKETS = [
+  { key: 'deep', label: '深跌反弹', hint: '起涨前回撤 ≤ -30%', cls: 'text-emerald-300 border-emerald-500/40' },
+  { key: 'mid', label: '中跌启动', hint: '-30% < 回撤 ≤ -15%', cls: 'text-cyan-300 border-cyan-500/40' },
+  { key: 'shallow', label: '浅跌启动', hint: '回撤 > -15%', cls: 'text-amber-300 border-amber-500/40' },
+  { key: 'unknown', label: '无回撤数据', hint: '历史市值/价格缺失', cls: 'text-slate-400 border-slate-600/50' },
+] as const
+
+function ddLabel(bucket: RallyItem['dd_bucket']): string {
+  return DD_BUCKETS.find((item) => item.key === bucket)?.label ?? '—'
+}
+
+function ddClass(bucket: RallyItem['dd_bucket']): string {
+  return DD_BUCKETS.find((item) => item.key === bucket)?.cls ?? 'text-slate-600 border-slate-700'
+}
+
 /** 「涨 50% 用几个交易日」这一列的分档：≤20 快、21~60 中、>60 慢。 */
 function speedClass(days: number | null): string {
   if (days === null) return 'text-slate-600'
@@ -66,9 +86,10 @@ export default function ForkRally() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [page, setPage] = useState(1)
-  const [sort, setSort] = useState('start_date')
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
+  const [sort, setSort] = useState('dd_bucket')
+  const [order, setOrder] = useState<'asc' | 'desc'>('asc')
   const [tier, setTier] = useState<string | null>(null)
+  const [dd, setDd] = useState<'deep' | 'mid' | 'shallow' | 'unknown' | null>(null)
   const [minGain, setMinGain] = useState<number | null>(50)
   const [fastOnly, setFastOnly] = useState(true)
   const [buyableOnly, setBuyableOnly] = useState(false)
@@ -93,6 +114,7 @@ export default function ForkRally() {
           status: onlyScored ? 'scored' : null,
           max_d50: fastOnly ? 60 : null,
           buyable: buyableOnly,
+          dd,
         }),
         rallyStats(),
       ])
@@ -103,7 +125,7 @@ export default function ForkRally() {
     } finally {
       setLoading(false)
     }
-  }, [page, sort, order, tier, minGain, onlyScored, fastOnly, buyableOnly])
+  }, [page, sort, order, tier, minGain, onlyScored, fastOnly, buyableOnly, dd])
 
   useEffect(() => {
     void load()
@@ -177,7 +199,38 @@ export default function ForkRally() {
         </div>
       </header>
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-5 py-2 text-xs" data-fork-rally-ddfilter>
+        <span className="text-slate-500">起涨前回撤</span>
+        <button
+          type="button"
+          onClick={() => { setDd(null); setPage(1) }}
+          className={`rounded border px-2 py-1 ${dd === null ? 'border-cyan-500 text-cyan-300' : 'border-slate-700 text-slate-400'}`}
+        >
+          全部
+        </button>
+        {DD_BUCKETS.map((bucket) => {
+          const count = stats?.buckets?.find((row) => row.bucket === bucket.key)?.count
+          return (
+            <button
+              key={bucket.key}
+              type="button"
+              data-fork-rally-dd={bucket.key}
+              title={`${bucket.hint}${count === undefined ? '' : ` · ${count} 条`}`}
+              onClick={() => { setDd(bucket.key); setPage(1) }}
+              className={`rounded border px-2 py-1 ${dd === bucket.key ? bucket.cls : 'border-slate-700 text-slate-400'}`}
+            >
+              {bucket.label}
+              {count === undefined ? '' : ` ${count}`}
+            </button>
+          )
+        })}
+        <span className="ml-auto text-[11px] text-slate-500">
+          默认按回撤分档排序，深跌反弹在前（同档内按涨幅降序）
+        </span>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-5 py-2 text-xs">
+        <span className="text-slate-500">市值档</span>
         <button
           type="button"
           onClick={() => { setTier(null); setPage(1) }}
@@ -242,7 +295,7 @@ export default function ForkRally() {
       )}
 
       <div className="min-h-0 flex-1 overflow-auto scrollbar px-5 py-3">
-        <table className="w-full min-w-[1180px] border-separate border-spacing-0 text-xs">
+        <table className="w-full min-w-[1270px] border-separate border-spacing-0 text-xs">
           <thead className="sticky top-0 z-10 bg-[#0b1220]">
             <tr className="text-left text-slate-400">
               <th className="w-14 border-b border-slate-800 py-2 pr-2 font-normal">序号</th>
@@ -251,6 +304,7 @@ export default function ForkRally() {
               {sortTh('gain_pct', '峰值涨幅')}
               {sortTh('days_to_50', '涨50%用了几天')}
               {sortTh('pre_dd_pct', '起涨前回撤')}
+              {sortTh('dd_bucket', '回撤分组')}
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">可买性</th>
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">市值档</th>
               {sortTh('score', '条件评分')}
@@ -283,6 +337,15 @@ export default function ForkRally() {
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-slate-500">
                   {item.pre_dd_pct === null ? '—' : `${item.pre_dd_pct.toFixed(1)}%`}
+                </td>
+                <td className="border-b border-slate-800/60 py-1.5 pr-2" data-fork-rally-ddcell>
+                  {item.dd_bucket === null ? (
+                    <span className="text-slate-600">—</span>
+                  ) : (
+                    <span className={`rounded border px-1.5 py-0.5 text-[11px] ${ddClass(item.dd_bucket)}`}>
+                      {ddLabel(item.dd_bucket)}
+                    </span>
+                  )}
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2" data-fork-rally-buycell>
                   {item.halt_days !== null && item.halt_days > 0 ? (
