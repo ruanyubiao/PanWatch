@@ -87,9 +87,28 @@ def load_dump(path: Path) -> list[dict[str, Any]]:
                 "request": request,
                 "score": score,
                 "saved_at": parse_saved_at(item.get("saved_at")),
+                # 2026-12-09：四个描述量必须一起带过来（见 main() 里的说明）。
+                "prob": _num(item.get("prob"), 1),
+                "avg_win": _num(item.get("avg_win"), 3),
+                "avg_loss": _num(item.get("avg_loss"), 3),
+                "expectancy": _num(item.get("expectancy"), 3),
+                "signals": _num(item.get("signals"), 0, integer=True),
+                "score_at": item.get("score_at"),
+                "source": item.get("source"),
             }
         )
     return records
+
+
+def _num(raw: Any, digits: int, *, integer: bool = False) -> Any:
+    """备份里的数字可能带小数点也可能带单位噪声；转不了就当「没有」。"""
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return int(round(value)) if integer else round(value, digits)
 
 
 def main() -> int:
@@ -125,6 +144,21 @@ def main() -> int:
                 saved_at=item["saved_at"],
                 source=item.get("source") or preset_store.SOURCE_IMPORT,
             )
+            # 2026-12-09：四个描述量（p/W/L/E）+ 样本数必须一起搬回去。
+            # 之前只搬 score，导回来的条件全部变成「未评分」—— 判定拿不到 prob，
+            # 一律 unknown，页面显示「待观察」，股票推荐也筛不出来，而且不报错。
+            # 备份文件里这些列都有，丢了纯属搬运漏了。
+            if item.get("prob") is not None and item.get("signals") is not None:
+                store.set_score(
+                    item["name"],
+                    item["score"],
+                    prob=item["prob"],
+                    avg_win=item.get("avg_win"),
+                    avg_loss=item.get("avg_loss"),
+                    expectancy=item.get("expectancy"),
+                    signals=item["signals"],
+                    scored_at=parse_saved_at(item.get("score_at")),
+                )
             ok += 1
         except preset_store.StoreError as exc:
             failed += 1
