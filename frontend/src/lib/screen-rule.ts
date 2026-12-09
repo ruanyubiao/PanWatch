@@ -431,8 +431,17 @@ export const SCREEN_TEXTS_ZH = {
   hintSignals: '命中样本数（门槛：≥300）',
   hintScoreButton: '按 p/W/L/E 口径重新计算这条条件的分数（后台跑，约 6 分钟）',
   keepPass: '合格',
+  keepHold: '待观察',
   keepFail: '不合格',
   keepUnscored: '未评分',
+  // 分档口径（2026-12-09）：合格与否看「相对本档基准」的百分点，不是绝对胜率。
+  hintKeepPass: (tier: string, rel: number) =>
+    `合格：相对${tier}基准 ${rel >= 0 ? '+' : ''}${rel.toFixed(1)}pp（入库线 ≥ +2pp）`,
+  hintKeepHold: (tier: string, rel: number) =>
+    `待观察：相对${tier}基准 ${rel >= 0 ? '+' : ''}${rel.toFixed(1)}pp，没到入库线但也没踩删除线，保留不动`,
+  hintKeepFail: (tier: string, rel: number) =>
+    `不合格：相对${tier}基准 ${rel.toFixed(1)}pp 且期望 ≤ 0，既不赚钱也不比本档随机好`,
+  hintKeepTierUnknown: '待观察：这条条件没有唯一确定市值档，按「判不出」处理，不参与删除',
   scoreButton: '打分',
   scoring: '计算中…',
   scoreStarted: (name: string) => `已开始给「${name}」打分，约 6 分钟，算完列表自动刷新`,

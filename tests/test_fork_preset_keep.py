@@ -12,7 +12,7 @@ from datetime import datetime
 import pytest
 
 from src.modules.market.api import fork_screen
-from src.modules.market.fork_screen import presets, score_jobs
+from src.modules.market.fork_screen import presets, score_jobs, tiers
 
 
 def payload() -> dict:
@@ -70,8 +70,14 @@ def test_list_marks_keep_and_thresholds():
     assert item["avg_loss"] == pytest.approx(8.38, abs=0.01)
     assert item["expectancy"] == pytest.approx(28.53, abs=0.01)
     assert item["signals"] == 636
-    assert data["thresholds"] == {"prob_min": 60.0, "signals_min": 300,
-                                 "expectancy_min": 0.0}
+    # 这条 payload 没有市值节点 → 判不出档 → 退回绝对门槛（p=88.5 够线）→ admit
+    assert item["verdict"] == "admit"
+    assert item["tier"] is None
+    assert data["thresholds"] == {
+        "prob_min": 60.0, "signals_min": 300, "expectancy_min": 0.0,
+        "rel_pp": 2.0, "drop_rel_pp": 0.0, "drop_expectancy": 0.0,
+        "tier_base_prob": dict(tiers.TIER_BASE_PROB),
+    }
 
 
 def test_list_marks_unscored_as_not_keep():
@@ -151,3 +157,70 @@ def test_score_job_marks_failed_when_nothing_written(fake_state, monkeypatch):
     score_jobs.start("戊")
     monkeypatch.setattr(score_jobs, "_pid_alive", lambda pid: False)
     assert score_jobs.status("戊")["state"] == "failed"
+
+
+# --- 2026-12-09：分档口径（入库线 ≠ 删除线） -----------------------------
+
+
+def _tiered(prob: float, signals: int, expectancy: float, cap: tuple | None):
+    """造一条带档位约束的记录（不带档位就给 None）。"""
+    children = []
+    if cap is not None:
+        low, high = cap
+        if low is not None:
+            children.append({"type": "condition", "name": "market_cap",
+                             "params": {"n": 1, "op": "gte", "value": low}})
+        if high is not None:
+            children.append({"type": "condition", "name": "market_cap",
+                             "params": {"n": 1, "op": "lt", "value": high}})
+    return {
+        "prob": prob, "signals": signals, "expectancy": expectancy,
+        "request": {"trading_days": 30, "markets": ["sh", "sz", "cyb", "kcb"],
+                    "include_st": False,
+                    "rule": {"type": "group", "operator": "AND", "children": children}},
+    }
+
+
+def test_drop_line_is_not_the_absolute_probability():
+    """回归 12-09 事故：小盘 p=53.7%（相对 +1.6pp）在绝对线下「不合格」，
+    但按分档口径只是落在迟滞带，**不能删**。"""
+    row = _tiered(53.7, 209881, 3.04, (None, 50.0))
+    verdict, tier, rel = presets.tiered_verdict(row)
+    assert (tier, verdict) == ("小盘", "hold")
+    assert rel == pytest.approx(1.63, abs=0.01)
+    # 绝对口径会判它不合格 —— 这正是当初误删 100 条的原因
+    assert presets.keepable(row) is False
+
+
+def test_drop_requires_both_bad_numbers():
+    """期望 ≤0 但胜率高于本档基准 → 迟滞带（不删）；两个都踩线才删。"""
+    only_bad_expectancy = _tiered(55.0, 5000, -0.5, (None, 50.0))
+    assert presets.tiered_verdict(only_bad_expectancy)[0] == "hold"
+
+    both_bad = _tiered(51.0, 5000, -0.5, (None, 50.0))
+    verdict, tier, rel = presets.tiered_verdict(both_bad)
+    assert (tier, verdict) == ("小盘", "drop")
+    assert rel < 0
+
+
+def test_unknown_when_tier_or_score_missing():
+    """没评分 → unknown（一律不删，没证据不等于证据不利）。
+
+    判不出档位但**已评分**的不是 unknown：它退回绝对门槛判入库，且永不自动删除。
+    """
+    assert presets.tiered_verdict({"prob": None, "signals": None,
+                                   "expectancy": None})[0] == "unknown"
+    # 无档位、绝对口径够线 → admit；不够线 → hold（不是 drop，不能删）
+    assert presets.tiered_verdict(_tiered(70.0, 9000, 3.0, None))[0] == "admit"
+    weak = presets.tiered_verdict(_tiered(50.0, 9000, -0.5, None))
+    assert (weak[0], weak[1], weak[2]) == ("hold", None, None)
+
+
+def test_admit_uses_relative_line_and_sample_floor():
+    """入库看「相对本档基准 ≥ +2pp」而不是绝对 60%。"""
+    # 超大盘基准 45.11：47.6 = +2.5pp，够线
+    assert presets.tiered_verdict(_tiered(47.6, 5000, 1.0, (300.0, None)))[0] == "admit"
+    # 小盘基准 52.07：53.5 = +1.4pp，不够线
+    assert presets.tiered_verdict(_tiered(53.5, 5000, 1.0, (None, 50.0)))[0] == "hold"
+    # 相对够但样本太少
+    assert presets.tiered_verdict(_tiered(60.0, 200, 1.0, (None, 50.0)))[0] == "hold"

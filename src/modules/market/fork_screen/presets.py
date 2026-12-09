@@ -13,12 +13,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 from typing import Any
 
 from . import preset_store
+from . import tiers
 from .preset_store import PresetStore
 
 logger = logging.getLogger(__name__)
@@ -29,9 +31,107 @@ NAME_MAX_LEN = 32
 
 #: 保留一条条件的三条硬门槛（用户 2026-11-30 定稿）：三条同时满足才算合格。
 #: 只有一个分数不够 —— 胜率 62% 但亏多赢少的条件期望是负的，必须一起看。
+#:
+#: 2026-12-09 修订：这三条是**绝对口径**，只在「不分档、全市场同一条基准」的语境下成立。
+#: 现在的合格判定走 :func:`tiered_verdict`（相对本档基准），这两个函数并存是因为
+#: 界面上那个「合格/不合格」徽章还在用绝对口径，切换需要单独一轮。**清理/删除
+#: 一律用 tiered_verdict，不要用 keepable** —— 12-09 那次误删就是这么来的。
 KEEP_PROB_MIN = 60.0
 KEEP_SIGNALS_MIN = 300
 KEEP_EXPECTANCY_MIN = 0.0
+
+#: 分档口径的两条线。**入库线必须高于删除线**，否则一次重算就把刚入库的整批删掉。
+#:
+#: 12-09 事故：夜间清理用的是绝对 ``p ≥ 60%``，而库里 101 条是按「相对本档基准」
+#: 留下的（小盘 p 只有 53~58%），于是 06:15 那一夜把 101 条删到只剩 1 条。
+#: 教训不是「门槛太严」，而是「入库和删除用了两把不同的尺子」。
+#:
+#: 现在的设计：
+#:
+#: * 入库：``相对本档基准 ≥ +2pp`` 且 ``n ≥ 300`` 且 ``E > 0``
+#: * 删除：``E ≤ 0`` **且** ``相对本档基准 ≤ 0pp``（两条同时成立才算「无争议的差」）
+#: * 其余（相对 0~2pp）落在迟滞带里：不新收，但也不删
+#:
+#: 迟滞带是故意的：p 每次重算都会抖零点几个点，如果入库线和删除线是同一条，
+#: 条件会在边界上反复「刚及格→又不合格→再及格」，每晚少几条。
+KEEP_REL_PP = 2.0
+DROP_REL_PP = 0.0
+DROP_EXPECTANCY = 0.0
+
+
+def relative_pp(record: dict[str, Any], request: Any = None) -> tuple[float | None, str | None]:
+    """``(相对本档基准的胜率差, 档位名)``；判不出档位或没评分时差为 ``None``。
+
+    ``request`` 优先；没传就从 ``record["request"]`` 取（列表接口的行就是这个形状）。
+    ``request`` 可能是 dict、也可能是 JSON 串（DB 里 ``request`` 列读出来是 dict，
+    但备份文件里见过字符串形态）。
+    """
+    payload = request if request is not None else record.get("request")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except (TypeError, ValueError):
+            payload = None
+    rule = (payload or {}).get("rule") if isinstance(payload, dict) else None
+    tier = tiers.tier_of_rule(rule or {})
+    base = tiers.TIER_BASE_PROB.get(tier) if tier else None
+    prob = record.get("prob")
+    if base is None or prob is None:
+        return None, tier
+    try:
+        return float(prob) - float(base), tier
+    except (TypeError, ValueError):
+        return None, tier
+
+
+def tiered_verdict(
+    record: dict[str, Any], request: Any = None
+) -> tuple[str, str | None, float | None]:
+    """按「相对本档基准」判定一条条件：``(结论, 档位, 相对百分点)``。
+
+    结论四态：
+
+    ``admit``
+        够入库：相对本档基准 ≥ +2pp、样本 ≥ 300、期望 > 0。
+    ``drop``
+        该删：期望 ≤ 0 **且** 相对本档基准 ≤ 0pp —— 既不赚钱、也不比本档随机好。
+    ``hold``
+        在迟滞带里（相对 0~2pp）：不新收，但也**不删**。
+    ``unknown``
+        没评分，或判不出档位：没有证据，一律不删。
+
+    关键约束：``drop`` 必须是**两条同时成立**。只看胜率会误杀「抛硬币 + 靠盈亏比」
+    的策略（实测存在：p≈50.5%、E=+1.8%），只看期望则会留下「小盘 46% 胜率、
+    期望勉强为正」的条件。两个都要踩线才算无争议。
+    """
+    prob = record.get("prob")
+    signals = record.get("signals")
+    expect = record.get("expectancy")
+    rel, tier = relative_pp(record, request)
+    if prob is None or signals is None or expect is None:
+        return "unknown", tier, rel
+    try:
+        prob_f = float(prob)
+        sig_i = int(signals)
+        expect_f = float(expect)
+    except (TypeError, ValueError):
+        return "unknown", tier, rel
+
+    if rel is None:
+        # 没有唯一档位（不限市值，或边界跨档/旧边界）→ 没有基准可用。
+        #
+        # 这类条件退回**绝对门槛**判入库（和 2026-11-30 定稿一致），但**永不自动删除**：
+        # 判不出档就判不出「是否比本档随机差」，删它属于无证据处罚。人工保存的不限档
+        # 条件属于这一类，它们本来就是按绝对口径写的。
+        if keepable(record):
+            return "admit", tier, rel
+        return "hold", tier, rel
+
+    if expect_f <= DROP_EXPECTANCY and rel <= DROP_REL_PP:
+        return "drop", tier, rel
+    if rel >= KEEP_REL_PP and sig_i >= KEEP_SIGNALS_MIN and expect_f > KEEP_EXPECTANCY_MIN:
+        return "admit", tier, rel
+    return "hold", tier, rel
 
 
 def keepable(record: dict[str, Any]) -> bool:

@@ -128,3 +128,75 @@ def tier_names(base: str) -> list[str]:
         if root.endswith(suffix):
             root = root[: -len(suffix)]
     return [f"{root}-{label}" for label in TIER_LABELS]
+
+
+#: 各档的**随机基准胜率**（%，20 日到期收益为正的比例）。
+#:
+#: 为什么必须分档：四档基准实测差 7 个百分点（小盘 52.1 / 中盘 46.6 / 大盘 45.3 /
+#: 超大盘 45.1）。同一条条件的绝对胜率在四档上不可比 —— 小盘 52% 只是「和随机一样」，
+#: 超大盘 52% 却是「比随机好 7 个点」。所以判合格必须用 ``prob - 本档基准``。
+#:
+#: 口径：2021-01-04 起、四市场合并、每 2 个交易日取 1 天、20 日到期收益、不扣成本。
+#: 与 ``scripts/tier_battery.py`` / ``scripts/tier_rebuild.py`` 的复核口径一致。
+#:
+#: **窗口滚动会让基准漂移**，所以换窗口重算基准时，必须同步改这里和下面的日期，
+#: 否则「相对 +2pp」会随着时间悄悄变成「相对 +0.5pp」或「相对 +3.5pp」。
+TIER_BASE_PROB: dict[str, float] = {
+    "小盘": 52.07,
+    "中盘": 46.58,
+    "大盘": 45.32,
+    "超大盘": 45.11,
+}
+
+#: ``TIER_BASE_PROB`` 的实测日期（改数字必须一起改）。
+TIER_BASE_MEASURED = "2026-12-09"
+
+
+def tier_of_rule(rule: Rule) -> Optional[str]:
+    """条件树里的 ``market_cap`` 节点 → 档位名。
+
+    只在「边界唯一确定一档」时返回档位；以下情况返回 ``None``：
+
+    * 树里没有市值节点（不限档）；
+    * 边界跨档，例如同时写了 ``gte 100`` 和 ``lt 300`` 之外还夹着别的组合；
+    * 边界不在任何档位上（历史遗留的旧边界，例如中/大盘曾在 150 亿分界）。
+
+    ``None`` 的语义是「判不出档」，**不是**「不合格」—— 调用方必须区别对待，
+    否则一次改档就会把所有老条件当成不合格删掉。
+    """
+    low: list[float] = []
+    high: list[float] = []
+
+    def walk(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "condition" and node.get("name") == "market_cap":
+            params = node.get("params") or {}
+            op = str(params.get("op") or "")
+            try:
+                value = float(params.get("value"))
+            except (TypeError, ValueError):
+                return
+            if op in ("gte", "gt"):
+                low.append(value)
+            elif op in ("lt", "lte"):
+                high.append(value)
+            return
+        for child in node.get("children") or []:
+            walk(child)
+
+    walk(rule)
+    if not low and not high:
+        return None
+    lower = max(low) if low else None
+    upper = min(high) if high else None
+
+    hit: list[str] = []
+    for name, tier_low, tier_high in TIERS:
+        # 区间相交即算命中：条件区间 [lower, upper) 与档位区间 [tier_low, tier_high)
+        if upper is not None and tier_low is not None and tier_low >= upper - 1e-9:
+            continue
+        if lower is not None and tier_high is not None and tier_high <= lower + 1e-9:
+            continue
+        hit.append(name)
+    return hit[0] if len(hit) == 1 else None

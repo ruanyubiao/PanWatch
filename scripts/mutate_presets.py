@@ -111,7 +111,16 @@ def main() -> int:
     # 把「没有证据」当成「证据不利」删掉，等于一次打分失败就清空条件库。
     if args.prune:
         scored = [row for row in rows if row.get("score") is not None]
-        bad = [row for row in scored if not preset_api.keepable(row)]
+        # 按「相对本档基准」判定（2026-12-09）：删除只看 drop 这一态。
+        # 不能用 keepable（绝对 p≥60%）—— 库里条件是按相对口径入库的，用绝对线判会整批删光。
+        verdicts = [(row, *preset_api.tiered_verdict(row)) for row in scored]
+        bad = [row for row, verdict, _tier, _rel in verdicts if verdict == "drop"]
+        held = sum(1 for _row, verdict, _t, _r in verdicts if verdict == "hold")
+        unknown = sum(1 for _row, verdict, _t, _r in verdicts if verdict == "unknown")
+        admitted = sum(1 for _row, verdict, _t, _r in verdicts if verdict == "admit")
+        print(f"判定：合格 {admitted} / 迟滞带 {held} / 该删 {len(bad)} / 判不出 {unknown}"
+              f"（删除线 E≤{preset_api.DROP_EXPECTANCY:g}% 且 相对本档基准 ≤{preset_api.DROP_REL_PP:+g}pp）",
+              flush=True)
         skipped = [row for row in rows if row.get("score") is None]
         if skipped:
             print(f"跳过 {len(skipped)} 条未评分的（没证据不等于不合格）", flush=True)
@@ -190,8 +199,11 @@ def main() -> int:
             "expectancy": None if expect is None else round(expect * 100, 3),
         }
         parent_score = float(parent.get("score") or 0.0)
-        if score is None or not preset_api.keepable(candidate):
-            print("  不合格（三条门槛），丢弃", flush=True)
+        verdict, _tier, rel = preset_api.tiered_verdict(
+            candidate, variant_request.model_dump(mode="json"))
+        if score is None or verdict != "admit":
+            where = "" if rel is None else f"、相对本档基准 {rel:+.1f}pp"
+            print(f"  未达入库线（{verdict}{where}），丢弃", flush=True)
             continue
         if score <= parent_score:
             print(f"  分数 {score} 没超过父条件 {parent_score}，丢弃", flush=True)

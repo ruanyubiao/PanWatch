@@ -68,12 +68,26 @@ def resolve_pick_date(requested: Optional[_dt.date]) -> _dt.date:
 
 
 def eligible_presets() -> list[dict[str, Any]]:
-    """库里的合格条件（三条门槛全过）。
+    """库里的合格条件（按档相对口径，2026-12-09）。
+
+    判定走 :func:`preset_api.tiered_verdict` 的 ``admit``：相对本档基准 ≥ +2pp、
+    n ≥ 300、E > 0。
+
+    为什么不能用绝对 ``p ≥ 60%``：库里的条件是按分档口径入库的（小盘 p 只有
+    53~58% 是正常的，因为小盘基准本身就有 52%）。用绝对线筛，会让这里返回空列表，
+    股票推荐直接变成「每天没有票」，而且没有任何报错。
 
     没评分的条件**不参与**：没有证据的条件不该决定买什么。
     """
     rows = preset_api.list_all()
-    return [row for row in rows if preset_api.keepable(row) and row.get("request")]
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not row.get("request"):
+            continue
+        verdict, _tier, _rel = preset_api.tiered_verdict(row)
+        if verdict == "admit":
+            out.append(row)
+    return out
 
 
 def collect_candidates(

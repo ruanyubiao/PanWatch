@@ -91,3 +91,41 @@ def test_stats_all_win_and_all_loss_degenerate_correctly():
     assert only_loss["avg_win"] is None
     assert only_loss["expectancy"] == pytest.approx(-0.10)
     assert _stats(0, 0, 0.0, 0.0)["score"] is None
+
+
+# --- 2026-12-09：从条件树判档 + 分档基准 ---------------------------------
+
+
+def test_tier_of_rule_reads_cap_node():
+    """``lt 50`` → 小盘、``gte 50 / lt 100`` → 中盘、``gte 300`` → 超大盘。"""
+    def cap(op, value):
+        return {"type": "condition", "name": "market_cap",
+                "params": {"n": 1, "op": op, "value": value}}
+
+    def group(*kids):
+        return {"type": "group", "operator": "AND", "children": list(kids)}
+
+    assert tiers.tier_of_rule(group(cap("lt", 50.0))) == "小盘"
+    assert tiers.tier_of_rule(group(cap("gte", 50.0), cap("lt", 100.0))) == "中盘"
+    assert tiers.tier_of_rule(group(cap("gte", 100.0), cap("lt", 300.0))) == "大盘"
+    assert tiers.tier_of_rule(group(cap("gte", 300.0))) == "超大盘"
+
+
+def test_tier_of_rule_returns_none_when_ambiguous():
+    """没有市值节点、或边界落在旧口径（150 亿分界）→ ``None``，不是「不合格」。"""
+    assert tiers.tier_of_rule({"type": "group", "children": [
+        {"type": "condition", "name": "new_high", "params": {"m": 60, "n": 1}}]}) is None
+    legacy = {"type": "group", "operator": "AND", "children": [
+        {"type": "condition", "name": "market_cap",
+         "params": {"n": 1, "op": "gte", "value": 150.0}},
+        {"type": "condition", "name": "market_cap",
+         "params": {"n": 1, "op": "lt", "value": 300.0}}]}
+    # 150~300 跨了「大盘」(100~300) 的右半段，仍然是唯一一档 → 允许命中大盘
+    assert tiers.tier_of_rule(legacy) == "大盘"
+
+
+def test_tier_base_prob_covers_every_tier():
+    """四档都要有基准，缺一档会让该档条件永远判成 unknown（=永不被删，也永不入库）。"""
+    assert set(tiers.TIER_BASE_PROB) == set(tiers.TIER_LABELS)
+    # 基准差是这套东西存在的理由：至少差 5 个百分点，否则不需要分档
+    assert max(tiers.TIER_BASE_PROB.values()) - min(tiers.TIER_BASE_PROB.values()) > 5.0

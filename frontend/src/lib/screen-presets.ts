@@ -95,6 +95,16 @@ export interface ScreenPreset {
   /** 三条门槛（p≥60、n≥300、E>0）是否同时满足；由后端算，前端不复制门槛 */
   keep?: boolean
   /**
+   * 分档口径的判定（2026-12-09）：``admit`` 合格 / ``hold`` 待观察（迟滞带，
+   * 不新收也不删）/ ``drop`` 该删 / ``unknown`` 没评分或判不出档位。
+   * **删除只看 drop**，所以 hold 不能显示成不合格。
+   */
+  verdict?: 'admit' | 'hold' | 'drop' | 'unknown'
+  /** 判出来的市值档位（小盘/中盘/大盘/超大盘）；判不出是 null */
+  tier?: string | null
+  /** 胜率相对本档基准的百分点差（``+1.6`` = 比本档随机高 1.6 个百分点） */
+  rel_pp?: number | null
+  /**
    * 出身：``manual``（手写）/ ``search``（搜索器产出）/ ``analog``（历史曲线对照）
    * / ``import``（备份导入）。**只记录来源，人工修改不会改写它。**
    */

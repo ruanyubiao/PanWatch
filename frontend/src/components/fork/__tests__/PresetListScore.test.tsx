@@ -119,10 +119,24 @@ describe('条件列表的打分列与打勾按钮', () => {
     expect(screen.getByText('636')).toBeTruthy()
   })
 
-  it('不合格的分上带一句「不合格」', async () => {
-    renderDialog([preset({ keep: false, prob: 42.0 })])
+  it('三态徽章：合格 / 待观察 / 不合格，各按 verdict 走', async () => {
+    // 分档口径（2026-12-09）：只有 drop 才显示「不合格」；hold 是迟滞带，显示「待观察」。
+    renderDialog([
+      preset({ name: 'a-exam', verdict: 'admit', rel_pp: 5.1, tier: '小盘' }),
+      preset({ name: 'b-exam', verdict: 'hold', rel_pp: 1.2, tier: '小盘' }),
+      preset({ name: 'c-exam', verdict: 'drop', rel_pp: -1.5, tier: '小盘' }),
+    ])
     await openList()
+    expect(screen.getByText('合格')).toBeTruthy()
+    expect(screen.getByText('待观察')).toBeTruthy()
     expect(screen.getByText('不合格')).toBeTruthy()
+  })
+
+  it('待观察不会被读成不合格（12-09 误删的教训）', async () => {
+    renderDialog([preset({ keep: false, verdict: 'hold', rel_pp: 1.6, tier: '小盘' })])
+    await openList()
+    expect(screen.queryByText('不合格')).toBeNull()
+    expect(screen.getByText('待观察')).toBeTruthy()
   })
 
   it('点一次打分只排一个任务，随后按钮禁用（不再重复计算）', async () => {
