@@ -27,7 +27,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..api import fork_market
-from ..fork_screen import presets, score_jobs
+from ..fork_screen import presets, score_jobs, tiers
 from ..fork_screen.evaluator import (
     ScreenEvalError,
     ScreenRuleInvalid,
@@ -140,7 +140,13 @@ def list_screen_presets() -> dict[str, Any]:
     jobs = (score_jobs.status().get("jobs") or {})
     for item in items:
         name = str(item.get("name") or "")
-        item["keep"] = presets.keepable(item)
+        # 分档口径（2026-12-09）：入库看「相对本档基准 +2pp」，删除看「E≤0 且 相对≤0」。
+        # 同时下发 verdict 与 rel_pp，前端不复制门槛，只做显示映射。
+        verdict, tier, rel = presets.tiered_verdict(item)
+        item["verdict"] = verdict
+        item["tier"] = tier
+        item["rel_pp"] = None if rel is None else round(rel, 2)
+        item["keep"] = verdict == "admit"
         item["in_progress"] = bool((jobs.get(name) or {}).get("state") == "running")
     return {
         "items": items,
@@ -148,6 +154,10 @@ def list_screen_presets() -> dict[str, Any]:
             "prob_min": presets.KEEP_PROB_MIN,
             "signals_min": presets.KEEP_SIGNALS_MIN,
             "expectancy_min": presets.KEEP_EXPECTANCY_MIN,
+            "rel_pp": presets.KEEP_REL_PP,
+            "drop_rel_pp": presets.DROP_REL_PP,
+            "drop_expectancy": presets.DROP_EXPECTANCY,
+            "tier_base_prob": dict(tiers.TIER_BASE_PROB),
         },
     }
 

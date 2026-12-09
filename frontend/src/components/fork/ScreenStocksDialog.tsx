@@ -1171,13 +1171,31 @@ export function ScreenStocksDialog({
                         <span className={preset.keep ? 'text-foreground' : ''}>
                           {scoreText(preset.score)}
                         </span>
-                        {preset.score !== null && preset.score !== undefined && !preset.keep ? (
+                        {preset.score !== null && preset.score !== undefined ? (
                           <span
-                            className="ml-1 text-[10px] text-destructive"
-                            data-fork-preset-keep="fail"
-                            title={`不合格：需 p≥60%、n≥300、E>0（当前 p${probText(preset.prob)}、n ${preset.signals ?? '—'}、E ${pctText(preset.expectancy)}）`}
+                            className={
+                              preset.verdict === 'drop'
+                                ? 'ml-1 text-[10px] text-destructive'
+                                : preset.verdict === 'admit'
+                                  ? 'ml-1 text-[10px] text-emerald-500'
+                                  : 'ml-1 text-[10px] text-amber-500'
+                            }
+                            data-fork-preset-keep={preset.verdict === 'drop' ? 'fail' : preset.verdict === 'admit' ? 'pass' : 'hold'}
+                            title={
+                              preset.rel_pp === null || preset.rel_pp === undefined || !preset.tier
+                                ? T.hintKeepTierUnknown
+                                : preset.verdict === 'drop'
+                                  ? T.hintKeepFail(preset.tier, preset.rel_pp)
+                                  : preset.verdict === 'admit'
+                                    ? T.hintKeepPass(preset.tier, preset.rel_pp)
+                                    : T.hintKeepHold(preset.tier, preset.rel_pp)
+                            }
                           >
-                            {T.keepFail}
+                            {preset.verdict === 'drop'
+                              ? T.keepFail
+                              : preset.verdict === 'admit'
+                                ? T.keepPass
+                                : T.keepHold}
                           </span>
                         ) : null}
                       </td>
