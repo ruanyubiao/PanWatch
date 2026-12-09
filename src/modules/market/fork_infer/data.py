@@ -49,12 +49,16 @@ class StockData:
     open: "array" = field(default_factory=lambda: array("f"))
     close: "array" = field(default_factory=lambda: array("f"))
     high: "array" = field(default_factory=lambda: array("f"))
+    #: 原始最低价（箱体判定的下沿要用；与 high 同口径）
+    low: "array" = field(default_factory=lambda: array("f"))
     pre_close: "array" = field(default_factory=lambda: array("f"))
     #: 后复权收盘（close × adj_factor）—— 涨幅、均线都只看它
     c_adj: "array" = field(default_factory=lambda: array("d"))
     #: 后复权开盘 / 最高（次日开盘买入、窗口内最高价都要用它）
     open_adj: "array" = field(default_factory=lambda: array("f"))
     high_adj: "array" = field(default_factory=lambda: array("f"))
+    #: 后复权最低价（low × adj_factor）—— 箱体下沿、回踩最低价都只看它
+    low_adj: "array" = field(default_factory=lambda: array("f"))
     volume: "array" = field(default_factory=lambda: array("f"))
     amount: "array" = field(default_factory=lambda: array("f"))
     turnover: "array" = field(default_factory=lambda: array("f"))
@@ -178,7 +182,7 @@ def load_dataset(
         chunk = want[offset: offset + CHUNK]
         marks = ", ".join(["%s"] * len(chunk))
         sql = f"""
-            SELECT symbol, trade_date, open, close, pre_close, high, adj_factor,
+            SELECT symbol, trade_date, open, close, pre_close, high, low, adj_factor,
                    volume, amount, turnover_rate, total_market_cap
             FROM stock_daily
             WHERE symbol IN ({marks}) AND trade_date BETWEEN %s AND %s
@@ -227,15 +231,20 @@ def load_dataset(
                 # 该行由数据体检标出来，不在取数层偷偷丢掉。
                 factor_f = 1.0
             high_raw = row.get("high")
+            low_raw = row.get("low")
             pre_raw = row.get("pre_close")
             stock.dates.append(day_index)
             stock.open.append(open_f)
             stock.close.append(close_f)
             stock.high.append(float(high_raw) if high_raw is not None else close_f)
+            # low 缺失时用 close 兜底（与 high 的兜底同口径）；箱体下沿宁可宽一点也不编数
+            low_f = float(low_raw) if low_raw is not None else close_f
+            stock.low.append(low_f)
             stock.pre_close.append(float(pre_raw) if pre_raw is not None else 0.0)
             stock.c_adj.append(close_f * factor_f)
             stock.open_adj.append(open_f * factor_f)
             stock.high_adj.append((float(high_raw) if high_raw is not None else close_f) * factor_f)
+            stock.low_adj.append(low_f * factor_f)
             stock.volume.append(float(row.get("volume") or 0.0))
             # 成交额 / 总市值保持**原始单位（元）**：条件层自己会除以 1e8 换成亿元，
             # 这里提前换算会变成双重换算（实测过一次，所有成交额条件都失效）。

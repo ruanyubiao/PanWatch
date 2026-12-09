@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import random
+from array import array
 
 import pytest
 
@@ -65,10 +66,12 @@ def make_stock(symbol: str, days: int, *, start: float = 10.0, step: float = 0.2
         stock.open.append(open_price)
         stock.close.append(price)
         stock.high.append(price * 1.02)
+        stock.low.append(price * 0.99)
         stock.pre_close.append(price)
         stock.c_adj.append(price)
         stock.open_adj.append(open_price)
         stock.high_adj.append(price * 1.02)
+        stock.low_adj.append(price * 0.99)
         stock.volume.append(1e6)
         stock.amount.append(1e8)
         stock.turnover.append(1.0)
@@ -719,3 +722,46 @@ def test_独立片段不足时不给及格分():
     stub.peak_neff = lambda horizon: 5  # type: ignore[assignment]
     score, _ = score_of(stub, "stat_v3")
     assert score is not None and score <= 55.0
+
+
+def test_引擎序列必须带上最高最低价_否则箱体静默失效():
+    """``box`` 依赖 ``extras.high/low``；``Engine._series`` 不传这两列时，
+    box 会把每只票都判成「数据不足」，于是**条件能存、能打分，分数却永远是空的**
+    （2026-12-09 线上实测：四档箱体条件在 4 个交易日上命中数全为 0，而同一批
+    参数走 API 路径当天有 28 只命中）。
+    """
+    from src.modules.market.fork_infer.engine import Engine
+
+    stock = make_stock("sh600000", 80)
+    ds = make_dataset([stock], 80)
+    req = make_request({"type": "group", "operator": "AND", "children": [
+        {"type": "condition", "name": "box", "params": {}},
+    ]})
+    engine = Engine(ds, req)
+    columns = frozenset({"high", "low", "amount", "total_market_cap"})
+    series = engine._series(stock, len(stock) - 1, 80, columns)
+
+    assert series.extras is not None
+    assert series.extras.high is not None, "缺 high：箱体上沿永远算不出来"
+    assert series.extras.low is not None, "缺 low：箱体下沿永远算不出来"
+    assert len(series.extras.high) == len(series.bars)
+    assert len(series.extras.low) == len(series.bars)
+
+
+def test_没有市值或价列时_引擎序列的extras对应列为空():
+    """没请求的列一律不建（省内存）；但 high/low 缺数组时要退化成 None，不能越界。"""
+    from src.modules.market.fork_infer.engine import Engine
+
+    stock = make_stock("sh600001", 40)
+    stock.high_adj = array("f")   # 模拟没有这两列的旧夹具
+    stock.low_adj = array("f")
+    ds = make_dataset([stock], 40)
+    req = make_request({"type": "group", "operator": "AND", "children": [
+        {"type": "condition", "name": "box", "params": {}},
+    ]})
+    engine = Engine(ds, req)
+    series = engine._series(stock, len(stock) - 1, 10,
+                            frozenset({"high", "low", "total_market_cap"}))
+    assert series.extras is not None
+    assert series.extras.high is None and series.extras.low is None
+    assert series.extras.mcap is not None
