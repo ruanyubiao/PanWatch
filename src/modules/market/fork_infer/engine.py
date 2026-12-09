@@ -738,12 +738,19 @@ class Engine:
         ]
         extras = None
         if columns:
+            # high/low 只在「每股数组长度与 dates 对齐」时才传：手工构造的 StockData
+            # （测试夹具、老调用方）可能没有这两列，传空数组会让 box 越界或静默判不足。
+            aligned = (len(stock.high_adj) == len(stock) and len(stock.low_adj) == len(stock))
             extras = BarExtras(
                 traded=array("b", [1] * len(bars)),
                 volume=stock.volume[start:pos + 1] if "volume" in columns else None,
                 amount=stock.amount[start:pos + 1] if "amount" in columns else None,
                 turnover=stock.turnover[start:pos + 1] if "turnover_rate" in columns else None,
                 mcap=stock.mcap[start:pos + 1] if "total_market_cap" in columns else None,
+                # 后复权最高 / 最低：箱体（box）靠这两列，缺了它会静默判「数据不足」、
+                # 命中数恒为 0 —— 曾经就是这样：条件能存、能打分，但分数永远是空的。
+                high=stock.high_adj[start:pos + 1] if ("high" in columns and aligned) else None,
+                low=stock.low_adj[start:pos + 1] if ("low" in columns and aligned) else None,
             )
         return StockSeries(
             symbol=stock.symbol,
