@@ -421,7 +421,16 @@ export const SCREEN_TEXTS_ZH = {
   listColLoss: '平均亏损 L',
   listColExpect: '期望 E',
   listColSignals: '样本 N',
-  listColKeep: '结论',
+  // 2026-12-10：判定独立成一列，紧跟「来源」后面（用户第 1 条）。
+  // 原来它和分数挤在同一格（「197.3 待观察」），既读不出是两件事，也没法分别排序。
+  listColKeep: '判定',
+  hintVerdictCol:
+    '这条条件现在的判定：合格=过入库线；待观察=在迟滞带里，不新收也不删；不合格=期望≤0 且不比本档随机好。没评过分就是「—」',
+  /** 表头排序：三种状态（未排序 → 降序 → 升序 → 取消），与分析页表格同一套。 */
+  sortBy: (label: string) => `按${label}排序`,
+  sortToDesc: '点击降序',
+  sortToAsc: '点击升序',
+  sortCancel: '取消排序',
   // 六列表头的悬停说明（文案不许留在组件里，i18n 检查会拦）
   hintProb: '命中样本里「持有到 20 日收盘为正」的占比',
   hintWin: '盈利样本的平均到期收益',

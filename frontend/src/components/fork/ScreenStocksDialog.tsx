@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Filter, Loader2, Save, Trash2, X } from 'lucide-react'
+import { Filter, Loader2, Save, Trash2, X, ArrowUpDown, ArrowDown, ArrowUp } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import {
@@ -367,6 +367,174 @@ function sourceClass(preset: ScreenPreset): string {
   return 'text-muted-foreground'
 }
 
+// ---------------------------------------------------------------- 表头排序
+//
+// 2026-12-10（用户第 2 条）：条件列表的表头加排序，三态循环与分析页那张表一致
+// ——未排序 → 降序 → 升序 → 取消。``firstDir`` 统一 ``'desc'``：数值列「大的在前」
+// 是唯一直觉；名字 / 来源 / 时间也照分析页的做法走同一条，别为几列单独开例外，
+// 否则「点第一下是升还是降」要靠记忆。
+
+type PresetSortKey =
+  | 'name'
+  | 'source'
+  | 'verdict'
+  | 'prob'
+  | 'win'
+  | 'loss'
+  | 'expect'
+  | 'score'
+  | 'signals'
+  | 'saved'
+
+interface PresetSort {
+  key: PresetSortKey
+  dir: 'asc' | 'desc'
+}
+
+/** 判定排序用的名次：合格 > 待观察 > 不合格（未评分不参与，恒排最后）。 */
+const VERDICT_RANK: Record<string, number> = { admit: 2, hold: 1, drop: 0 }
+
+/** 取排序值。``null`` = 这一行没有可比的值（未评分、没有来源…），恒排最后。 */
+function presetSortValue(preset: ScreenPreset, key: PresetSortKey): number | string | null {
+  switch (key) {
+    case 'name':
+      return preset.name
+    case 'source':
+      return preset.source || 'manual'
+    case 'verdict':
+      return preset.verdict ? (VERDICT_RANK[preset.verdict] ?? null) : null
+    case 'prob':
+      return preset.prob ?? null
+    case 'win':
+      return preset.avg_win ?? null
+    case 'loss':
+      return preset.avg_loss ?? null
+    case 'expect':
+      return preset.expectancy ?? null
+    case 'score':
+      return preset.score ?? null
+    case 'signals':
+      return preset.signals ?? null
+    case 'saved':
+      return preset.saved_at ?? null
+    default:
+      return null
+  }
+}
+
+/** 三态：未排序 → 第一档（默认降序）→ 第二档 → 回到接口原始顺序。 */
+function nextPresetSort(current: PresetSort | null, key: PresetSortKey): PresetSort | null {
+  if (!current || current.key !== key) return { key, dir: 'desc' }
+  if (current.dir === 'desc') return { key, dir: 'asc' }
+  return null
+}
+
+function presetSortIcon(sort: PresetSort | null, key: PresetSortKey): 'none' | 'asc' | 'desc' {
+  if (!sort || sort.key !== key) return 'none'
+  return sort.dir
+}
+
+/** 表头悬停：说的是「下一次点击会发生什么」。 */
+function presetSortHint(sort: PresetSort | null, key: PresetSortKey): string {
+  const state = presetSortIcon(sort, key)
+  if (state === 'none') return T.sortToDesc
+  if (state === 'desc') return T.sortToAsc
+  return T.sortCancel
+}
+
+/** 排好的副本：空值恒排最后，同值时按名字定序（翻页/轮询刷新不会跳来跳去）。 */
+function sortPresets(list: ScreenPreset[], sort: PresetSort | null): ScreenPreset[] {
+  if (!sort) return list
+  const rows = [...list]
+  rows.sort((a, b) => {
+    const av = presetSortValue(a, sort.key)
+    const bv = presetSortValue(b, sort.key)
+    if (av === null && bv === null) return a.name.localeCompare(b.name)
+    if (av === null) return 1
+    if (bv === null) return -1
+    const diff =
+      typeof av === 'string' || typeof bv === 'string'
+        ? String(av).localeCompare(String(bv), 'zh-Hans-CN')
+        : av - bv
+    if (diff === 0) return a.name.localeCompare(b.name)
+    return sort.dir === 'asc' ? diff : -diff
+  })
+  return rows
+}
+
+/** 可排序表头（三态）。与分析页表格同一套交互：点表头循环、图标跟着状态走。 */
+function SortTh({
+  label,
+  sortKey,
+  sort,
+  onSort,
+  className,
+  title,
+  width,
+}: {
+  label: string
+  sortKey: PresetSortKey
+  sort: PresetSort | null
+  onSort: (key: PresetSortKey) => void
+  className?: string
+  title?: string
+  width?: string
+}) {
+  const state = presetSortIcon(sort, sortKey)
+  return (
+    <th
+      className={`${width ?? ''} px-2 py-1.5 font-normal ${className ?? 'text-left'}`}
+      title={title}
+      aria-sort={state === 'asc' ? 'ascending' : state === 'desc' ? 'descending' : 'none'}
+    >
+      <button
+        type="button"
+        aria-label={T.sortBy(label)}
+        title={presetSortHint(sort, sortKey)}
+        onClick={() => onSort(sortKey)}
+        data-fork-preset-sort={sortKey}
+        className={`inline-flex items-center gap-1 transition-colors hover:text-primary ${
+          state === 'none' ? '' : 'text-primary'
+        }`}
+      >
+        {label}
+        {state === 'none' && <ArrowUpDown className="h-3 w-3 text-muted-foreground/40" />}
+        {state === 'desc' && <ArrowDown className="h-3 w-3" />}
+        {state === 'asc' && <ArrowUp className="h-3 w-3" />}
+      </button>
+    </th>
+  )
+}
+
+/** 判定那一格：合格 / 待观察 / 不合格；没评过分就是「—」。 */
+function verdictOf(preset: ScreenPreset): { label: string; className: string; keep: string; hint: string } | null {
+  if (preset.score === null || preset.score === undefined) return null
+  const rel = preset.rel_pp
+  const hasRel = rel !== null && rel !== undefined && Boolean(preset.tier)
+  if (preset.verdict === 'drop') {
+    return {
+      label: T.keepFail,
+      className: 'text-destructive',
+      keep: 'fail',
+      hint: hasRel ? T.hintKeepFail(preset.tier as string, rel as number) : T.hintKeepTierUnknown,
+    }
+  }
+  if (preset.verdict === 'admit') {
+    return {
+      label: T.keepPass,
+      className: 'text-emerald-500',
+      keep: 'pass',
+      hint: hasRel ? T.hintKeepPass(preset.tier as string, rel as number) : T.hintKeepTierUnknown,
+    }
+  }
+  return {
+    label: T.keepHold,
+    className: 'text-amber-500',
+    keep: 'hold',
+    hint: hasRel ? T.hintKeepHold(preset.tier as string, rel as number) : T.hintKeepTierUnknown,
+  }
+}
+
 export function ScreenStocksDialog({
   open,
   onOpenChange,
@@ -428,6 +596,10 @@ export function ScreenStocksDialog({
   const contentRef = useRef<HTMLDivElement | null>(null)
   /** 后台打分任务的本地快照（轮询 listScoreJobs）：用来显示「计算中」和防重复点击。 */
   const [jobs, setJobs] = useState<Record<string, ScoreJob>>({})
+  /** 条件列表表头排序（2026-12-10 用户第 2 条）：三态循环，只影响这一屏的顺序。 */
+  const [presetSort, setPresetSort] = useState<PresetSort | null>(null)
+  /** 排好序的副本。未排序时原样返回接口顺序（不复制，避免每帧新建数组）。 */
+  const listedPresets = useMemo(() => sortPresets(presets, presetSort), [presets, presetSort])
   /** 已经提示过「算完了」的名字，避免每次轮询都弹一遍 toast。 */
   const doneNotified = useRef<Set<string>>(new Set())
   /**
@@ -1097,34 +1269,96 @@ export function ScreenStocksDialog({
               <table className="w-full min-w-[960px] border-collapse text-[12px]" data-fork-preset-table>
                 <thead className="sticky top-0 z-10 bg-card text-[11px] text-muted-foreground">
                   <tr>
-                    <th className="px-2 py-1.5 text-left font-normal">{T.listColName}</th>
-                    <th className="w-20 px-2 py-1.5 text-left font-normal" title={T.hintSourceCol}>
-                      {T.listColSource}
-                    </th>
-                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintProb}>
-                      {T.listColProb}
-                    </th>
-                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintWin}>
-                      {T.listColWin}
-                    </th>
-                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintLoss}>
-                      {T.listColLoss}
-                    </th>
-                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintExpect}>
-                      {T.listColExpect}
-                    </th>
-                    <th className="w-28 px-2 py-1.5 text-right font-normal" title={T.hintScore}>
-                      {T.listColScore}
-                    </th>
-                    <th className="w-24 px-2 py-1.5 text-right font-normal" title={T.hintSignals}>
-                      {T.listColSignals}
-                    </th>
-                    <th className="w-40 px-2 py-1.5 text-left font-normal">{T.listColSavedAt}</th>
+                    <SortTh
+                      label={T.listColName}
+                      sortKey="name"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                    />
+                    <SortTh
+                      label={T.listColSource}
+                      sortKey="source"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintSourceCol}
+                      width="w-20"
+                    />
+                    {/* 判定独立成列、紧跟来源后面（用户 2026-12-10 第 1 条）：
+                        原来它和分数挤在同一格，看着像「197.3 待观察」是一个数。 */}
+                    <SortTh
+                      label={T.listColKeep}
+                      sortKey="verdict"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintVerdictCol}
+                      width="w-20"
+                    />
+                    <SortTh
+                      label={T.listColProb}
+                      sortKey="prob"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintProb}
+                      className="text-right"
+                      width="w-24"
+                    />
+                    <SortTh
+                      label={T.listColWin}
+                      sortKey="win"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintWin}
+                      className="text-right"
+                      width="w-28"
+                    />
+                    <SortTh
+                      label={T.listColLoss}
+                      sortKey="loss"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintLoss}
+                      className="text-right"
+                      width="w-28"
+                    />
+                    <SortTh
+                      label={T.listColExpect}
+                      sortKey="expect"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintExpect}
+                      className="text-right"
+                      width="w-24"
+                    />
+                    <SortTh
+                      label={T.listColScore}
+                      sortKey="score"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintScore}
+                      className="text-right"
+                      width="w-24"
+                    />
+                    <SortTh
+                      label={T.listColSignals}
+                      sortKey="signals"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      title={T.hintSignals}
+                      className="text-right"
+                      width="w-24"
+                    />
+                    <SortTh
+                      label={T.listColSavedAt}
+                      sortKey="saved"
+                      sort={presetSort}
+                      onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
+                      width="w-40"
+                    />
                     <th className="w-40 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {presets.map(preset => {
+                  {listedPresets.map(preset => {
                     const job = jobs[preset.name]
                     // 'started' 是「刚排上」，'running' 是「正在算」，两个都要禁用按钮
                     const running =
@@ -1155,6 +1389,20 @@ export function ScreenStocksDialog({
                       >
                         {sourceLabel(preset)}
                       </td>
+                      {/* 判定列：合格 / 待观察 / 不合格。没评过分显示「—」，不冒充任何一档。 */}
+                      <td
+                        className="whitespace-nowrap px-2 py-1.5"
+                        data-fork-preset-verdict={verdictOf(preset)?.keep ?? 'none'}
+                        title={verdictOf(preset)?.hint ?? T.hintVerdictCol}
+                      >
+                        {verdictOf(preset) ? (
+                          <span className={`text-[11px] ${verdictOf(preset)!.className}`}>
+                            {verdictOf(preset)!.label}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">{SCREEN_PRESET_TEXTS_ZH.scoreNone}</span>
+                        )}
+                      </td>
                       <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-prob>
                         {probText(preset.prob)}
                       </td>
@@ -1168,36 +1416,11 @@ export function ScreenStocksDialog({
                         {pctText(preset.expectancy)}
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-score>
+                        {/* 只放数字（用户 2026-12-10 第 1 条）：判定已经独立成一列，
+                            这里再带一句「待观察」会被读成「197.3 待观察」是一个值。 */}
                         <span className={preset.keep ? 'text-foreground' : ''}>
                           {scoreText(preset.score)}
                         </span>
-                        {preset.score !== null && preset.score !== undefined ? (
-                          <span
-                            className={
-                              preset.verdict === 'drop'
-                                ? 'ml-1 text-[10px] text-destructive'
-                                : preset.verdict === 'admit'
-                                  ? 'ml-1 text-[10px] text-emerald-500'
-                                  : 'ml-1 text-[10px] text-amber-500'
-                            }
-                            data-fork-preset-keep={preset.verdict === 'drop' ? 'fail' : preset.verdict === 'admit' ? 'pass' : 'hold'}
-                            title={
-                              preset.rel_pp === null || preset.rel_pp === undefined || !preset.tier
-                                ? T.hintKeepTierUnknown
-                                : preset.verdict === 'drop'
-                                  ? T.hintKeepFail(preset.tier, preset.rel_pp)
-                                  : preset.verdict === 'admit'
-                                    ? T.hintKeepPass(preset.tier, preset.rel_pp)
-                                    : T.hintKeepHold(preset.tier, preset.rel_pp)
-                            }
-                          >
-                            {preset.verdict === 'drop'
-                              ? T.keepFail
-                              : preset.verdict === 'admit'
-                                ? T.keepPass
-                                : T.keepHold}
-                          </span>
-                        ) : null}
                       </td>
                       <td className="px-2 py-1.5 text-right text-muted-foreground" data-fork-preset-n>
                         {preset.signals ?? SCREEN_PRESET_TEXTS_ZH.scoreNone}
