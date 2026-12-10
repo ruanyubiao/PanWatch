@@ -1309,7 +1309,7 @@ export function ScreenStocksDialog({
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       title={T.hintWin}
                       className="text-right"
-                      width="w-24"
+                      width="w-28"
                     />
                     <SortTh
                       label={T.listColLoss}
@@ -1318,7 +1318,7 @@ export function ScreenStocksDialog({
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       title={T.hintLoss}
                       className="text-right"
-                      width="w-24"
+                      width="w-28"
                     />
                     <SortTh
                       label={T.listColExpect}
