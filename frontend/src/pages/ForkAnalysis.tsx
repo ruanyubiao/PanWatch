@@ -2368,6 +2368,16 @@ export default function StocksPage() {
           它改的是列表范围（自选 / 全市场），和筛选栏那几组细分不是同一层；
           搬出来之后「清空筛选」也不会再顺手把它关掉。 */}
       <FollowedSwitch value={followedOnly} onChange={setFollowedOnly} />
+      {/* fork：「添加股票」移到「条件选股」前面（用户 2026-12-10）：先加票、再筛票，
+          两者都是「往列表里加东西」的动作，顺序换过来读着更顺。 */}
+      <Button
+        data-tour="add-stock"
+        size="sm"
+        className="h-7 px-2 text-[12px]"
+        onClick={() => setShowBatchAdd(true)}
+      >
+        <Plus className="h-3.5 w-3.5" /> {FORK_ANALYSIS_TEXTS_ZH.addStock}
+      </Button>
       {/* fork：条件选股入口（需求规格 §5.1），排在工具条最左边（用户 2026-11-30：
           条件选股在前、条件分析在后，原来顺序反了）。
           结果生效时显示激活态 —— 否则用户看不出「现在看到的不是全市场」。 */}
@@ -2389,17 +2399,7 @@ export default function StocksPage() {
           按钮 —— 那颗按钮和条件选股在同一条工具条上，语义却是它的下一步，容易误点。 */}
       {/* 已保存条件的下拉已搬进条件选股弹窗（用户 2026-11-04 第 1 条），
           旁边的「编辑」按钮一并去掉 —— 选中即编辑。 */}
-      {/* fork：「添加股票」从第二行搬到「条件选股」后面（用户 2026-11-11 指定）。
-          它和「条件选股」都是「往列表里加东西」的动作，放在一起比夹在刷新与搜索框之间好找。 */}
-      <Button
-        data-tour="add-stock"
-        size="sm"
-        className="h-7 px-2 text-[12px]"
-        onClick={() => setShowBatchAdd(true)}
-      >
-        <Plus className="h-3.5 w-3.5" /> {FORK_ANALYSIS_TEXTS_ZH.addStock}
-      </Button>
-      {/* fork：「模型预测」（2026-11-24）。位置在「添加股票」后面（用户指定）。
+      {/* fork：「模型预测」（2026-11-24）。位置在「条件选股」后面（用户指定）。
           点它只开新窗口（/predict，无返回导航），不发请求 —— 列表页自己去读
           /api/stocks/predict/*。 */}
       <Button

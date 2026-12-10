@@ -231,6 +231,14 @@ describe('大盘复盘页', () => {
 })
 
 describe('分析页工具条顺序', () => {
+  it('「添加股票」在「条件选股」前面（用户 2026-12-10）', () => {
+    const addStock = analysisSource.indexOf('data-tour="add-stock"')
+    const screenStocks = analysisSource.indexOf('data-tour="screen-stocks"')
+    expect(addStock).toBeGreaterThan(-1)
+    expect(screenStocks).toBeGreaterThan(-1)
+    expect(screenStocks).toBeGreaterThan(addStock)
+  })
+
   it('「大盘复盘」在「模型预测」之后', () => {
     const addStock = analysisSource.indexOf('data-tour="add-stock"')
     const predict = analysisSource.indexOf('data-fork-predict-button')
