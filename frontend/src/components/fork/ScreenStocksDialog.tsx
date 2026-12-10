@@ -1291,7 +1291,7 @@ export function ScreenStocksDialog({
                       sort={presetSort}
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       title={T.hintVerdictCol}
-                      width="w-20"
+                      width="w-16"
                     />
                     <SortTh
                       label={T.listColProb}
@@ -1309,7 +1309,7 @@ export function ScreenStocksDialog({
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       title={T.hintWin}
                       className="text-right"
-                      width="w-28"
+                      width="w-24"
                     />
                     <SortTh
                       label={T.listColLoss}
@@ -1318,7 +1318,7 @@ export function ScreenStocksDialog({
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       title={T.hintLoss}
                       className="text-right"
-                      width="w-28"
+                      width="w-24"
                     />
                     <SortTh
                       label={T.listColExpect}
@@ -1352,7 +1352,7 @@ export function ScreenStocksDialog({
                       sortKey="saved"
                       sort={presetSort}
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
-                      width="w-40"
+                      width="w-36"
                     />
                     <th className="w-40 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
                   </tr>
