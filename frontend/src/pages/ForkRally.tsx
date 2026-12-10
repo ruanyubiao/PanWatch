@@ -179,8 +179,8 @@ export default function ForkRally() {
         <div className="flex-1">
           <h1 className="text-lg font-semibold text-white">大涨数据</h1>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到，默认只看 60 日内涨够的）。「涨50%用了几天」= 从谷底首次涨够 50% 的交易日数（不是到峰值的天数）；
-            「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。条件用起涨点当天的窗口生成，评分 = 期望值 × 10。
+            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到，默认只看 60 日内涨够）。
+            「涨50%用了几天」= 首次涨够 50% 的交易日数；「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。
           </p>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
