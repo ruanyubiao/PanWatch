@@ -44,6 +44,7 @@ const ITEM = {
   buyable: true,
   halt_days: 0,
   gain_pct: 95.4,
+  max_gain_pct: 182.6,
   tier: '小盘',
   cap_yi: 42.1,
   status: 'done' as const,

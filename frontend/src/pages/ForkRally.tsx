@@ -331,10 +331,12 @@ export default function ForkRally() {
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums">{item.start_date}</td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-300">
-                  {item.gain_pct === null ? '—' : `+${item.gain_pct.toFixed(1)}%`}
+                  {item.gain_pct == null ? '—' : `+${item.gain_pct.toFixed(1)}%`}
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2 tabular-nums text-rose-400/80">
-                  {item.max_gain_pct === null ? '—' : `+${item.max_gain_pct.toFixed(1)}%`}
+                  {/* ``== null`` 而不是 ``=== null``：老行 / 老接口没有 max_gain_pct，
+                      写死 ``=== null`` 会对着 undefined 调 toFixed，整页白屏。 */}
+                  {item.max_gain_pct == null ? '—' : `+${item.max_gain_pct.toFixed(1)}%`}
                 </td>
                 <td className={`border-b border-slate-800/60 py-1.5 pr-2 tabular-nums ${speedClass(item.days_to_50)}`}>
                   {item.days_to_50 === null ? '—' : `${item.days_to_50} 日`}

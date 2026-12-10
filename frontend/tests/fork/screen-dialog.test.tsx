@@ -416,8 +416,9 @@ describe('条件选股弹窗', () => {
     const headers = [...table.querySelectorAll('th')].map(th => th.textContent)
     // 2026-12-01：表头统一带英文符号（胜率 P / 平均盈利 W / 平均亏损 L / 期望 E / 分数 S / 样本 N）
     // 2026-12-05：名字后面多一列「来源」（手动 / 搜索 / 搜索·改 / 对照 / 导入）
+    // 2026-12-10：来源后面再多一列「判定」——原来「待观察」和分数挤在同一格
     expect(headers).toEqual([
-      '名字', '来源', '胜率 P', '平均盈利 W', '平均亏损 L', '期望 E', '分数 S', '样本 N', '创建时间', '操作',
+      '名字', '来源', '判定', '胜率 P', '平均盈利 W', '平均亏损 L', '期望 E', '分数 S', '样本 N', '创建时间', '操作',
     ])
 
     const rows = table.querySelectorAll('[data-fork-preset-row]')
