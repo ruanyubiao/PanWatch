@@ -919,12 +919,15 @@ class Connection:
     # pymysql 的 Connection 没有 execute，但调用方（脚本/测试/仓储层）常图省事直接用。
     # 语义与 cursor().execute() 完全一致，不改变任何行为。
     def execute(self, sql, args=None):
-        cur = self.cursor()
+        # 兼容层自带的便利方法（pymysql 的 Connection 没有它），文档承诺返回
+        # dict 形状（调用方写 row["m"]）。不能跟着 cursor() 的默认形状走，
+        # 否则不传 cursorclass 的连接会拿到元组、row["m"] 直接 TypeError。
+        cur = Cursor(self, as_dict=True)
         cur.execute(sql, args)
         return cur
 
     def executemany(self, sql, seq):
-        cur = self.cursor()
+        cur = Cursor(self, as_dict=True)
         cur.executemany(sql, seq)
         return cur
 
