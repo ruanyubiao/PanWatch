@@ -25,7 +25,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 __all__ = [
-    "connect", "install", "enabled", "err", "cursors", "escape",
+    "connect", "install", "enabled", "err", "cursors", "escape", "SSCursor",
     "MySQLError", "DatabaseError", "IntegrityError", "OperationalError",
     "ProgrammingError", "InterfaceError", "NotSupportedError", "DataError",
     "InternalError",
@@ -293,6 +293,60 @@ class Cursor:
     def __exit__(self, *exc):
         self.close()
         return False
+
+
+class SSCursor(Cursor):
+    """流式游标（对应 pymysql.cursors.SSCursor）。
+
+    代码里用它来避免把大表整表读进内存（``stock_daily`` 1800 万行）。
+    SQLite 的 cursor 本身是惰性迭代器，所以这里 execute 后**不** fetchall，
+    直接把 fetchone/fetchmany/迭代代理到 sqlite cursor；内存行为与 pymysql 的
+    服务端游标一致，且不需要额外连接。
+
+    注意：流式期间不能在同一连接上再发查询（sqlite 单游标语义），调用方
+    （现有代码）本来就是「一次扫描、边读边处理」，符合这个约束。
+    """
+
+    def execute(self, sql: str, args=None) -> int:
+        args = _norm_args(args)
+        for piece in self._conn.plan(sql, args):
+            use = args if (args is not None and ("?" in piece or ":" in piece)) else ()
+            self._cur.execute(piece, use)
+            self.rowcount = self._cur.rowcount
+            self.lastrowid = self._cur.lastrowid or 0
+            self.description = self._cur.description
+        self._rows = None  # 关键：不缓存
+        return self.rowcount
+
+    def _row(self, raw):
+        if raw is None:
+            return None
+        cols = [d[0] for d in (self._cur.description or [])]
+        return {c: self._convert(v) for c, v in zip(cols, raw)}
+
+    def fetchone(self):
+        if self._rows is not None:
+            return self._rows[0] if self._rows else None
+        return self._row(self._cur.fetchone())
+
+    def fetchall(self):
+        if self._rows is not None:
+            return self._rows
+        cols = [d[0] for d in (self._cur.description or [])]
+        return [{c: self._convert(v) for c, v in zip(cols, r)} for r in self._cur.fetchall()]
+
+    def fetchmany(self, size=None):
+        if self._rows is not None:
+            return self._rows[: (size or self.arraysize)]
+        cols = [d[0] for d in (self._cur.description or [])]
+        rows = self._cur.fetchmany(size or self.arraysize)
+        return [{c: self._convert(v) for c, v in zip(cols, r)} for r in rows]
+
+    def __iter__(self):
+        if self._rows is not None:
+            return iter(self._rows)
+        cols = [d[0] for d in (self._cur.description or [])]
+        return ({c: self._convert(v) for c, v in zip(cols, r)} for r in self._cur)
 
 
 class Connection:
@@ -712,7 +766,7 @@ class _DictCursor:
     pass
 
 
-cursors = types.SimpleNamespace(DictCursor=_DictCursor, Cursor=Cursor)
+cursors = types.SimpleNamespace(DictCursor=_DictCursor, Cursor=Cursor, SSCursor=SSCursor)
 
 
 def install(force: bool = False) -> bool:
