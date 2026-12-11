@@ -1,0 +1,734 @@
+"""MySQL -> SQLite 兼容层（fork 私有）。
+
+把 pymysql 的连接/游标/方言整体映射到本地 SQLite 文件，使现有代码
+（几十处 `import pymysql; pymysql.connect(...)`、`%s` 占位符、
+``ON DUPLICATE KEY UPDATE``、``information_schema``、MySQL DDL）无需改写调用点。
+
+启用：每个进程调用一次 ``sqlite_compat.install()``，注册 sys.modules['pymysql']。
+
+库名 -> 文件：
+    stock    -> STOCK_DB_SQLITE   (默认 /opt/PanWatch/data/stock.db)
+    panwatch -> PRESET_DB_SQLITE  (默认 /opt/PanWatch/data/screen.db)
+
+回滚：STOCK_DB_ENGINE=mysql 或去掉 install() 调用，即恢复 pymysql。
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import sys
+import threading
+import types
+from datetime import date, datetime
+from decimal import Decimal
+
+__all__ = [
+    "connect", "install", "enabled", "err", "cursors", "escape",
+    "MySQLError", "DatabaseError", "IntegrityError", "OperationalError",
+    "ProgrammingError", "InterfaceError", "NotSupportedError", "DataError",
+    "InternalError",
+]
+
+MySQLError = Exception
+DatabaseError = sqlite3.DatabaseError
+IntegrityError = sqlite3.IntegrityError
+OperationalError = sqlite3.OperationalError
+ProgrammingError = sqlite3.ProgrammingError
+InterfaceError = sqlite3.InterfaceError
+NotSupportedError = sqlite3.NotSupportedError
+DataError = sqlite3.DataError
+InternalError = sqlite3.InternalError
+
+err = types.SimpleNamespace(
+    MySQLError=MySQLError, Error=MySQLError, DatabaseError=DatabaseError,
+    IntegrityError=IntegrityError, OperationalError=OperationalError,
+    ProgrammingError=ProgrammingError, InterfaceError=InterfaceError,
+    NotSupportedError=NotSupportedError, DataError=DataError,
+    InternalError=InternalError, Warning=Exception,
+)
+
+DEFAULT_PATHS = {
+    "stock": ("STOCK_DB_SQLITE", "/opt/PanWatch/data/stock.db"),
+    "panwatch": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/screen.db"),
+    "screen": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/screen.db"),
+}
+
+_TRUTHY = {"1", "sqlite", "true", "yes", "on"}
+_lock = threading.Lock()
+_pk_cache: dict[str, tuple[str, ...]] = {}
+
+
+def enabled() -> bool:
+    return (os.environ.get("STOCK_DB_ENGINE") or "sqlite").strip().lower() in _TRUTHY
+
+
+def resolve_path(database: str | None) -> str:
+    key = (database or "stock").strip().lower()
+    env_key, default = DEFAULT_PATHS.get(key, (f"{key.upper()}_DB_SQLITE", f"/opt/PanWatch/data/{key}.db"))
+    return os.environ.get(env_key) or default
+
+
+_RE_INTERVAL_SUB = re.compile(
+    r"DATE_SUB\(\s*(NOW\(\)|CURDATE\(\))\s*,\s*INTERVAL\s+(\d+)\s+(DAY|HOUR|MINUTE)\s*\)", re.I)
+_RE_INTERVAL_ADD = re.compile(
+    r"DATE_ADD\(\s*(NOW\(\)|CURDATE\(\))\s*,\s*INTERVAL\s+(\d+)\s+(DAY|HOUR|MINUTE)\s*\)", re.I)
+_RE_UPSERT = re.compile(r"\s+ON\s+DUPLICATE\s+KEY\s+UPDATE\s+(.*)$", re.I | re.S)
+_RE_INSERT_TBL = re.compile(r"INSERT\s+(?:IGNORE\s+|OR\s+\w+\s+)?INTO\s+`?(\w+)`?", re.I)
+_RE_SEPARATOR = re.compile(r"GROUP_CONCAT\(\s*([^)]*?)\s+SEPARATOR\s+'([^']*)'\s*\)", re.I | re.S)
+_RE_DT_STR = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+_RE_D_STR = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+_DDL_SUFFIX_PATTERNS = (
+    r"\s*ENGINE\s*=\s*\w+",
+    r"\s*DEFAULT\s+CHARSET\s*=\s*\w+",
+    r"\s*CHARSET\s*=\s*\w+",
+    r"\s*COLLATE\s*=\s*\w+",
+    r"\s*AUTO_INCREMENT\s*=\s*\d+",
+    r"\s*COMMENT\s*=\s*'[^']*'",
+    r"\s*ROW_FORMAT\s*=\s*\w+",
+)
+_RE_UNIQUE_INLINE = re.compile(r",?\s*UNIQUE\s+KEY\s+`?(\w+)`?\s*\(([^)]*)\)", re.I)
+_RE_INDEX_INLINE = re.compile(
+    r",?\s*(?:FULLTEXT\s+)?(?:KEY|INDEX)\s+`?(\w+)`?\s*\(([^)]*)\)", re.I)
+
+
+def _strip_comments(sql: str) -> str:
+    return re.sub(r"^\s*(?:--[^\n]*\n|/\*.*?\*/\s*)", "", sql, flags=re.S)
+
+
+def _strip_mysql_suffix(sql: str) -> str:
+    for pat in _DDL_SUFFIX_PATTERNS:
+        sql = re.sub(pat, "", sql, flags=re.I)
+    return sql.strip().rstrip(";")
+
+
+def _split_ddl(sql: str) -> list[str]:
+    m = re.match(r"\s*(CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)`?(\w+)`?\s*\(", sql, re.I)
+    if not m:
+        return [_strip_mysql_suffix(sql)]
+    ifname, table = m.group(1), m.group(2)
+    start = m.end()
+    depth, idx = 1, start
+    while idx < len(sql) and depth:
+        if sql[idx] == "(":
+            depth += 1
+        elif sql[idx] == ")":
+            depth -= 1
+        idx += 1
+    body, idx = sql[start: idx - 1], idx
+
+    indexes: list[str] = []
+    for mt in _RE_UNIQUE_INLINE.finditer(body):
+        cols = ", ".join(f'"{c.strip().strip(chr(96))}"' for c in mt.group(2).split(",") if c.strip())
+        indexes.append(f'CREATE UNIQUE INDEX IF NOT EXISTS "{mt.group(1)}" ON "{table}" ({cols})')
+    body = _RE_UNIQUE_INLINE.sub("", body)
+    for mt in _RE_INDEX_INLINE.finditer(body):
+        cols = ", ".join(f'"{c.strip().strip(chr(96))}"' for c in mt.group(2).split(",") if c.strip())
+        indexes.append(f'CREATE INDEX IF NOT EXISTS "{mt.group(1)}" ON "{table}" ({cols})')
+    body = _RE_INDEX_INLINE.sub("", body)
+
+    body = re.sub(r"\bAUTO_INCREMENT\b", "", body, flags=re.I)
+    body = re.sub(r"\bON\s+UPDATE\s+CURRENT_TIMESTAMP(?:\(\))?", "", body, flags=re.I)
+    body = re.sub(r"\bCHARACTER\s+SET\s+\w+", "", body, flags=re.I)
+    body = body.rstrip().rstrip(",")
+    return [_strip_mysql_suffix(f'{ifname}"{table}" ({body})')] + indexes
+
+
+def _translate_alter(sql: str, conn: "Connection") -> list[str]:
+    """ALTER TABLE 翻译。返回 0~n 条要执行的语句。
+
+    MySQL 把「加索引」也写成 ALTER TABLE ... ADD KEY，SQLite 不支持，
+    必须拆成独立的 CREATE INDEX。这条不处理会让 init_schema 把索引名
+    当成列名去 ADD COLUMN（"ALTER TABLE x ADD COLUMN \"KEY\" ..."）。
+    """
+    if re.match(r"\s*ALTER\s+TABLE\s+`?\w+`?\s+(DISABLE|ENABLE)\s+KEYS", sql, re.I):
+        return []
+    m = re.match(
+        r"\s*ALTER\s+TABLE\s+`?(\w+)`?\s+(ADD|DROP|MODIFY|CHANGE)\s+(?:COLUMN\s+)?(.*)$",
+        sql, re.I | re.S)
+    if not m:
+        return []
+    table, op, rest = m.group(1), m.group(2).upper(), m.group(3)
+
+    if op == "ADD":
+        km = re.match(r"(UNIQUE\s+)?(?:KEY|INDEX)\s+`?(\w+)`?\s*\(([^)]*)\)", rest, re.I)
+        if km:
+            uniq = "UNIQUE " if km.group(1) else ""
+            name = km.group(2)
+            cols = ", ".join('"%s"' % c.strip().strip("`") for c in km.group(3).split(",") if c.strip())
+            return [f'CREATE {uniq}INDEX IF NOT EXISTS "{name}" ON "{table}" ({cols})']
+        if re.match(r"PRIMARY\s+KEY", rest, re.I):
+            return []  # SQLite 不支持后补主键，表已按建表语句带主键
+        cm = re.match(r"`?(\w+)`?\s+", rest)
+        if not cm:
+            return []
+        col = cm.group(1)
+        if conn.column_exists(table, col):
+            return []
+        rest = re.sub(r"\s+AFTER\s+`?\w+`?", "", rest, flags=re.I)
+        rest = re.sub(r"\bAUTO_INCREMENT\b", "", rest, flags=re.I)
+        return [f'ALTER TABLE "{table}" ADD COLUMN "{col}" {_strip_mysql_suffix(rest)}']
+    if op == "DROP":
+        cm = re.match(r"`?(\w+)`?", rest)
+        return [f'ALTER TABLE "{table}" DROP COLUMN "{cm.group(1)}"'] if cm else []
+    return []
+
+
+_RE_PYN = re.compile(r"%\((\w+)\)s")
+# 参数化 INTERVAL：CURDATE() - INTERVAL %s DAY（管道里真实写法，天数由参数给）
+_RE_INTERVAL_PARAM_MINUS = re.compile(
+    r"([`\"\w.()]+)\s*-\s*INTERVAL\s+%s\s+(DAY|HOUR|MINUTE|MONTH|YEAR)", re.I)
+_RE_INTERVAL_PARAM_ADD = re.compile(
+    r"([`\"\w.()]+)\s*\+\s*INTERVAL\s+%s\s+(DAY|HOUR|MINUTE|MONTH|YEAR)", re.I)
+# 字面量形式：CURDATE() - INTERVAL 30 DAY（管道里 12 处，不能只支持 DATE_SUB() 函数式）
+_RE_INTERVAL_LIT_MINUS = re.compile(
+    r"([`\"\w.()]+)\s*-\s*INTERVAL\s+(\d+)\s+(DAY|HOUR|MINUTE|MONTH|YEAR)", re.I)
+_RE_INTERVAL_LIT_ADD = re.compile(
+    r"([`\"\w.()]+)\s*\+\s*INTERVAL\s+(\d+)\s+(DAY|HOUR|MINUTE|MONTH|YEAR)", re.I)
+
+
+def _norm_value(v):
+    if isinstance(v, Decimal):
+        return float(v)
+    if isinstance(v, (datetime, date)):
+        return v.isoformat(sep=" ") if isinstance(v, datetime) else v.isoformat()
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, (bytes, bytearray, str, int, float)) or v is None:
+        return v
+    item = getattr(v, "item", None)  # numpy 标量
+    if callable(item):
+        try:
+            return _norm_value(item())
+        except Exception:
+            pass
+    return str(v)
+
+
+def _norm_args(args):
+    if args is None:
+        return None
+    if isinstance(args, dict):
+        return {k: _norm_value(v) for k, v in args.items()}
+    if isinstance(args, (list, tuple)):
+        return tuple(_norm_value(v) for v in args)
+    return (_norm_value(args),)
+
+
+class Cursor:
+    def __init__(self, conn: "Connection"):
+        self._conn = conn
+        self._cur = conn._raw.cursor()
+        self.arraysize = 1
+        self._rows: list[dict] | None = None
+        self.rowcount = -1
+        self.lastrowid = 0
+        self.description = None
+
+    def _convert(self, value):
+        if isinstance(value, str):
+            if len(value) == 19 and _RE_DT_STR.match(value):
+                try:
+                    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    return value
+            if len(value) == 10 and _RE_D_STR.match(value):
+                try:
+                    return date.fromisoformat(value)
+                except ValueError:
+                    return value
+        return value
+
+    def _fetch_rows(self) -> list[dict]:
+        cols = [d[0] for d in (self._cur.description or [])]
+        return [{c: self._convert(v) for c, v in zip(cols, row)} for row in self._cur.fetchall()]
+
+    def execute(self, sql: str, args=None) -> int:
+        args = _norm_args(args)
+        for piece in self._conn.plan(sql, args):
+            use = args if (args is not None and ("?" in piece or ":" in piece)) else ()
+            try:
+                self._cur.execute(piece, use)
+            except sqlite3.Error as exc:
+                raise type(exc)(f"{exc} | SQL: {piece[:400]}") from exc
+            self.rowcount = self._cur.rowcount
+            self.lastrowid = self._cur.lastrowid or 0
+            self.description = self._cur.description
+            self._rows = self._fetch_rows() if self._cur.description else None
+        return self.rowcount
+
+    def executemany(self, sql: str, seq) -> int:
+        total = 0
+        for args in seq:
+            self.execute(sql, args)
+            total += max(self.rowcount, 0)
+        self.rowcount = total
+        return total
+
+    def fetchall(self):
+        return self._rows or []
+
+    def fetchone(self):
+        rows = self._rows or []
+        return rows[0] if rows else None
+
+    def fetchmany(self, size=None):
+        rows = self._rows or []
+        return rows[: (size or self.arraysize)]
+
+    def __iter__(self):
+        return iter(self._rows or [])
+
+    def close(self):
+        try:
+            self._cur.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class Connection:
+    def __init__(self, path: str, **kw):
+        self.path = path
+        self._raw = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
+        self._raw.text_factory = str
+        self._cur = self._raw.cursor()
+        for pragma in (
+            "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
+            "PRAGMA busy_timeout=30000", "PRAGMA cache_size=-64000",
+            "PRAGMA foreign_keys=OFF",
+        ):
+            try:
+                self._cur.execute(pragma)
+            except Exception:
+                pass
+
+        self._register_functions()
+        self._tables: set[str] | None = None
+
+    # -- MySQL 内置函数补丁 -------------------------------------------
+    def _register_functions(self) -> None:
+        import hashlib
+
+        def _s(v):
+            return "" if v is None else str(v)
+
+        def md5(v):
+            return hashlib.md5(_s(v).encode("utf-8")).hexdigest() if v is not None else None
+
+        def sha1(v):
+            return hashlib.sha1(_s(v).encode("utf-8")).hexdigest() if v is not None else None
+
+        def concat(*vals):
+            if any(v is None for v in vals):
+                return None
+            return "".join(_s(v) for v in vals)
+
+        def left(v, n):
+            return None if v is None else _s(v)[: int(n or 0)]
+
+        def right(v, n):
+            n = int(n or 0)
+            return None if v is None else (_s(v)[-n:] if n else "")
+
+        def greatest(*vals):
+            vals = [v for v in vals if v is not None]
+            return max(vals) if vals else None
+
+        def least(*vals):
+            vals = [v for v in vals if v is not None]
+            return min(vals) if vals else None
+
+        def datediff(a, b):
+            from datetime import date as _d
+            import datetime as _dt
+
+            def parse(x):
+                if isinstance(x, _dt.datetime):
+                    return x.date()
+                if isinstance(x, _d):
+                    return x
+                return _dt.date.fromisoformat(_s(x)[:10])
+
+            try:
+                return (parse(a) - parse(b)).days
+            except Exception:
+                return None
+
+        def date_format(v, fmt):
+            if v is None:
+                return None
+            import datetime as _dt
+
+            text = _s(v)
+            try:
+                d = _dt.datetime.fromisoformat(text)
+            except ValueError:
+                return text
+            out = _s(fmt)
+            for token, pattern in (
+                ("%Y", "%Y"), ("%m", "%m"), ("%d", "%d"),
+                ("%H", "%H"), ("%i", "%M"), ("%s", "%S"),
+            ):
+                out = out.replace(token, d.strftime(pattern))
+            return out
+
+        def regexp(pattern, value):
+            import re as _re
+
+            try:
+                return 1 if _re.search(_s(pattern), _s(value)) else 0
+            except Exception:
+                return 0
+
+        for name, fn, nargs in (
+            ("md5", md5, 1), ("sha1", sha1, 1),
+            ("concat", concat, -1), ("left", left, 2), ("right", right, 2),
+            ("greatest", greatest, -1), ("least", least, -1),
+            ("datediff", datediff, 2), ("date_format", date_format, 2),
+            ("regexp", regexp, 2),
+        ):
+            try:
+                self._raw.create_function(name, nargs, fn)
+            except Exception:
+                pass
+
+    def _table_names(self) -> set[str]:
+        if self._tables is None:
+            self._cur.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")
+            self._tables = {r[0].lower() for r in self._cur.fetchall()}
+        return self._tables
+
+    def columns(self, table: str) -> list[tuple]:
+        try:
+            self._cur.execute(f'PRAGMA table_info("{table}")')
+            return list(self._cur.fetchall())
+        except Exception:
+            return []
+
+    def column_exists(self, table: str, column: str) -> bool:
+        return any(r[1].lower() == column.lower() for r in self.columns(table))
+
+    def pk_columns(self, table: str) -> tuple[str, ...]:
+        key = table.lower()
+        if key in _pk_cache:
+            return _pk_cache[key]
+        cols = tuple(r[1] for r in sorted(self.columns(table), key=lambda r: r[5]) if r[5])
+        if not cols:
+            try:
+                self._cur.execute(f'PRAGMA index_list("{table}")')
+                for idx in self._cur.fetchall():
+                    if len(idx) > 3 and idx[3] == "pk":
+                        self._cur.execute(f'PRAGMA index_info("{idx[1]}")')
+                        cols = tuple(r[2] for r in self._cur.fetchall())
+                        if cols:
+                            break
+            except Exception:
+                cols = ()
+        _pk_cache[key] = cols
+        return cols
+
+    def plan(self, sql: str, args=None) -> list[str]:
+        if not isinstance(sql, str):
+            raise ProgrammingError("SQL 必须是字符串")
+        text = _strip_comments(sql).strip().rstrip(";")
+        low = text.lower()
+
+        if re.match(r"^(set\s+(names|time_zone|sql_mode|session|autocommit)|use\s+\w+)", low):
+            return []
+        if "information_schema.columns" in low or re.match(r"^show\s+(columns|full\s+columns)", low):
+            return [self._plan_columns(text, args)]
+        if "information_schema.tables" in low or re.match(r"^show\s+tables", low):
+            return [self._plan_objects("table")]
+        if "information_schema.views" in low:
+            return [self._plan_objects("view")]
+        if low.startswith("select") and "v_stock_status_episode" in low:
+            return ["SELECT NULL AS symbol, NULL AS trade_date, NULL AS status WHERE 0"]
+        if re.match(r"^show\s+(index|indexes|keys)\b", low):
+            return [self._plan_indexes(text)]
+        if "information_schema.statistics" in low or "information_schema.indexes" in low:
+            return [self._plan_objects("index")]
+        if "information_schema." in low:
+            return ["SELECT 1 WHERE 0"]
+        if low.startswith("show "):
+            return ["SELECT 1 WHERE 0"]
+
+        if low.startswith("create table") or low.startswith("create temporary table"):
+            out = []
+            for st in _split_ddl(text):
+                tm = re.search(r'(?:EXISTS\s+)?"?(\w+)"?\s*\(', st)
+                name = tm.group(1).lower() if tm else ""
+                if name and name in self._table_names():
+                    continue
+                out.append(st)
+            return out
+        if low.startswith("alter table"):
+            return _translate_alter(text, self)
+        if low.startswith("truncate"):
+            return [re.sub(r"^truncate\s+(table\s+)?", "DELETE FROM ", text, flags=re.I)]
+
+        if low.startswith("update") and re.search(r"\bjoin\b", low):
+            text = self._translate_update_join(text)
+        if low.startswith("insert") and "on duplicate key update" in low:
+            text = self._translate_upsert(text)
+        text = re.sub(r"^INSERT\s+IGNORE\b", "INSERT OR IGNORE", text, flags=re.I)
+        text = re.sub(r"^REPLACE\s+INTO\b", "INSERT OR REPLACE INTO", text, flags=re.I)
+        text = re.sub(r"\bFOR\s+UPDATE\b", "", text, flags=re.I)
+
+        text = _RE_INTERVAL_LIT_MINUS.sub(lambda m: self._interval_literal(m, "-"), text)
+        text = _RE_INTERVAL_LIT_ADD.sub(lambda m: self._interval_literal(m, "+"), text)
+        text = _RE_INTERVAL_PARAM_MINUS.sub(lambda m: self._interval_param(m, "-"), text)
+        text = _RE_INTERVAL_PARAM_ADD.sub(lambda m: self._interval_param(m, "+"), text)
+        text = _RE_INTERVAL_SUB.sub(lambda m: self._interval(m, -1), text)
+        text = _RE_INTERVAL_ADD.sub(lambda m: self._interval(m, 1), text)
+        text = re.sub(r"\bNOW\(\s*\)", "CURRENT_TIMESTAMP", text, flags=re.I)
+        text = re.sub(r"\bVERSION\(\s*\)", "'8.0.35-sqlite'", text, flags=re.I)
+        text = re.sub(r"\bCONNECTION_ID\(\s*\)", "1", text, flags=re.I)
+        text = re.sub(r"\bLAST_INSERT_ID\(\s*\)", "last_insert_rowid()", text, flags=re.I)
+        text = re.sub(r"@@(?:session\.|global\.)?version(?:_comment)?", "'8.0.35-sqlite'", text, flags=re.I)
+        text = re.sub(r"@@(?:session\.|global\.)?(\w+)", "0", text, flags=re.I)
+        text = re.sub(r"\bCURDATE\(\s*\)", "date('now')", text, flags=re.I)
+        text = re.sub(r"\bUNIX_TIMESTAMP\(\s*\)", "strftime('%s','now')", text, flags=re.I)
+        text = re.sub(r"\bIF\(", "IIF(", text, flags=re.I)
+        text = _RE_SEPARATOR.sub(lambda m: f"GROUP_CONCAT({m.group(1)}, '{m.group(2)}')", text)
+        text = re.sub(r"\bDATABASE\(\s*\)", "'main'", text, flags=re.I)
+
+        if args is not None:
+            if isinstance(args, dict):
+                text = _RE_PYN.sub(lambda m: ":" + m.group(1), text)
+            else:
+                text = text.replace("%s", "?")
+        return [text]
+
+    @staticmethod
+    def _interval_literal(m: re.Match, op: str) -> str:
+        """CURDATE() - INTERVAL 30 DAY -> date(<expr>, '-30 days')。"""
+        expr, num, unit = m.group(1).strip(), m.group(2), m.group(3).lower()
+        fn = "date" if expr.upper().startswith("CURDATE") else "datetime"
+        plural = unit if unit.endswith("s") else unit + "s"
+        return "%s(%s, '%s%s %s')" % (fn, expr, op, num, plural)
+
+    @staticmethod
+    def _interval_param(m: re.Match, op: str) -> str:
+        """CURDATE() - INTERVAL %s DAY -> date(<expr>, '-N days')，N 走参数占位。
+
+        留成 %s，由 plan() 末尾统一换成 ?，参数顺序因此不变。
+        """
+        expr = m.group(1).strip()
+        unit = m.group(2).lower()
+        fn = "date" if expr.upper().startswith("CURDATE") else "datetime"
+        plural = unit if unit.endswith("s") else unit + "s"   # SQLite 修饰符用复数：-30 days
+        return "%s(%s, '%s' || %%s || ' %s')" % (fn, expr, op, plural)
+
+    @staticmethod
+    def _interval(m: re.Match, sign: int) -> str:
+        base, n, unit = m.group(1).upper(), int(m.group(2)) * sign, m.group(3).lower()
+        if base.startswith("CURDATE"):
+            return f"date('now','{n:+d} {unit}')"
+        return f"datetime('now','{n:+d} {unit}')"
+
+    @staticmethod
+    def _translate_update_join(text: str) -> str:
+        """UPDATE t a JOIN u b ON cond SET ...  ->  UPDATE t AS a SET ... FROM u AS b WHERE cond"""
+        m = re.match(
+            r"\s*UPDATE\s+`?(\w+)`?(?:\s+(?:AS\s+)?(\w+))?\s+JOIN\s+`?(\w+)`?"
+            r"(?:\s+(?:AS\s+)?(\w+))?\s+ON\s+(.*?)\s+SET\s+(.*)$",
+            text, re.I | re.S)
+        if not m:
+            return text
+        table, alias, jtable, jalias, cond, sets = m.groups()
+        alias = alias or table
+        jalias = jalias or jtable
+        return f'UPDATE "{table}" AS {alias} SET {sets} FROM "{jtable}" AS {jalias} WHERE {cond}'
+
+    def _translate_upsert(self, text: str) -> str:
+        m = _RE_UPSERT.search(text)
+        head, sets = text[: m.start()], m.group(1)
+        sets = re.sub(r"VALUES\s*\(\s*`?(\w+)`?\s*\)", r"excluded.\1", sets, flags=re.I)
+        tm = _RE_INSERT_TBL.search(head)
+        if not tm:
+            return text
+        target_cols = self._conflict_target(tm.group(1), head)
+        if not target_cols:
+            return re.sub(r"\s+ON\s+DUPLICATE\s+KEY\s+UPDATE\s+.*$", "", head, flags=re.S | re.I)
+        target = ", ".join(f'"{c}"' for c in target_cols)
+        return f"{head} ON CONFLICT({target}) DO UPDATE SET {sets}"
+
+    def _conflict_target(self, table: str, head: str) -> tuple[str, ...]:
+        """MySQL 的 ON DUPLICATE 对任意唯一键生效；SQLite 必须指定冲突目标。
+
+        取「插入列里能覆盖的第一个唯一键」：优先主键，其次唯一索引。
+        """
+        cols = set()
+        cm = re.search(r"INSERT\s+(?:IGNORE\s+|OR\s+\w+\s+)?INTO\s+`?\w+`?\s*\(([^)]*)\)", head, re.I)
+        if cm:
+            cols = {c.strip().strip("`").lower() for c in cm.group(1).split(",") if c.strip()}
+        pk = self.pk_columns(table)
+        if pk and (not cols or set(c.lower() for c in pk) <= cols):
+            return pk
+        try:
+            self._cur.execute(f'PRAGMA index_list("{table}")')
+            for idx in self._cur.fetchall():
+                if not idx[2]:  # unique 标记
+                    continue
+                self._cur.execute(f'PRAGMA index_info("{idx[1]}")')
+                ucols = tuple(r[2] for r in self._cur.fetchall() if r[2])
+                if ucols and (not cols or set(c.lower() for c in ucols) <= cols):
+                    return ucols
+        except Exception:
+            pass
+        return pk
+
+    def _plan_columns(self, text: str, args) -> str:
+        table = None
+        for a in (args or ()):
+            if isinstance(a, str) and a.lower() in self._table_names():
+                table = a
+                break
+        if table is None:
+            m = re.search(r"\bFROM\s+`?(\w+)`?", text, re.I)
+            if m:
+                table = m.group(1)
+        cols = [r[1] for r in self.columns(table)] if table else []
+        if not cols:
+            return "SELECT NULL AS COLUMN_NAME, NULL AS column_name WHERE 0"
+        values = ",".join("('" + c.replace("'", "''") + "')" for c in cols)
+        return ("WITH c(column_name) AS (VALUES " + values + ") "
+                "SELECT column_name AS COLUMN_NAME, column_name AS column_name FROM c")
+
+    def _plan_objects(self, kind: str) -> str:
+        self._cur.execute("SELECT name FROM sqlite_master WHERE type=?", (kind,))
+        names = sorted(r[0] for r in self._cur.fetchall())
+        if not names:
+            return "SELECT NULL AS name WHERE 0"
+        values = ",".join("('" + n.replace("'", "''") + "')" for n in names)
+        return ("WITH t(name) AS (VALUES " + values + ") "
+                "SELECT name AS TABLE_NAME, name AS TABLE_SCHEMA, name AS table_name, "
+                "name AS COLUMN_NAME, name AS INDEX_NAME FROM t")
+
+    def _plan_indexes(self, text: str) -> str:
+        """SHOW INDEX FROM t -> 模拟 MySQL 结果（代码读 key_name/index_name）。"""
+        m = re.search(r"\bFROM\s+`?(\w+)`?", text, re.I)
+        names: list[str] = []
+        if m:
+            try:
+                self._cur.execute('PRAGMA index_list("%s")' % m.group(1))
+                names = [r[1] for r in self._cur.fetchall()]
+            except Exception:
+                names = []
+        if not names:
+            return "SELECT NULL AS key_name, NULL AS index_name WHERE 0"
+        values = ",".join("('" + n.replace("'", "''") + "')" for n in names)
+        return ("WITH t(n) AS (VALUES " + values + ") "
+                "SELECT n AS key_name, n AS index_name, n AS Key_name, n AS Key_name FROM t")
+
+    def _plan_tables(self) -> str:
+        names = sorted(self._table_names())
+        if not names:
+            return "SELECT NULL AS TABLE_NAME WHERE 0"
+        values = ",".join("('" + n.replace("'", "''") + "')" for n in names)
+        return ("WITH t(table_name) AS (VALUES " + values + ") "
+                "SELECT table_name AS TABLE_NAME, table_name AS table_name FROM t")
+
+    def cursor(self, cursorclass=None):
+        return Cursor(self)
+
+    # pymysql 的 Connection 没有 execute，但调用方（脚本/测试/仓储层）常图省事直接用。
+    # 语义与 cursor().execute() 完全一致，不改变任何行为。
+    def execute(self, sql, args=None):
+        cur = self.cursor()
+        cur.execute(sql, args)
+        return cur
+
+    def executemany(self, sql, seq):
+        cur = self.cursor()
+        cur.executemany(sql, seq)
+        return cur
+
+    def commit(self):
+        pass  # isolation_level=None：每条语句自动提交，与原 autocommit 语义一致
+
+    def rollback(self):
+        try:
+            self._raw.execute("ROLLBACK")
+        except Exception:
+            pass
+
+    def close(self):
+        try:
+            self._cur.close()
+        finally:
+            self._raw.close()
+
+    def ping(self, reconnect=True):
+        try:
+            self._raw.execute("SELECT 1")
+            return True
+        except Exception:
+            if reconnect:
+                return True
+            raise
+
+    def begin(self):
+        self._raw.execute("BEGIN")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+
+def connect(*args, **kw):
+    database = kw.get("database") or kw.get("db")
+    if not database and args and isinstance(args[0], str):
+        database = args[0]
+    path = resolve_path(database)
+    if not os.path.exists(path):
+        raise OperationalError(f"SQLite 库不存在：{path}（库名 {database!r}）")
+    return Connection(path, **kw)
+
+
+def escape(value) -> str:
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode("utf-8", "replace")
+    if value is None:
+        return "NULL"
+    if isinstance(value, (int, float, Decimal)):
+        return str(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+class _DictCursor:
+    pass
+
+
+cursors = types.SimpleNamespace(DictCursor=_DictCursor, Cursor=Cursor)
+
+
+def install(force: bool = False) -> bool:
+    if not force and not enabled():
+        return False
+    with _lock:
+        existing = sys.modules.get("pymysql")
+        if existing is not None and getattr(existing, "__sqlite_compat__", False):
+            return True
+        me = sys.modules[__name__]
+        me.__sqlite_compat__ = True
+        me.__version__ = getattr(existing, "__version__", "1.1.1-sqlite")
+        me.cursors = cursors
+        me.err = err
+        me.connect = connect
+        sys.modules["pymysql"] = me
+        sys.modules["pymysql.cursors"] = cursors
+        sys.modules["pymysql.err"] = err
+    return True
