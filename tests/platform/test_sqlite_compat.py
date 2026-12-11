@@ -229,7 +229,10 @@ def _files() -> list[pathlib.Path]:
     files = []
     for r in (REPO / "src", REPO / "scripts"):
         if r.exists():
-            files.extend(p for p in r.rglob("*.py") if "__pycache__" not in str(p))
+            files.extend(p for p in r.rglob("*.py")
+                         if "__pycache__" not in str(p)
+                         # 翻译器自身的 docstring 里有方言示例，不是 SQL 使用方
+                         and p.name != "sqlite_compat.py")
     return files
 
 
@@ -266,8 +269,87 @@ def test_every_real_sql_translates(conn):
                 bad.append(f"{f.name}: {type(e).__name__}: {e}")
                 continue
             for piece in pieces:
+                up = piece.upper()
                 for b in banned:
-                    if b in piece.upper():
+                    if b in up:
                         bad.append(f"{f.name}: 残留 {b} | {piece[:110]}")
+                # UPDATE 连表必须被翻成 UPDATE ... FROM；漏翻会在 SQLite 里
+                # 报 near "<alias>": syntax error，而调用方常常只记一条 warning。
+                if up.lstrip().startswith("UPDATE") and re.search(r"\bJOIN\b", up):
+                    bad.append(f"{f.name}: UPDATE 连表未翻译 | {piece[:110]}")
     assert checked > 0
     assert not bad, "以下 SQL 有方言残留/翻译失败：\n" + "\n".join(bad[:8])
+
+
+# ------------------------------------------------------------ UPDATE ... JOIN
+def test_update_join_plain_table(conn):
+    """MySQL 的 UPDATE 连表 -> UPDATE ... FROM，且 SET 里必须剥掉别名前缀。
+
+    SQLite 的 SET 子句不接受 `d.col`，漏剥会让整条语句语法错。管道里
+    ma.compute_for_date 就长这样，失败后 close_adj 会全变 NULL。
+    """
+    conn._raw.execute("CREATE TABLE _tmp_ma (symbol TEXT, trade_date TEXT, ma5 REAL, close_adj REAL)")
+    conn._raw.execute("INSERT INTO _tmp_ma VALUES ('sh600519','2026-12-11', 1500.0, 1903.4028)")
+    conn._raw.execute("INSERT INTO t (k,v) VALUES ('sh600519', 0)")
+    conn._raw.execute("ALTER TABLE t ADD COLUMN ma5 REAL")
+    conn._raw.execute("ALTER TABLE t ADD COLUMN close_adj REAL")
+    conn._raw.commit()
+
+    sql = ("UPDATE t d JOIN _tmp_ma x ON x.symbol=d.k "
+           "SET d.`ma5`=x.`ma5`, d.`close_adj`=x.`close_adj`")
+    for piece in conn.plan(sql):
+        assert "SET d." not in piece, piece
+        conn._raw.execute(piece)
+    row = conn.execute("SELECT ma5, close_adj FROM t WHERE k='sh600519'").fetchone()
+    assert row["ma5"] == 1500.0 and row["close_adj"] == 1903.4028
+
+
+def test_update_join_derived_table_with_where(conn):
+    """JOIN 派生表 + SET 后带 WHERE（真实写法，漏翻会报 near "si": syntax error）。"""
+    conn._raw.execute("INSERT INTO t (k,v) VALUES ('a', 1), ('b', 2)")
+    conn._raw.execute("CREATE TABLE info (symbol TEXT, list_date TEXT, enable INTEGER)")
+    conn._raw.execute("INSERT INTO info VALUES ('a', NULL, 1), ('b', NULL, 0)")
+    conn._raw.commit()
+
+    sql = """UPDATE info si
+               JOIN (SELECT k AS symbol, v AS d FROM t) x ON x.symbol = si.symbol
+                SET si.list_date = x.d
+              WHERE si.list_date IS NULL AND si.enable=1"""
+    for piece in conn.plan(sql):
+        conn._raw.execute(piece)
+    rows = dict(conn.execute("SELECT symbol, list_date FROM info").fetchall() and
+                [(r["symbol"], r["list_date"]) for r in conn.execute("SELECT symbol,list_date FROM info").fetchall()])
+    assert rows["a"] == "1"            # 被更新
+    assert rows["b"] is None           # enable=0，没被动
+
+
+def test_all_sql_files_translate(conn):
+    """sql/*.sql 里的 DDL 也必须能建出来。
+
+    这是之前的盲区：只扫了 .py 里的字符串，而管道真正的建表语句在
+    sql/schema.sql、sql/predict.sql 这些文件里（含 COMMENT / ENGINE /
+    AUTO_INCREMENT）。predict_daily 就是在这里挂的。
+    """
+    import os
+
+    roots = [REPO / "sql", pathlib.Path(os.environ.get("STOCK_PIPE_DIR") or "/opt/stock") / "sql"]
+    checked = 0
+    bad = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for f in sorted(root.glob("*.sql")):
+            text = f.read_text(encoding="utf-8", errors="ignore")
+            body = sc._strip_comments(text)
+            for stmt in sc._split_ddl(body):
+                st = stmt.strip()
+                if not st or not re.match(r"^(CREATE|ALTER)\b", st, re.I):
+                    continue
+                checked += 1
+                try:
+                    conn._raw.execute(st)
+                except Exception as e:  # noqa: BLE001
+                    bad.append(f"{f.name}: {type(e).__name__}: {e} | {st[:80]}")
+    if checked == 0:
+        pytest.skip("本机没有 sql/*.sql（管道仓库不在默认路径）")
+    assert not bad, "以下 sql 文件语句建不出来：\n" + "\n".join(bad[:8])

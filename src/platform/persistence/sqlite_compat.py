@@ -58,6 +58,8 @@ DEFAULT_PATHS = {
 _TRUTHY = {"1", "sqlite", "true", "yes", "on"}
 _lock = threading.Lock()
 _pk_cache: dict[str, tuple[str, ...]] = {}
+# 日期字符串 -> datetime/date。交易日状态/时间戳的取值集合很小，缓存命中率极高。
+_DT_CACHE: dict[str, object] = {}
 
 
 def enabled() -> bool:
@@ -95,7 +97,19 @@ _RE_INDEX_INLINE = re.compile(
 
 
 def _strip_comments(sql: str) -> str:
-    return re.sub(r"^\s*(?:--[^\n]*\n|/\*.*?\*/\s*)", "", sql, flags=re.S)
+    """剥掉**所有**前导注释行。
+
+    原来只剥一层，遇到 ``sql/predict.sql`` 那种连续的 ``-- ====`` 标题块时，
+    ``CREATE TABLE`` 就不是语句首词了 —— 于是既没被识别成 DDL（跳过已存在的表），
+    也没被翻译（AUTO_INCREMENT 原样发给 SQLite 直接语法错）。
+    """
+    text = sql
+    for _ in range(200):
+        m = re.match(r"\s*--[^\n]*(?:\n|$)", text) or re.match(r"\s*/\*.*?\*/", text, re.S)
+        if not m or m.end() == 0:
+            break
+        text = text[m.end():]
+    return text
 
 
 def _strip_mysql_suffix(sql: str) -> str:
@@ -120,6 +134,16 @@ def _split_ddl(sql: str) -> list[str]:
     body, idx = sql[start: idx - 1], idx
 
     indexes: list[str] = []
+    # 表级 PRIMARY KEY 必须**先**摘出来：_RE_INDEX_INLINE 会匹配到
+    # "PRIMARY KEY (...)" 里的 "KEY (...)"，把主键当普通索引删掉，
+    # 留下一个没有主键的表 —— 于是 upsert 没有冲突目标、插入不再幂等。
+    # 线上实测后果：trade_calendar 同一天插了 8 行、seq 全乱，
+    # 进而让「上一个交易日」算错，巡检误报 20 只除权事件缺失。
+    _pk = re.search(r",?\s*PRIMARY\s+KEY\s*\(([^)]*)\)", body, re.I)
+    _pk_cols: list[str] = []
+    if _pk:
+        _pk_cols = [c.strip().strip("`").strip('"') for c in _pk.group(1).split(",") if c.strip()]
+        body = body[: _pk.start()] + body[_pk.end():]
     for mt in _RE_UNIQUE_INLINE.finditer(body):
         cols = ", ".join(f'"{c.strip().strip(chr(96))}"' for c in mt.group(2).split(",") if c.strip())
         indexes.append(f'CREATE UNIQUE INDEX IF NOT EXISTS "{mt.group(1)}" ON "{table}" ({cols})')
@@ -129,10 +153,28 @@ def _split_ddl(sql: str) -> list[str]:
         indexes.append(f'CREATE INDEX IF NOT EXISTS "{mt.group(1)}" ON "{table}" ({cols})')
     body = _RE_INDEX_INLINE.sub("", body)
 
+    # AUTO_INCREMENT 必须在移除前先记下来：SQLite 只有
+    # "INTEGER PRIMARY KEY AUTOINCREMENT" 才能自增，普通 INT + 表级 PRIMARY KEY 不行。
+    auto_col = None
+    for mt in re.finditer(r"(?m)^\s*`?(\w+)`?\s+[^,\n]*?\bAUTO_INCREMENT\b", body, re.I):
+        auto_col = mt.group(1)
+        break
+    if auto_col:
+        body = re.sub(
+            r"(?m)^(\s*)`?" + re.escape(auto_col) + r"`?\s+[^,\n]*?\bAUTO_INCREMENT\b",
+            lambda m, _c=auto_col: '%s"%s" INTEGER PRIMARY KEY AUTOINCREMENT' % (m.group(1), _c),
+            body, flags=re.I)
+        # 表级 PRIMARY KEY (id) 已在上方提前摘走并在此处不再回填（否则会和
+        # 列上的 AUTOINCREMENT 重复）；这里只在 _pk_cols 里去掉该列，防止回填。
     body = re.sub(r"\bAUTO_INCREMENT\b", "", body, flags=re.I)
     body = re.sub(r"\bON\s+UPDATE\s+CURRENT_TIMESTAMP(?:\(\))?", "", body, flags=re.I)
+    # 列级 COMMENT 是 MySQL 扩展，SQLite 不认，必须剥掉
+    body = re.sub(r"\bCOMMENT\s+'(?:[^']|'')*'", "", body, flags=re.I)
     body = re.sub(r"\bCHARACTER\s+SET\s+\w+", "", body, flags=re.I)
     body = body.rstrip().rstrip(",")
+    if _pk_cols and not auto_col:
+        pk_cols_sql = ", ".join('"%s"' % c for c in _pk_cols)
+        body = f"{body},\n  PRIMARY KEY ({pk_cols_sql})"
     return [_strip_mysql_suffix(f'{ifname}"{table}" ({body})')] + indexes
 
 
@@ -228,18 +270,38 @@ class Cursor:
         self.description = None
 
     def _convert(self, value):
-        if isinstance(value, str):
-            if len(value) == 19 and _RE_DT_STR.match(value):
-                try:
-                    return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
-                except ValueError:
-                    return value
-            if len(value) == 10 and _RE_D_STR.match(value):
-                try:
-                    return date.fromisoformat(value)
-                except ValueError:
-                    return value
-        return value
+        """把 ISO 字符串还原成 datetime/date（与 pymysql 返回类型一致）。
+
+        性能要点（2026-12-11 实测）：不做缓存时，1800 万行的全表扫描会在这
+        一函数上耗掉十几分钟 —— 因为**每行每个字段**都跑一次正则 + strptime，
+        而库里不同日期值的总数只有几千个（1800 万行共享同一批 trade_date）。
+        所以按字符串值缓存解析结果，命中即返回。
+
+        只缓存"解析成功"的值：解析失败的分支本来就是原样返回，缓存它没收益，
+        还会把一列文本（如股票名）全塞进缓存。缓存上限 20 万条，防止带毫秒
+        的时间戳把内存撑起来。
+        """
+        if not isinstance(value, str):
+            return value
+        hit = _DT_CACHE.get(value)
+        if hit is not None:
+            return hit
+        out = value
+        if len(value) == 19 and _RE_DT_STR.match(value):
+            try:
+                out = datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return value
+        elif len(value) == 10 and _RE_D_STR.match(value):
+            try:
+                out = date.fromisoformat(value)
+            except ValueError:
+                return value
+        else:
+            return value
+        if len(_DT_CACHE) < 200_000:
+            _DT_CACHE[value] = out
+        return out
 
     def _fetch_rows(self) -> list[dict]:
         cols = [d[0] for d in (self._cur.description or [])]
@@ -591,17 +653,85 @@ class Connection:
 
     @staticmethod
     def _translate_update_join(text: str) -> str:
-        """UPDATE t a JOIN u b ON cond SET ...  ->  UPDATE t AS a SET ... FROM u AS b WHERE cond"""
+        """UPDATE t [alias] JOIN u [ualias] ON cond SET ...  ->  UPDATE ... FROM ...
+
+        MySQL 的「UPDATE 连表」在 SQLite 里要写成 UPDATE ... FROM。两个坑：
+
+        1. SQLite 的 SET 子句**不允许**带别名前缀（``SET d.ma5=...`` 直接语法错），
+           必须把目标表的别名前缀剥掉。
+        2. JOIN 目标可以是派生表 ``JOIN (SELECT ...) t ON ...``，用 ``\\w+`` 匹配不到，
+           会让整条语句漏翻、原样发给 SQLite 报 ``near "si": syntax error``。
+
+        这两条都不报"翻译失败"，而是让 SQLite 在运行期报错，而调用方（run_daily）
+        又把这类异常包在 try/except 里只记一条 warning —— 于是表现为
+        「均线未计算 / close_adj 全空」，非常难查。所以这里必须翻译干净。
+        """
         m = re.match(
-            r"\s*UPDATE\s+`?(\w+)`?(?:\s+(?:AS\s+)?(\w+))?\s+JOIN\s+`?(\w+)`?"
-            r"(?:\s+(?:AS\s+)?(\w+))?\s+ON\s+(.*?)\s+SET\s+(.*)$",
-            text, re.I | re.S)
+            r"\s*UPDATE\s+`?(\w+)`?(?:\s+(?:AS\s+)?(\w+))?\s+"
+            r"(?:INNER\s+|LEFT\s+|RIGHT\s+|CROSS\s+)?JOIN\s+",
+            text, re.I)
         if not m:
             return text
-        table, alias, jtable, jalias, cond, sets = m.groups()
-        alias = alias or table
-        jalias = jalias or jtable
-        return f'UPDATE "{table}" AS {alias} SET {sets} FROM "{jtable}" AS {jalias} WHERE {cond}'
+        table = m.group(1)
+        alias = m.group(2) or table
+        pos = m.end()
+
+        # --- 解析 JOIN 目标：派生表 (SELECT ...) 或普通表名 ---
+        rest = text[pos:]
+        lead = len(rest) - len(rest.lstrip())
+        pos += lead
+        if pos < len(text) and text[pos] == "(":
+            depth, j2, in_str, quote = 0, pos, False, ""
+            while j2 < len(text):
+                ch = text[j2]
+                if in_str:
+                    if ch == quote:
+                        in_str = False
+                elif ch in "'\"":
+                    in_str, quote = True, ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j2 += 1
+            if depth != 0:
+                return text
+            target = text[pos:j2 + 1]
+            after = text[j2 + 1:]
+        else:
+            tm = re.match(r"`?(\w+)`?", text[pos:])
+            if not tm:
+                return text
+            target = f'"{tm.group(1)}"'
+            after = text[pos + tm.end():]
+
+        # --- 可选别名 ---
+        stripped = after.lstrip()
+        if re.match(r"ON\b", stripped, re.I):
+            jalias, after2 = None, stripped
+        else:
+            am = re.match(r"(?:AS\s+)?`?(\w+)`?\s+", stripped, re.I)
+            if not am:
+                return text
+            jalias, after2 = am.group(1), stripped[am.end():]
+
+        # --- ON 条件 与 SET 子句 ---
+        # MySQL 还可以在 SET 之后带 WHERE（UPDATE ... JOIN ... SET ... WHERE ...），
+        # 必须单独分出来，否则 WHERE 会被当成 SET 的一部分，整条语句错位。
+        ms = re.match(r"ON\s+(.*?)\s+SET\s+(.*?)(?:\s+WHERE\s+(.+))?$", after2, re.I | re.S)
+        if not ms:
+            return text
+        cond, sets, where = ms.group(1).strip(), ms.group(2).strip(), (ms.group(3) or "").strip()
+
+        # 关键：SET 里剥掉目标表别名前缀（SQLite 不接受）
+        if alias:
+            sets = re.sub(r"(?<![\w.])" + re.escape(alias) + r"\s*\.\s*", "", sets)
+
+        from_clause = target + (f" AS {jalias}" if jalias else "")
+        where_sql = f"({cond}) AND ({where})" if where else cond
+        return f'UPDATE "{table}" AS {alias} SET {sets} FROM {from_clause} WHERE {where_sql}'
 
     def _translate_upsert(self, text: str) -> str:
         m = _RE_UPSERT.search(text)
