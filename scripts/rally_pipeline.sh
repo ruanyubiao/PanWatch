@@ -61,7 +61,26 @@ PY
 
 echo "[$(date '+%F %T')] 流水线启动 pid=$$ limit=$LIMIT idle=$IDLE"
 
+# 让位给股票推荐：pick_worker 要再载一套全市场面板，两个同时开会把 mysqld 挤出物理内存。
+# 轮询而不是标记文件 —— 标记文件在 pick 被 OOM / 重启打断时会一直挂着，把流水线永久钉死。
+# 判活交给 rally_busy.py（读 /proc/<pid>/cmdline 看 argv[1]），不用 pgrep -f：
+# pgrep 会把「命令行里含这个字符串」的 shell / grep / 编辑器算进去，实测会让本函数永久阻塞。
+wait_for_pick() {
+    local warned=0
+    while "$PY" "$APP/scripts/rally_busy.py" >/dev/null 2>&1; do
+        if [ "$warned" -eq 0 ]; then
+            echo "[$(date '+%F %T')] 股票推荐在跑，评分让出内存，等它跑完自动继续"
+            warned=1
+        fi
+        sleep 60
+    done
+    if [ "$warned" -eq 1 ]; then
+        echo "[$(date '+%F %T')] 股票推荐已结束，评分继续"
+    fi
+}
+
 while true; do
+    wait_for_pick
     left=$(count_pending 2>/dev/null)
     case "$left" in
         '' | *[!0-9]*)
@@ -83,6 +102,8 @@ while true; do
 
     # 两两并发：sh+sz 一组，cyb+kcb 一组。merge 要四市场都齐，所以必须两组都跑完。
     for pair in "sh sz" "cyb kcb"; do
+        # 批次跑到一半时股票推荐可能起来了，每组之间再让一次
+        wait_for_pick
         for mkt in $pair; do
             "$PY" scripts/rally_score_market.py --market "$mkt" --limit "$LIMIT" --out "$batch" \
                 >>"$LOG/rally_$mkt.log" 2>&1 9>&- &
