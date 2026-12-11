@@ -43,6 +43,13 @@ cd "$APP" || exit 1
 count_pending() {
     "$PY" - <<'PY'
 import os
+import sys
+
+# 必须先 import src：它在 src/__init__.py 里把 sqlite_compat 注册进 sys.modules，
+# 之后的 `import pymysql` 才是兼容层。少了这一行，这里会去裸连 MySQL 3306，
+# 迁移后每天只会在日志里刷「取积压失败（DB 或环境）」——2026-12-12 实测就是这样空转整晚。
+sys.path.insert(0, "/opt/PanWatch/app")
+import src  # noqa: F401
 import pymysql
 conn = pymysql.connect(
     host=os.environ["PRESET_DB_HOST"],
@@ -100,16 +107,16 @@ while true; do
     mkdir -p "$batch"
     echo "[$(date '+%F %T')] 批次 $ts 起跑：积压 $left 条，每市场取 $LIMIT 条"
 
-    # 两两并发：sh+sz 一组，cyb+kcb 一组。merge 要四市场都齐，所以必须两组都跑完。
-    for pair in "sh sz" "cyb kcb"; do
-        # 批次跑到一半时股票推荐可能起来了，每组之间再让一次
-        wait_for_pick
-        for mkt in $pair; do
-            "$PY" scripts/rally_score_market.py --market "$mkt" --limit "$LIMIT" --out "$batch" \
-                >>"$LOG/rally_$mkt.log" 2>&1 9>&- &
-        done
-        wait
+    # 四市场并发（2026-12-12 起）：MySQL 已卸载，可用内存从 300MB 涨到 2.9G，
+    # 四个 worker 各约 300MB（面板 1633 只 × 490 日），同时开得下。
+    # 以前是「两两并发」——sh+sz 一组、cyb+kcb 一组串行跑，一批要两轮；
+    # 四路并发把批次时间砍掉一半，而分数口径一个字没改。
+    wait_for_pick
+    for mkt in sh sz cyb kcb; do
+        "$PY" scripts/rally_score_market.py --market "$mkt" --limit "$LIMIT" --out "$batch" \
+            >>"$LOG/rally_$mkt.log" 2>&1 9>&- &
     done
+    wait
 
     "$PY" scripts/rally_score_merge.py --out "$batch" >>"$LOG/rally_merge.log" 2>&1 9>&-
     echo "[$(date '+%F %T')] 批次 $ts 落库完成，剩余积压 $(count_pending 2>/dev/null)"

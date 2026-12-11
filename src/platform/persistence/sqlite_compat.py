@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -253,16 +254,66 @@ def _norm_args(args):
     if args is None:
         return None
     if isinstance(args, dict):
-        return {k: _norm_value(v) for k, v in args.items()}
+        out = {}
+        for key, value in args.items():
+            # 序列必须原样保留成 list：下面 plan() 要靠它识别 ``IN :name``。
+            # 以前这里走 _norm_value()，元组会被 str() 成 "('sh600519',)"，
+            # 于是「一批 symbol 取日线」的查询在 SQLite 上全部语法错误。
+            if isinstance(value, (list, tuple, set, frozenset)):
+                out[key] = [_norm_value(v) for v in value]
+            else:
+                out[key] = _norm_value(value)
+        return out
     if isinstance(args, (list, tuple)):
         return tuple(_norm_value(v) for v in args)
     return (_norm_value(args),)
 
 
+_RE_IN_NAMED = re.compile(r"\bIN\s*:\s*(\w+)", re.I)
+
+
+def _expand_in_sequence(text: str, args) -> str:
+    """``... IN :symbols`` 且 :symbols 是序列时，改写成 json_each 子查询。
+
+    SQLite 不支持 ``x IN :param``（参数不能直接放在 IN 后面，解析期就报
+    ``near ":symbols": syntax error``）。MySQL 那边 pymysql 会把序列展开成
+    ``IN ('a','b')``，所以这个写法在迁移前一直是好的 —— 迁移后凡是「按一批 symbol
+    取日线」的查询（历史曲线对照、大涨条件生成）全部静默失败，实测
+    大涨评分「条件生成 0 条成功 / 200 条失败」跑了一整晚。
+    """
+    if not isinstance(args, dict):
+        return text
+
+    def repl(m: re.Match) -> str:
+        name = m.group(1)
+        value = args.get(name)
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return f"IN (SELECT value FROM json_each(:{name}))"
+        return m.group(0)
+
+    return _RE_IN_NAMED.sub(repl, text)
+
+
+def _jsonify_sequences(args):
+    """把 dict 里的序列值转成 JSON 数组字符串，供 json_each 解析。"""
+    if not isinstance(args, dict):
+        return args
+    out = {}
+    for key, value in args.items():
+        if isinstance(value, (list, tuple, set, frozenset)):
+            out[key] = json.dumps([_norm_value(v) for v in value],
+                                  ensure_ascii=False, default=str)
+        else:
+            out[key] = value
+    return out
+
+
 class Cursor:
-    def __init__(self, conn: "Connection"):
+    def __init__(self, conn: "Connection", as_dict: bool = True):
         self._conn = conn
         self._cur = conn._raw.cursor()
+        #: True = 按列名出 dict（pymysql 的 DictCursor）；False = 出元组（普通 Cursor）
+        self.as_dict = as_dict
         self.arraysize = 1
         self._rows: list[dict] | None = None
         self.rowcount = -1
@@ -303,14 +354,19 @@ class Cursor:
             _DT_CACHE[value] = out
         return out
 
-    def _fetch_rows(self) -> list[dict]:
+    def _fetch_rows(self):
         cols = [d[0] for d in (self._cur.description or [])]
+        if not self.as_dict:
+            return [tuple(self._convert(v) for v in row) for row in self._cur.fetchall()]
         return [{c: self._convert(v) for c, v in zip(cols, row)} for row in self._cur.fetchall()]
 
     def execute(self, sql: str, args=None) -> int:
-        args = _norm_args(args)
-        for piece in self._conn.plan(sql, args):
-            use = args if (args is not None and ("?" in piece or ":" in piece)) else ()
+        raw = _norm_args(args)
+        # plan() 要看到**序列原值**才能把 ``IN :name`` 改写成 json_each 子查询；
+        # 绑定前再转成 JSON 文本（SQLite 不能把一个序列绑到单个参数上）。
+        bind = _jsonify_sequences(raw)
+        for piece in self._conn.plan(sql, raw):
+            use = bind if (bind is not None and ("?" in piece or ":" in piece)) else ()
             try:
                 self._cur.execute(piece, use)
             except sqlite3.Error as exc:
@@ -370,9 +426,10 @@ class SSCursor(Cursor):
     """
 
     def execute(self, sql: str, args=None) -> int:
-        args = _norm_args(args)
-        for piece in self._conn.plan(sql, args):
-            use = args if (args is not None and ("?" in piece or ":" in piece)) else ()
+        raw = _norm_args(args)
+        bind = _jsonify_sequences(raw)
+        for piece in self._conn.plan(sql, raw):
+            use = bind if (bind is not None and ("?" in piece or ":" in piece)) else ()
             self._cur.execute(piece, use)
             self.rowcount = self._cur.rowcount
             self.lastrowid = self._cur.lastrowid or 0
@@ -380,9 +437,14 @@ class SSCursor(Cursor):
         self._rows = None  # 关键：不缓存
         return self.rowcount
 
+    def __init__(self, conn: "Connection", as_dict: bool = False):
+        super().__init__(conn, as_dict=as_dict)
+
     def _row(self, raw):
         if raw is None:
             return None
+        if not self.as_dict:
+            return tuple(self._convert(v) for v in raw)
         cols = [d[0] for d in (self._cur.description or [])]
         return {c: self._convert(v) for c, v in zip(cols, raw)}
 
@@ -395,6 +457,8 @@ class SSCursor(Cursor):
         if self._rows is not None:
             return self._rows
         cols = [d[0] for d in (self._cur.description or [])]
+        if not self.as_dict:
+            return [tuple(self._convert(v) for v in r) for r in self._cur.fetchall()]
         return [{c: self._convert(v) for c, v in zip(cols, r)} for r in self._cur.fetchall()]
 
     def fetchmany(self, size=None):
@@ -402,18 +466,25 @@ class SSCursor(Cursor):
             return self._rows[: (size or self.arraysize)]
         cols = [d[0] for d in (self._cur.description or [])]
         rows = self._cur.fetchmany(size or self.arraysize)
+        if not self.as_dict:
+            return [tuple(self._convert(v) for v in r) for r in rows]
         return [{c: self._convert(v) for c, v in zip(cols, r)} for r in rows]
 
     def __iter__(self):
         if self._rows is not None:
             return iter(self._rows)
         cols = [d[0] for d in (self._cur.description or [])]
+        if not self.as_dict:
+            return (tuple(self._convert(v) for v in r) for r in self._cur)
         return ({c: self._convert(v) for c, v in zip(cols, r)} for r in self._cur)
 
 
 class Connection:
     def __init__(self, path: str, **kw):
         self.path = path
+        #: 连接级默认游标类（pymysql 的 ``cursorclass`` kwarg）。
+        #: 不传就是 pymysql 的默认语义 —— 普通 Cursor，**出元组**。
+        self._cursorclass = kw.get("cursorclass")
         self._raw = sqlite3.connect(path, timeout=30.0, isolation_level=None, check_same_thread=False)
         self._raw.text_factory = str
         self._cur = self._raw.cursor()
@@ -620,6 +691,7 @@ class Connection:
         if args is not None:
             if isinstance(args, dict):
                 text = _RE_PYN.sub(lambda m: ":" + m.group(1), text)
+                text = _expand_in_sequence(text, args)
             else:
                 text = text.replace("%s", "?")
         return [text]
@@ -823,7 +895,26 @@ class Connection:
                 "SELECT table_name AS TABLE_NAME, table_name AS table_name FROM t")
 
     def cursor(self, cursorclass=None):
-        return Cursor(self)
+        """按 pymysql 语义分发游标形状。
+
+        ``conn.cursor()``（不传）默认出 dict —— 库里连接都是
+        ``cursorclass=DictCursor``，既有代码按 ``row["name"]`` 取字段，不能改。
+        显式传类时必须尊重：``SSCursor`` 出元组（流式扫描的调用方写的是
+        ``tuple(row[1:])``）、``DictCursor`` 出 dict、普通 ``Cursor`` 出元组。
+        2026-12-12 之前这里一律返回 dict，导致「按 symbol 批量取日线」在
+        SQLite 上先语法错、再 KeyError(slice)，大涨评分整晚 0 条成功。
+        """
+        cls = cursorclass if cursorclass is not None else self._cursorclass
+        if cls is None:
+            # pymysql 的默认 cursorclass 是 Cursor（元组）。以前这里给 dict，
+            # 于是所有「不传 cursorclass」的连接（box_*、tier_*、build_sample_db、
+            # predict/serve）拿到 dict 后再 row[0] 就 KeyError: 0。
+            return Cursor(self, as_dict=False)
+        name = getattr(cls, "__name__", "") or ""
+        want_dict = "Dict" in name
+        if "SS" in name:
+            return SSCursor(self, as_dict=want_dict)
+        return Cursor(self, as_dict=want_dict)
 
     # pymysql 的 Connection 没有 execute，但调用方（脚本/测试/仓储层）常图省事直接用。
     # 语义与 cursor().execute() 完全一致，不改变任何行为。
