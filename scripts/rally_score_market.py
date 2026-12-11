@@ -32,6 +32,43 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+def yield_to_pick(market: str) -> None:
+    """股票推荐在跑时让出内存与 CPU。
+
+    为什么在**每个事件前**查，而不是只在市场之间查：一个市场 200 条约 90 分钟，
+    推荐在 20:20 起跑时若正好撞在中间，等到下个市场才检查就等于全程没让位
+    （2026-12-10 实测：推荐跑了 2.9 小时，评分同一时间满载，mysqld 被换出 768MB，
+    日志里一条让位记录都没有）。
+
+    判活交给 rally_busy.py（读 /proc/<pid>/cmdline），不用 pgrep -f：后者会把命令行里
+    含这个字符串的 shell/grep 算进去，导致永久阻塞。
+    """
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from rally_busy import pick_worker_pids
+    except Exception:  # noqa: BLE001 - 判不了就让位功能失效，不能把评分打死
+        return
+
+    warned = False
+    while True:
+        try:
+            pids = pick_worker_pids()
+        except Exception:  # noqa: BLE001
+            return
+        if not pids:
+            if warned:
+                print(f"[{market}] 股票推荐已结束，评分继续", flush=True)
+            return
+        if not warned:
+            print(
+                f"[{market}] 股票推荐在跑（pid {','.join(str(p) for p in pids)}），"
+                f"评分让出内存，等它跑完自动继续",
+                flush=True,
+            )
+            warned = True
+        time.sleep(60)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--market", required=True, choices=["sh", "sz", "cyb", "kcb"])
@@ -128,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     done = 0
     started = time.time()
     for event_id, value in prepared.items():
+        yield_to_pick(args.market)  # 每个事件前都查：推荐在跑就让位，不让它有 90 分钟的盲区
         payload = dict(value["request"])
         payload["markets"] = [args.market]
         began_event = time.time()
