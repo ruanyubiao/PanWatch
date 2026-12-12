@@ -127,6 +127,9 @@ export const DSA2_TEXTS_ZH = {
   sourceEmpty: '无数据',
   sourceUnavailable: '本次未取到',
   sourceUnconfigured: '未配置',
+  // 降级：主源不可用，换了兜底源（例如板块用库里证监会行业）。
+  // 必须显式标出来，否则会被读成东财的行业/概念口径。
+  sourceDegraded: '降级',
   sourcesFailed: (labels: string, count: number) =>
     `另 ${count} 项本次未取到：${labels}（其余结论不受影响）`,
   bjExcluded: '北交所标的不在股票池内',
@@ -272,8 +275,17 @@ function SourcePanel({ sources }: { sources: DsaSource[] }) {
               <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${dotOf(item.status)}`} />
               <span className="min-w-0">
                 <span className="text-slate-300">{item.label}</span>
+                {item.degraded ? (
+                  <span
+                    className="ml-1 rounded border border-amber-500/40 bg-amber-500/10 px-1 text-[10px] leading-4 text-amber-300"
+                    data-dsa2-source-degraded={item.key}
+                    title="主源不可用，已换用兜底源；口径与主源不完全等价"
+                  >
+                    {text.sourceDegraded}
+                  </span>
+                ) : null}
                 {item.source ? <span className="block text-slate-500">{item.source}</span> : null}
-                {item.note && (item.status === 'empty' || !item.source) ? (
+                {item.note && (item.status === 'empty' || item.degraded || !item.source) ? (
                   <span className="block text-slate-600">{item.note}</span>
                 ) : null}
               </span>

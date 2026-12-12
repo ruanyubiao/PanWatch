@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 /**
- * 分析页工具条里的按钮顺序（2026-11-11 用户指定）。
+ * 分析页工具条里的按钮顺序。
  *
- * 「添加股票」原来在第二行、夹在「刷新」和搜索框之间；用户要求挪到「条件选股」
- * 后面。这两个按钮都是「往列表里加东西」，放在一起才好找。
+ * 历史：2026-11-11 用户要求「添加股票」从第二行挪到「条件选股」后面；
+ * 2026-12-01 又要求**挪到「条件选股」前面**（第 2 条）。以后者为准 ——
+ * 两条要求方向相反，这里只钉当前口径，别再按旧的那条改回去。
  *
  * 用源码位置断言而不是渲染断言：这一页 3000+ 行、依赖十几条接口，渲染成本高，
  * 而这里要钉的只是**顺序**这一件事（与 analysis-dialog.test.tsx 里钉「数据分析
@@ -16,7 +17,7 @@ describe('fork: 分析页工具条按钮顺序', () => {
     return readFileSync(`${process.cwd()}/src/pages/ForkAnalysis.tsx`, 'utf-8')
   }
 
-  it('「添加股票」紧跟在「条件选股」后面（第一行）', async () => {
+  it('「添加股票」紧挨在「条件选股」之前（2026-12-01 口径）', async () => {
     const source = await readSource()
     const actionsStart = source.indexOf('const tableToolbarActions')
     const actionsEnd = source.indexOf('const tableToolbarMeta')
@@ -26,7 +27,8 @@ describe('fork: 分析页工具条按钮顺序', () => {
     const screenIndex = toolbar.indexOf('data-tour="screen-stocks"')
     const addIndex = toolbar.indexOf('data-tour="add-stock"')
     expect(screenIndex).toBeGreaterThan(-1)
-    expect(addIndex).toBeGreaterThan(screenIndex)
+    expect(addIndex).toBeGreaterThan(-1)
+    expect(addIndex).toBeLessThan(screenIndex)
   })
 
   it('第二行只剩搜索框：既没有「添加股票」，也没有「刷新」（2026-12-03 第 5、6 条）', async () => {

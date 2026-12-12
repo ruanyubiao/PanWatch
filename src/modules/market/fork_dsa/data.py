@@ -429,8 +429,61 @@ def load_realtime_quote(code: str) -> dict[str, Any]:
     }
 
 
+def _industry_from_library(code: str) -> Optional[dict[str, Any]]:
+    """行情库里的证监会行业（baostock 口径）—— 东财板块接口不可用时的兜底。
+
+    为什么要兜底
+    ------------
+    ``push2.eastmoney.com`` 这一组域名按出口 IP 限流：实测从云服务器
+    ``curl`` 0.03 秒返回 000（连接被重置），同一 URL 从别的出口 IP 是 200。
+    板块归属是报告的固定章节，缺了会让模型少一个判断维度，所以退一步用库里
+    已有的证监会行业顶上，**并在数据源面板上标明「已降级」** —— 不能让人
+    以为这就是东财的行业/概念口径。
+
+    口径差异（必须知道，已写进 limitations）
+    ----------------------------------------
+    证监会行业是门类+大类共 83 类（C15 酒、饮料和精制茶制造业），东财行业板块
+    是 86 个二级行业，概念板块库里根本没有。所以兜底只补「行业」，
+    **地区和概念仍然是空**，提示词与面板都照实写。
+    """
+    try:
+        conn = _connect()
+    except MarketDataUnavailable:
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("库内行业兜底连不上 %s：%s", code, exc)
+        return None
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT industry, industry_l1 FROM stock_info WHERE code = %s",
+                (code,),
+            )
+            row = cur.fetchone()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("库内行业兜底查询失败 %s：%s", code, exc)
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not row:
+        return None
+    industry = (row.get("industry") or "").strip()
+    if not industry:
+        return None
+    return {"industry": industry, "level1": (row.get("industry_l1") or "").strip() or None}
+
+
 def load_boards(code: str) -> dict[str, Any]:
-    """行业 / 地区 / 概念板块（东财 ``push2 stock/get`` 的 f127/f128/f129）。"""
+    """行业 / 地区 / 概念板块。
+
+    主源：东财 ``push2 stock/get`` 的 f127/f128/f129。
+    兜底：行情库 ``stock_info.industry``（证监会行业），返回 ``degraded`` 标记，
+    由面板与提示词照实写「已降级、只有行业、没有地区与概念」。
+    """
     try:
         resp = _http_get(
             "https://push2.eastmoney.com/api/qt/stock/get",
@@ -445,19 +498,38 @@ def load_boards(code: str) -> dict[str, Any]:
         data = (resp.json() or {}).get("data") or {}
     except Exception as exc:  # noqa: BLE001
         logger.warning("取板块失败 %s：%s", code, exc)
-        return {"available": False, "reason": f"板块数据不可用：{exc}"}
+        data = {}
 
     industry = (data.get("f127") or "").strip()
     region = (data.get("f128") or "").strip()
     concepts = [x.strip() for x in (data.get("f129") or "").split(",") if x.strip()]
     tags = [x for x in ([industry, region] + concepts) if x]
-    return {
-        "available": bool(tags),
-        "industry": industry or None,
-        "region": region or None,
-        "concepts": concepts,
-        "tags": tags,
-    }
+    if tags:
+        return {
+            "available": True,
+            "industry": industry or None,
+            "region": region or None,
+            "concepts": concepts,
+            "tags": tags,
+        }
+
+    # ── 兜底：库里证监会行业 ────────────────────────────────────────────
+    fallback = _industry_from_library(code)
+    if fallback:
+        reason = "东财板块接口不可用，行业取证监会分类；地区与概念本次没有"
+        return {
+            "available": True,
+            "degraded": "library_industry",
+            "degraded_source": "本机行情库 · 证监会行业（东财接口不可用，已降级）",
+            "industry": fallback["industry"],
+            "industry_level1": fallback.get("level1"),
+            "region": None,
+            "concepts": [],
+            "tags": [fallback["industry"]],
+            "reason": reason,
+        }
+
+    return {"available": False, "reason": "板块数据不可用：东财接口不可用，库里也没有行业分类"}
 
 
 def load_capital_flow(code: str, days: int = 5) -> dict[str, Any]:

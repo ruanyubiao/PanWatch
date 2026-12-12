@@ -42,6 +42,8 @@ export interface ReviewIndex {
   amplitude?: number | null
   /** 该指数当日成交额，单位亿元（index_daily.amount 是元，后端除以 1e8） */
   amount_yi?: number | null
+  /** library = 库内收盘；tencent = 库里当日缺失时的腾讯备用源 */
+  source?: 'library' | 'tencent' | string | null
 }
 
 export interface ReviewSectorItem {
@@ -67,6 +69,11 @@ export interface ReviewSectors {
 export interface ReviewStructured {
   trade_date?: string
   indices?: ReviewIndex[]
+  /**
+   * 指数来源：library（库内收盘）/ tencent（库里当日指数还没入库时的备用源）。
+   * 页面必须标出来 —— 备用源是行情快照，和「收盘价入库」不是同一件事。
+   */
+  indices_source?: 'library' | 'tencent' | string | null
   breadth?: ReviewBreadth
   turnover?: { amount_yi?: number | null; prev_amount_yi?: number | null; change_pct?: number | null }
   sentiment?: ReviewSentiment

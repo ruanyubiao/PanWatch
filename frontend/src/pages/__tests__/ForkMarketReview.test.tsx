@@ -341,4 +341,21 @@ describe('右栏按 DSA 的排版分节', () => {
     expect(screen.getByText('概念板块 · 领涨')).toBeTruthy()
     expect(screen.getByText('概念板块 · 领跌')).toBeTruthy()
   })
+
+  it('指数来自腾讯备用源时必须标出来，不能冒充库内收盘', async () => {
+    const payload = detailPayload()
+    ;(payload.payload.structured as Record<string, unknown>).indices_source = 'tencent'
+    getDetail.mockResolvedValue(payload)
+    renderPage()
+    await waitForReady(() => expect(screen.getByText('上证指数')).toBeTruthy())
+    // 徽标 + 说明都要在：只标「腾讯」不解释为什么，会被读成正常来源
+    expect(screen.getByText(REVIEW_TEXTS_ZH.indexFallback)).toBeTruthy()
+    expect(screen.getByText(REVIEW_TEXTS_ZH.indexFallbackHint)).toBeTruthy()
+  })
+
+  it('指数来自库内时不显示备用源徽标', async () => {
+    renderPage()
+    await waitForReady(() => expect(screen.getByText('上证指数')).toBeTruthy())
+    expect(screen.queryByText(REVIEW_TEXTS_ZH.indexFallback)).toBeNull()
+  })
 })

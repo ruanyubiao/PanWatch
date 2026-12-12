@@ -427,3 +427,93 @@ def test_backfill_writes_skeleton_without_model(monkeypatch):
     assert row["payload"]["narrative"] is None
     assert "回补" in (row["payload"]["ai_error"] or "")
     assert calls == []
+
+
+# ------------------------------------------------------------ 指数腾讯备用源
+#
+# 库里当日指数缺失（同步失败或 19:00 之前触发复盘）时，指数表退到腾讯行情。
+# 两条底线：① 只认当日，绝不拿今天的快照冒充历史日；② 必须带 source 标记，
+# 页面据此标「腾讯备用源」——快照和「收盘入库」不是同一件事。
+
+#: 真实抓包（2026-12-11 16:14 腾讯 sh000001），用来验证字段位置假设没跑偏
+_TENCENT_REAL_LINE = (
+    'v_sh000001="1~上证指数~000001~3629.10~3652.71~3616.70~558403534~0~0~0.00~0~0.00~'
+    '0~0.00~0~0.00~0~0.00~0~0.00~0~0.00~0~0.00~0~0.00~0~0.00~0~~20261211161427~'
+    '-23.61~-0.65~3634.02~3604.43~3629.10/558403534/851878483470~558403534~85187848~'
+    '1.15~16.54~~3634.02~3604.43~0.81~571464.01";'
+)
+
+
+class _SeqCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, *args, **kwargs):
+        return None
+
+    def fetchall(self):
+        return self._rows
+
+
+class _SeqConn:
+    """按调用顺序返回不同结果：第一次查 index_daily（空），第二次查 index_info。"""
+
+    def __init__(self, *batches):
+        self._batches = list(batches)
+
+    def cursor(self):
+        rows = self._batches.pop(0) if self._batches else []
+        return _SeqCursor(rows)
+
+
+class _FakeTencentResp:
+    def __init__(self, text: str):
+        self.content = text.encode("gbk")
+
+
+def test_tencent_line_parses_against_real_capture():
+    """用真实抓包钉住字段位置：锚点是 14 位时间戳，成交额在 37（万元）。"""
+    parsed = review_data._parse_tencent_index(_TENCENT_REAL_LINE)
+    assert parsed is not None
+    assert parsed["tencent_code"] == "sh000001"
+    assert parsed["quote_date"] == "2026-12-11"
+    assert parsed["close"] == 3629.10
+    assert parsed["pre_close"] == 3652.71
+    assert parsed["open"] == 3616.70
+    assert parsed["change_pct"] == -0.65
+    assert parsed["high"] == 3634.02
+    assert parsed["low"] == 3604.43
+    # 85187848 万元 → 8518.78 亿
+    assert parsed["amount_yi"] == 8518.78
+    # 交叉验证：自己算的振幅要和腾讯给的 0.81 一致
+    amplitude = round((3634.02 - 3604.43) / 3652.71 * 100, 2)
+    assert amplitude == 0.81
+
+
+def test_indices_fall_back_to_tencent_when_library_missing(monkeypatch):
+    import httpx
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: _FakeTencentResp(_TENCENT_REAL_LINE))
+    conn = _SeqConn([], [{"index_code": "sh000001", "name_cn": "上证指数"}])
+    out = review_data._indices(conn, dt.date(2026, 12, 11))
+    assert len(out) == 1
+    assert out[0]["source"] == "tencent"
+    assert out[0]["name"] == "上证指数"
+    assert out[0]["close"] == 3629.10
+    assert out[0]["amount_yi"] == 8518.78
+
+
+def test_tencent_fallback_rejects_other_dates(monkeypatch):
+    """库里缺的是历史日时，腾讯只给最新快照 —— 必须返回空，不许冒充。"""
+    import httpx
+
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: _FakeTencentResp(_TENCENT_REAL_LINE))
+    conn = _SeqConn([], [{"index_code": "sh000001", "name_cn": "上证指数"}])
+    out = review_data._indices(conn, dt.date(2026, 12, 10))
+    assert out == []
