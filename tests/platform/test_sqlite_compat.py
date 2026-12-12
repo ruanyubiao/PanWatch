@@ -43,7 +43,17 @@ def conn(tmp_path, monkeypatch):
 def test_params_and_now(conn):
     got = conn.plan("SELECT * FROM t WHERE v=%s AND d < NOW()", (1,))[0]
     assert "?" in got and "%s" not in got
-    assert "CURRENT_TIMESTAMP" in got
+    # 必须按本地时区展开：MySQL 的 NOW() 用会话时区，SQLite 的 CURRENT_TIMESTAMP 是 UTC，
+    # 直接用会差 8 小时（见 sqlite_compat 里的注释）。
+    assert "datetime('now','localtime')" in got
+    assert "CURRENT_TIMESTAMP" not in got
+
+
+def test_curdate_uses_local_time(conn):
+    got = conn.plan("SELECT * FROM t WHERE d = CURDATE()")[0]
+    assert "date('now','localtime')" in got
+    got = conn.plan("SELECT * FROM t WHERE d >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)")[0]
+    assert "localtime" in got
 
 
 def test_if_becomes_iif(conn):

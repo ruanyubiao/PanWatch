@@ -676,13 +676,17 @@ class Connection:
         text = _RE_INTERVAL_PARAM_ADD.sub(lambda m: self._interval_param(m, "+"), text)
         text = _RE_INTERVAL_SUB.sub(lambda m: self._interval(m, -1), text)
         text = _RE_INTERVAL_ADD.sub(lambda m: self._interval(m, 1), text)
-        text = re.sub(r"\bNOW\(\s*\)", "CURRENT_TIMESTAMP", text, flags=re.I)
+        # NOW()/CURDATE() 必须按**本地时区**展开：MySQL 用会话时区（这台机是 CST），
+        # SQLite 的 CURRENT_TIMESTAMP/date('now') 一律是 UTC。不修的话：
+        # ① 所有 NOW() 落库的时间戳早 8 小时；② 凌晨 0-8 点 CURDATE() 会算成昨天，
+        # 凡是以「今天」为条件的查询（行业同步、巡检、预测重算）在早班时段全部错位。
+        text = re.sub(r"\bNOW\(\s*\)", "datetime('now','localtime')", text, flags=re.I)
         text = re.sub(r"\bVERSION\(\s*\)", "'8.0.35-sqlite'", text, flags=re.I)
         text = re.sub(r"\bCONNECTION_ID\(\s*\)", "1", text, flags=re.I)
         text = re.sub(r"\bLAST_INSERT_ID\(\s*\)", "last_insert_rowid()", text, flags=re.I)
         text = re.sub(r"@@(?:session\.|global\.)?version(?:_comment)?", "'8.0.35-sqlite'", text, flags=re.I)
         text = re.sub(r"@@(?:session\.|global\.)?(\w+)", "0", text, flags=re.I)
-        text = re.sub(r"\bCURDATE\(\s*\)", "date('now')", text, flags=re.I)
+        text = re.sub(r"\bCURDATE\(\s*\)", "date('now','localtime')", text, flags=re.I)
         text = re.sub(r"\bUNIX_TIMESTAMP\(\s*\)", "strftime('%s','now')", text, flags=re.I)
         text = re.sub(r"\bIF\(", "IIF(", text, flags=re.I)
         text = _RE_SEPARATOR.sub(lambda m: f"GROUP_CONCAT({m.group(1)}, '{m.group(2)}')", text)
@@ -720,8 +724,8 @@ class Connection:
     def _interval(m: re.Match, sign: int) -> str:
         base, n, unit = m.group(1).upper(), int(m.group(2)) * sign, m.group(3).lower()
         if base.startswith("CURDATE"):
-            return f"date('now','{n:+d} {unit}')"
-        return f"datetime('now','{n:+d} {unit}')"
+            return f"date('now','localtime','{n:+d} {unit}')"
+        return f"datetime('now','localtime','{n:+d} {unit}')"
 
     @staticmethod
     def _translate_update_join(text: str) -> str:
