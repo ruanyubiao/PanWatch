@@ -361,8 +361,20 @@ def _evaluate_condition(panel: FastPanel, node: CompiledCondition, days: np.ndar
                 present = ~np.isnan(column)
                 total = total + np.where(present, column, 0.0)
                 count = count + present.astype(np.float64)
+            # 与标量 ``_span_value`` 的 vol_ratio 分支同口径，两件事分开判：
+            #   a) 区间里**每天都要有 K 线**（停牌日 → 数据不足，整条判否）；
+            #   b) 量比本身取不到值的那几天**允许跳过**，对剩下的求均值。
+            # 只判 a 会漏掉停牌（第一次修就是漏在这），只判 b 会多出命中
+            # （回归用例 test_fork_screen_fastkernel.py 两次都抓到了）。
+            bars_ok = np.ones((matrix.shape[0], days.size), dtype=bool)
+            for offset in range(near, far + 1):
+                columns = days - offset
+                valid = columns >= 0
+                taken = panel.pos[:, np.clip(columns, 0, panel.pos.shape[1] - 1)]
+                bars_ok &= valid[None, :] & (taken >= 0)
             with np.errstate(divide="ignore", invalid="ignore"):
-                values = np.where(count > 0, total / count, np.nan)
+                values = np.where(bars_ok & (count > 0),
+                                  total / np.maximum(count, 1.0), np.nan)
             return _compare(values, params.min, params.max)
         total, complete = _span_factory(panel, metric, window, days, near, far)
         values = np.where(complete, total, np.nan)
