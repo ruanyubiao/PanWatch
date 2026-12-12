@@ -91,6 +91,11 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
     flow = data.load_capital_flow(symbol)
     if not flow.get("available"):
         limitations.append("主力资金流未纳入（东财资金流接口不可用）")
+    elif flow.get("degraded"):
+        # 降级不是「没取到」，但口径变了，必须写清 —— 否则会被读成东财主力净额
+        limitations.append(
+            "主力资金流已降级（东财接口不可用，用库内量价推算的流向代理，不是主力净额口径）"
+        )
 
     news = data.load_news(snapshot.get("name") or name or symbol)
     if not news.get("available"):
@@ -189,6 +194,12 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
     phase = data.market_phase()
     if phase.get("calendar") == "approx":
         limitations.append("交易日历不可用（行情库与指数快照都没取到），市场阶段按工作日近似")
+    elif phase.get("calendar") == "db_approx":
+        last_day = phase.get("last_trade_date") or "未知"
+        limitations.append(
+            f"交易日历已退到 trade_calendar（今天还没入库、实时指数快照不可用），"
+            f"上一交易日 {last_day}，今天是否开市按工作日近似"
+        )
 
     for key, label in (
         ("ma20", "MA20"),
@@ -248,6 +259,8 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
                 "billboard": billboard,
                 # 板块可能降级到库内证监会行业，面板要标出来
                 "boards": boards,
+                # 资金流可能降级成库内量价推算的代理值，口径不同必须标
+                "capital_flow": flow,
             },
         ),
     }

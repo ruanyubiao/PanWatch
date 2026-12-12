@@ -532,8 +532,83 @@ def load_boards(code: str) -> dict[str, Any]:
     return {"available": False, "reason": "板块数据不可用：东财接口不可用，库里也没有行业分类"}
 
 
+def _flow_from_library(code: str, days: int = 5) -> Optional[dict[str, Any]]:
+    """东财资金流不可用时的库内兜底：用库内量价推算「资金流向代理」。
+
+    口径（必须和东财主力净额区分开）
+    --------------------------------
+    ``clv = (2*close - high - low) / (high - low)`` 是收盘价在当日区间里的位置
+    （-1~1，收盘贴跌停是 -1、贴涨停是 +1），``mfv = clv * amount`` 就是「收盘越
+    靠上沿，越多的成交额算作流入」。这是 money flow volume 的经典做法，只能回答
+    **钱往哪个方向使劲**，不是东财按单笔金额分档统计的主力净额 —— 两种口径不能
+    等量替换，所以返回里带 ``degraded=True``，提示词和数据源面板都要标出来。
+
+    用 ``traded = 1`` 过滤停牌日：停牌那几行价格沿用前一日，算出来的 clv 恒为
+    0，留在序列里会把「近 5 日」稀释成「近 5 个日历行」，而不是 5 个交易日。
+    """
+    try:
+        conn = _connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT trade_date, high, low, close, amount FROM stock_daily "
+                    "WHERE code = %s AND traded = 1 ORDER BY trade_date DESC LIMIT %s",
+                    (code[-6:], int(max(days, 1))),
+                )
+                rows = cur.fetchall() or []
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001 - 兜底失败就退回「未纳入」，不抛
+        logger.warning("资金流兜底读库失败 %s：%s", code, exc)
+        return None
+
+    recent: list[dict[str, Any]] = []
+    for row in reversed(rows):
+        high = _f(row.get("high"))
+        low = _f(row.get("low"))
+        close = _f(row.get("close"))
+        amount = _f(row.get("amount"))
+        if high is None or low is None or close is None or amount is None:
+            continue
+        span = high - low
+        clv = 0.0 if span <= 0 else max(-1.0, min(1.0, (2 * close - high - low) / span))
+        day = row.get("trade_date")
+        if isinstance(day, _dt.datetime):
+            date_s = day.date().isoformat()
+        elif isinstance(day, _dt.date):
+            date_s = day.isoformat()
+        else:
+            date_s = str(day)[:10]
+        recent.append(
+            {
+                "date": date_s,
+                "main_net": round(clv * amount, 2),
+                "clv": round(clv, 4),
+                "amount": amount,
+                "main_net_pct": None,
+            }
+        )
+
+    if not recent:
+        return None
+    return {
+        "available": True,
+        "degraded": True,
+        "method": "clv_amount",
+        "degraded_source": "本机行情库 · 量价推算（东财接口不可用，已降级）",
+        "reason": "口径：收盘价在当日区间的位置×成交额推算，不是东财主力净额",
+        "latest": recent[-1],
+        "recent": recent,
+        "sum_main_net": sum(x["main_net"] for x in recent),
+    }
+
+
 def load_capital_flow(code: str, days: int = 5) -> dict[str, Any]:
-    """主力资金流（东财 fflow daykline）。单位为元，**不做单位换算**，由提示词格式化。"""
+    """主力资金流（东财 fflow daykline）。单位为元，**不做单位换算**，由提示词格式化。
+
+    东财 ``push2his`` 被限流（这台的出口 IP 会偶发被 reset）时，退到
+    :func:`_flow_from_library` 用库内量价推算代理值，并标 ``degraded``。
+    """
     try:
         resp = _http_get(
             "https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get",
@@ -551,8 +626,14 @@ def load_capital_flow(code: str, days: int = 5) -> dict[str, Any]:
         klines = ((resp.json() or {}).get("data") or {}).get("klines") or []
     except Exception as exc:  # noqa: BLE001
         logger.warning("取资金流失败 %s：%s", code, exc)
+        fallback = _flow_from_library(code, days)
+        if fallback:
+            return fallback
         return {"available": False, "reason": f"资金流不可用：{exc}"}
     if not klines:
+        fallback = _flow_from_library(code, days)
+        if fallback:
+            return fallback
         return {"available": False, "reason": "资金流为空"}
 
     def row(line: str) -> dict[str, Any]:

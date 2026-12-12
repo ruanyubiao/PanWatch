@@ -277,8 +277,25 @@ def build_user_prompt(
     else:
         lines.append(f"- 未纳入（{boards.get('reason') or '板块数据不可用'}）")
 
-    lines += ["", "## 主力资金流（来源：东财，单位：元）"]
-    if flow.get("available"):
+    if flow.get("degraded"):
+        lines += [
+            "",
+            "## 主力资金流向（降级：由库内量价推算，不是东财主力净额）",
+            "- 口径：收盘价在当日区间的位置（-1~1）×当日成交额，正数=偏向流入，负数=偏向流出",
+            "- 这是方向代理值，**不能与「主力净流入 X 亿」的表述混用**，也不能据此说「主力在吸筹/出货」",
+        ]
+        latest = flow.get("latest") or {}
+        lines.append(
+            f"- {latest.get('date')} 流向代理 {_money(latest.get('main_net'))}"
+            f"（收盘位置 {latest.get('clv')}，成交额 {_money(latest.get('amount'))}）"
+        )
+        recent = flow.get("recent") or []
+        if len(recent) > 1:
+            seq = "、".join(f"{r.get('date')[-5:]} {_money(r.get('main_net'))}" for r in recent)
+            lines.append(f"- 近{len(recent)}个交易日流向代理：{seq}")
+            lines.append(f"- 近{len(recent)}日合计：{_money(flow.get('sum_main_net'))}")
+    elif flow.get("available"):
+        lines += ["", "## 主力资金流（来源：东财，单位：元）"]
         latest = flow.get("latest") or {}
         lines.append(
             f"- {latest.get('date')} 主力净流入 {_money(latest.get('main_net'))}"
@@ -291,6 +308,7 @@ def build_user_prompt(
             lines.append(f"- 近{len(recent)}个交易日主力净流入：{seq}")
             lines.append(f"- 近{len(recent)}日合计：{_money(flow.get('sum_main_net'))}")
     else:
+        lines += ["", "## 主力资金流（来源：东财，单位：元）"]
         lines.append(f"- 未纳入（{flow.get('reason') or '资金流不可用'}）")
 
     lines += ["", "## 消息面（东财新闻搜索，按时间倒序）"]
