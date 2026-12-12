@@ -185,6 +185,11 @@ def build_user_prompt(
     billboard: Optional[dict[str, Any]] = None,
     popularity: Optional[dict[str, Any]] = None,
     northbound: Optional[dict[str, Any]] = None,
+    block_trade: Optional[dict[str, Any]] = None,
+    unlock: Optional[dict[str, Any]] = None,
+    holders: Optional[dict[str, Any]] = None,
+    dividend: Optional[dict[str, Any]] = None,
+    pledge: Optional[dict[str, Any]] = None,
 ) -> str:
     """把取到的数据拼成事实表。缺什么，就在「数据缺口」里点名。"""
     name = snapshot.get("name") or snapshot.get("code")
@@ -454,6 +459,126 @@ def build_user_prompt(
             )
     else:
         lines.append(f"- 未纳入（{pop.get('reason') or '人气榜未取到'}）")
+
+    bt = block_trade or {}
+    lines += ["", "## 大宗交易（来源：东财数据中心，近半年；价格元 / 数量股 / 金额元）"]
+    if bt.get("available"):
+        lines.append(
+            f"- 近 {bt.get('window_days')} 天共 {bt.get('count')} 笔，合计成交 {_money(bt.get('total_amount'))}，"
+            f"其中折价超 5% 的 {bt.get('discount_count')} 笔"
+        )
+        for item in (bt.get("items") or [])[:5]:
+            lines.append(
+                f"- [{item.get('date')}] 成交价 {_num(item.get('price'))} 元，"
+                f"数量 {_num(item.get('volume_shares'))} 股，金额 {_money(item.get('amount'))}，"
+                f"溢价率 {_num(item.get('premium_pct'))}%"
+                + (f"；买方 {item.get('buyer')}" if item.get("buyer") else "")
+                + (f"；卖方 {item.get('seller')}" if item.get("seller") else "")
+            )
+        lines.append(
+            "- 大宗折价成交多为减持出货，溢价成交多为机构接盘；但单笔金额很小（百万级）时意义有限。"
+        )
+    elif bt.get("empty"):
+        lines.append(f"- {bt.get('reason')}（接口正常，**不得**写成「数据缺失/没取到」）")
+    else:
+        lines.append(f"- 未纳入（{bt.get('reason') or '大宗交易未取到'}）")
+
+    ul = unlock or {}
+    lines += ["", "## 限售解禁（来源：东财数据中心；股数万股 / 市值万元）"]
+    if ul.get("available"):
+        if ul.get("upcoming"):
+            lines.append(f"- 未来 120 天有 {len(ul['upcoming'])} 批解禁：")
+            for item in ul["upcoming"][:5]:
+                tail = (
+                    f"，占流通股 {_num(item.get('float_ratio_pct'))}%"
+                    if item.get("float_ratio_pct") is not None
+                    else ""
+                )
+                lines.append(
+                    f"- [{item.get('date')}] {item.get('type') or '解禁'}，"
+                    f"{_num(item.get('shares_wan'))} 万股，市值 {_num(item.get('market_cap_wan'))} 万元{tail}"
+                )
+            lines.append(
+                "- 未来解禁是**尚未释放**的供给压力：不等于一定会减持，但必须计入风险评估。"
+            )
+        else:
+            lines.append("- 未来 120 天没有解禁安排（近期没有新增供给）。")
+        if ul.get("recent"):
+            lines.append(f"- 近 1 年已解禁 {len(ul['recent'])} 批（这部分压力已经落地）：")
+            for item in ul["recent"][:3]:
+                lines.append(
+                    f"- [{item.get('date')}] {item.get('type') or '解禁'}，"
+                    f"{_num(item.get('shares_wan'))} 万股"
+                )
+    elif ul.get("empty"):
+        lines.append(f"- {ul.get('reason')}（接口正常，**不得**写成「数据缺失」）")
+    else:
+        lines.append(f"- 未纳入（{ul.get('reason') or '解禁未取到'}）")
+
+    hd = holders or {}
+    lines += ["", "## 股东户数（来源：东财数据中心，最新一期）"]
+    if hd.get("available"):
+        change = ""
+        if hd.get("change_pct") is not None:
+            change = (
+                f"，较上期（{hd.get('prev_date')}）{_num(hd.get('change'))} 户、"
+                f"{_num(hd.get('change_pct'))}%"
+            )
+        lines.append(f"- {hd.get('date')}：{_num(hd.get('holder_num'))} 户{change}")
+        lines.append(
+            f"- 户均持股市值 {_num(hd.get('avg_market_cap'))} 元，"
+            f"户均持股 {_num(hd.get('avg_hold_shares'))} 股"
+        )
+        lines.append(
+            "- 户数减少通常意味着筹码向少数人集中；但单期变化不等于趋势，不能单独当买卖依据。"
+        )
+    elif hd.get("empty"):
+        lines.append(f"- {hd.get('reason')}（接口正常，**不得**写成「数据缺失」）")
+    else:
+        lines.append(f"- 未纳入（{hd.get('reason') or '股东户数未取到'}）")
+
+    dv = dividend or {}
+    lines += ["", "## 分红送配（来源：东财数据中心；元 / 每 10 股、股 / 每 10 股，税前）"]
+    if dv.get("available"):
+        for item in (dv.get("items") or [])[:5]:
+            parts = []
+            if item.get("cash_per_10"):
+                parts.append(f"派 {_num(item['cash_per_10'])} 元")
+            if item.get("bonus_per_10"):
+                parts.append(f"送 {_num(item['bonus_per_10'])} 股")
+            if item.get("transfer_per_10"):
+                parts.append(f"转增 {_num(item['transfer_per_10'])} 股")
+            plan = "／".join(parts) or "无派送"
+            mark = "（未实施）" if item.get("planned") else ""
+            lines.append(
+                f"- 报告期 {item.get('report_date') or '—'}：每 10 股 {plan}，"
+                f"除权日 {item.get('ex_date') or '未定'}{mark}"
+            )
+        lines.append(
+            "- 分红高低本身不构成买卖理由；股息率要用当日股价折算，**不得**自行算出后当成结论。"
+        )
+    elif dv.get("empty"):
+        lines.append(f"- {dv.get('reason')}（接口正常，**不得**写成「数据缺失」）")
+    else:
+        lines.append(f"- 未纳入（{dv.get('reason') or '分红送配未取到'}）")
+
+    pl = pledge or {}
+    lines += ["", "## 股权质押（来源：东财数据中心，最新快照；股数万股 / 市值万元）"]
+    if pl.get("available"):
+        risk_txt = {
+            "high": "高（>30%，需警惕平仓/爆仓风险）",
+            "mid": "中等（10%~30%）",
+            "low": "低（≤10%）",
+        }.get(pl.get("risk") or "low", "低")
+        lines.append(
+            f"- {pl.get('date')} 质押比例 {_num(pl.get('ratio_pct'))}%（风险档：{risk_txt}），"
+            f"质押 {_num(pl.get('pledged_shares_wan'))} 万股、市值 {_num(pl.get('market_cap_wan'))} 万元"
+        )
+        lines.append("- 质押比例低只说明没有这一项风险，**不能**当成利好。")
+    elif pl.get("empty"):
+        lines.append(f"- {pl.get('reason')}（接口正常，**不得**写成「数据缺失」）")
+    else:
+        lines.append(f"- 未纳入（{pl.get('reason') or '质押未取到'}）")
 
     lines += ["", "## 数据缺口（必须写进报告，不得当作“已确认无风险”）"]
     if limitations:

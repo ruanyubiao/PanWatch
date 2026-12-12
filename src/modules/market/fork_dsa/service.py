@@ -124,6 +124,48 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
     if not northbound.get("available"):
         limitations.append(f"北向资金未纳入（{northbound.get('reason') or '无北向活跃数据'}）")
 
+    # 事件与治理面：五块都免 key，「零条」在这几张表里是常态（全流通老股没有解禁、
+    # 干净公司没有质押），所以空结果和接口失败在 limitations 里必须分开写。
+    block_trade = sources.load_block_trades(symbol)
+    if not block_trade.get("available"):
+        reason = block_trade.get("reason") or "无大宗交易"
+        if block_trade.get("empty"):
+            limitations.append(f"大宗交易近半年无记录：{reason}")
+        else:
+            limitations.append(f"大宗交易未纳入（{reason}）")
+
+    unlock = sources.load_unlock(symbol)
+    if not unlock.get("available"):
+        reason = unlock.get("reason") or "无解禁记录"
+        if unlock.get("empty"):
+            limitations.append(f"限售解禁无安排：{reason}")
+        else:
+            limitations.append(f"限售解禁未纳入（{reason}）")
+
+    holders = sources.load_holder_count(symbol)
+    if not holders.get("available"):
+        reason = holders.get("reason") or "无股东户数"
+        if holders.get("empty"):
+            limitations.append(f"股东户数无披露：{reason}")
+        else:
+            limitations.append(f"股东户数未纳入（{reason}）")
+
+    dividend = sources.load_dividend(symbol)
+    if not dividend.get("available"):
+        reason = dividend.get("reason") or "无分红记录"
+        if dividend.get("empty"):
+            limitations.append(f"分红送配无记录：{reason}")
+        else:
+            limitations.append(f"分红送配未纳入（{reason}）")
+
+    pledge = sources.load_pledge(symbol)
+    if not pledge.get("available"):
+        reason = pledge.get("reason") or "无质押记录"
+        if pledge.get("empty"):
+            limitations.append(f"股权质押无记录：{reason}")
+        else:
+            limitations.append(f"股权质押未纳入（{reason}）")
+
     phase = data.market_phase()
     if phase.get("calendar") == "approx":
         limitations.append("交易日历不可用（行情库与指数快照都没取到），市场阶段按工作日近似")
@@ -151,6 +193,11 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
         "billboard": billboard,
         "popularity": popularity,
         "northbound": northbound,
+        "block_trade": block_trade,
+        "unlock": unlock,
+        "holders": holders,
+        "dividend": dividend,
+        "pledge": pledge,
         "phase": phase,
         "limitations": limitations,
         # 页面「数据源」面板要的行：每个模块一条，状态 ok / empty / unavailable
@@ -169,6 +216,11 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
                     "billboard": _avail(billboard),
                     "popularity": _avail(popularity),
                     "northbound": _avail(northbound),
+                    "block_trade": _avail(block_trade),
+                    "unlock": _avail(unlock),
+                    "holders": _avail(holders),
+                    "dividend": _avail(dividend),
+                    "pledge": _avail(pledge),
                 }
             ),
             {
@@ -199,6 +251,11 @@ def _run_model(
         billboard=collected.get("billboard"),
         popularity=collected.get("popularity"),
         northbound=collected.get("northbound"),
+        block_trade=collected.get("block_trade"),
+        unlock=collected.get("unlock"),
+        holders=collected.get("holders"),
+        dividend=collected.get("dividend"),
+        pledge=collected.get("pledge"),
     )
     client = get_configured_failover_client(db, model_id)
 

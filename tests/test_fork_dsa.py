@@ -1631,3 +1631,258 @@ def test_snapshot_as_of_reads_up_to_that_day_only(monkeypatch):
     assert any("trade_date <= %s" in sql for sql in executed["sql"])
     # 没有日线 → available=False，但 SQL 已经按日期过滤过了（这一步就是本用例要钉的）
     assert result["available"] is False
+
+
+# ── 事件与治理面：大宗交易 / 限售解禁 / 股东户数 / 分红送配 / 股权质押 ──────
+#
+# 这批用例钉住三件事：
+# 1. 单位换算（溢价率是小数比率、股东户数变化已经是百分数 —— 前者要乘 100，后者不能再乘）；
+# 2. 时间窗（东财这几个接口默认按时间正序返回，不卡窗口会把九年前的记录当「最近」）；
+# 3. 空结果 ≠ 取数失败（全流通老股没有解禁、干净公司没有质押，都是真实空结果）。
+
+import datetime as _dt
+
+
+def test_block_trade_converts_ratio_and_drops_stale_rows(monkeypatch):
+    today = _dt.date.today()
+    recent = (today - _dt.timedelta(days=10)).isoformat()
+    stale = (today - _dt.timedelta(days=900)).isoformat()
+
+    monkeypatch.setattr(
+        sources,
+        "_get_json",
+        lambda *a, **kw: {
+            "result": {
+                "data": [
+                    {
+                        "TRADE_DATE": f"{recent} 00:00:00",
+                        "DEAL_PRICE": 10.5,
+                        "DEAL_VOLUME": 200000,
+                        "DEAL_AMT": 2100000,
+                        "PREMIUM_RATIO": -0.082,
+                        "BUYER_NAME": "某营业部",
+                        "SELLER_NAME": "某股东",
+                    },
+                    # 接口忽略日期过滤时也不能算进来
+                    {
+                        "TRADE_DATE": f"{stale} 00:00:00",
+                        "DEAL_PRICE": 9.0,
+                        "DEAL_VOLUME": 100,
+                        "DEAL_AMT": 900,
+                        "PREMIUM_RATIO": 0.0,
+                    },
+                ]
+            }
+        },
+    )
+    got = sources.load_block_trades("600519")
+    assert got["available"] is True
+    assert got["count"] == 1
+    assert got["items"][0]["premium_pct"] == -8.2  # 小数比率 → 百分数
+    assert got["discount_count"] == 1
+    assert got["total_amount"] == 2100000
+
+
+def test_block_trade_empty_is_not_failure(monkeypatch):
+    monkeypatch.setattr(sources, "_get_json", lambda *a, **kw: {"result": {"data": []}})
+    got = sources.load_block_trades("600519")
+    assert got["available"] is False
+    assert got["empty"] is True
+    assert "没有大宗交易" in got["reason"]
+
+
+def test_block_trade_interface_failure_is_not_empty(monkeypatch):
+    def boom(*a, **kw):
+        raise RuntimeError("502")
+
+    monkeypatch.setattr(sources, "_get_json", boom)
+    got = sources.load_block_trades("600519")
+    assert got["available"] is False
+    assert not got.get("empty")
+    assert "不可用" in got["reason"]
+
+
+def test_unlock_splits_upcoming_and_recent(monkeypatch):
+    """未来解禁是「还没释放的供给」，刚解禁完是「压力已落地」，两者不能混成一个列表"""
+    today = _dt.date.today()
+    future = (today + _dt.timedelta(days=30)).isoformat()
+    past = (today - _dt.timedelta(days=60)).isoformat()
+    calls = {"n": 0}
+
+    def fake_get(url, params, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:  # 第一次查未来窗口
+            return {
+                "result": {
+                    "data": [
+                        {
+                            "FREE_DATE": f"{future} 00:00:00",
+                            "CURRENT_FREE_SHARES": 964.2,
+                            "LIFT_MARKET_CAP": 3837.5,
+                            "FREE_SHARES_TYPE": "股权激励限售股份",
+                            "FREE_RATIO": 1.2,
+                        }
+                    ]
+                }
+            }
+        return {
+            "result": {
+                "data": [
+                    {
+                        "FREE_DATE": f"{past} 00:00:00",
+                        "CURRENT_FREE_SHARES": 100.0,
+                        "LIFT_MARKET_CAP": 1000.0,
+                        "FREE_SHARES_TYPE": "首发原股东限售股份",
+                    }
+                ]
+            }
+        }
+
+    monkeypatch.setattr(sources, "_get_json", fake_get)
+    got = sources.load_unlock("002196")
+    assert got["available"] is True
+    assert got["next_date"] == future and got["next_shares_wan"] == 964.2
+    assert got["upcoming"][0]["type"] == "股权激励限售股份"
+    assert got["recent"][0]["date"] == past
+
+
+def test_unlock_no_records_is_a_verified_empty(monkeypatch):
+    monkeypatch.setattr(sources, "_get_json", lambda *a, **kw: {"result": {"data": []}})
+    got = sources.load_unlock("600519")
+    assert got["available"] is False
+    assert got["empty"] is True
+    assert "没有解禁记录" in got["reason"]
+
+
+def test_holder_count_keeps_percent_as_is(monkeypatch):
+    """HOLDER_NUM_RATIO 已经是百分数（-6.09 = 减少 6.09%），不能再乘 100"""
+    monkeypatch.setattr(
+        sources,
+        "_get_json",
+        lambda *a, **kw: {
+            "result": {
+                "data": [
+                    {
+                        "END_DATE": "2026-09-30 00:00:00",
+                        "PRE_END_DATE": "2026-06-30 00:00:00",
+                        "HOLDER_NUM": 278364,
+                        "HOLDER_NUM_CHANGE": -18040,
+                        "HOLDER_NUM_RATIO": -6.086,
+                        "AVG_MARKET_CAP": 5652231.26,
+                        "AVG_HOLD_NUM": 4490.8,
+                    }
+                ]
+            }
+        },
+    )
+    got = sources.load_holder_count("600519")
+    assert got["available"] is True
+    assert got["change_pct"] == -6.086
+    assert got["date"] == "2026-09-30" and got["prev_date"] == "2026-06-30"
+
+
+def test_dividend_flags_unimplemented_plans(monkeypatch):
+    today = _dt.date.today()
+    future = (today + _dt.timedelta(days=20)).isoformat()
+    past = (today - _dt.timedelta(days=200)).isoformat()
+
+    monkeypatch.setattr(
+        sources,
+        "_get_json",
+        lambda *a, **kw: {
+            "result": {
+                "data": [
+                    {
+                        "REPORT_DATE": "2025-12-31 00:00:00",
+                        "EX_DIVIDEND_DATE": f"{future} 00:00:00",
+                        "PRETAX_BONUS_RMB": 6.0,
+                        "BONUS_IT_RATIO": None,
+                        "BONUS_RATIO": None,
+                        "ASSIGN_PROGRESS": "董事会预案",
+                    },
+                    {
+                        "REPORT_DATE": "2024-12-31 00:00:00",
+                        "EX_DIVIDEND_DATE": f"{past} 00:00:00",
+                        "PRETAX_BONUS_RMB": 23.8,
+                        "BONUS_IT_RATIO": 0,
+                        "BONUS_RATIO": 0,
+                        "ASSIGN_PROGRESS": "实施分配",
+                    },
+                ]
+            }
+        },
+    )
+    got = sources.load_dividend("600519")
+    assert got["available"] is True
+    assert got["items"][0]["planned"] is True
+    assert got["items"][1]["planned"] is False
+    assert got["latest_ex_date"] == past
+    assert got["items"][1]["cash_per_10"] == 23.8
+
+
+def test_pledge_risk_tiers(monkeypatch):
+    for ratio, expected in ((35.0, "high"), (15.0, "mid"), (0.15, "low")):
+        monkeypatch.setattr(
+            sources,
+            "_get_json",
+            lambda *a, _r=ratio, **kw: {
+                "result": {
+                    "data": [
+                        {
+                            "TRADE_DATE": "2026-12-11 00:00:00",
+                            "PLEDGE_RATIO": _r,
+                            "REPURCHASE_BALANCE": 186.3,
+                            "PLEDGE_MARKET_CAP": 287274.6,
+                            "PLEDGE_DEAL_NUM": 23,
+                        }
+                    ]
+                }
+            },
+        )
+        got = sources.load_pledge("600519")
+        assert got["available"] is True
+        assert got["risk"] == expected, ratio
+
+
+def test_new_modules_appear_in_panel_without_apikey():
+    keys = {row["key"] for row in sources.MODULE_CATALOG}
+    assert {"block_trade", "unlock", "holders", "dividend", "pledge"} <= keys
+    rows = sources.module_status({})
+    shown = {row["key"]: row for row in rows}
+    for key in ("block_trade", "unlock", "holders", "dividend", "pledge"):
+        assert shown[key]["requires_key"] is False
+        assert shown[key]["status"] == "unavailable"  # 没取到就报不可用，不会伪装成「未配置」
+        assert shown[key]["source"]
+
+
+def test_prompt_carries_event_and_governance_sections():
+    text = prompt_mod.build_user_prompt(
+        snapshot=_snapshot(),
+        phase={"phase": "closed", "label": "盘后", "market_local_time": "2026-12-11 16:00"},
+        boards={"available": True, "industry": "白酒", "region": "贵州", "concepts": []},
+        flow={"available": True, "latest": {"main_net": 1.0e7}},
+        news={"available": True, "items": []},
+        limitations=[],
+        block_trade={
+            "available": True,
+            "window_days": 180,
+            "count": 1,
+            "total_amount": 2100000,
+            "discount_count": 1,
+            "items": [{"date": "2026-12-01", "price": 10.5, "volume_shares": 200000, "amount": 2100000, "premium_pct": -8.2}],
+        },
+        unlock={
+            "available": True,
+            "upcoming": [{"date": "2027-01-10", "shares_wan": 964.2, "market_cap_wan": 3837.5, "type": "股权激励限售股份", "float_ratio_pct": 1.2}],
+            "recent": [{"date": "2026-06-01", "shares_wan": 100.0}],
+        },
+        holders={"available": True, "date": "2026-09-30", "prev_date": "2026-06-30", "holder_num": 278364, "change": -18040, "change_pct": -6.086, "avg_market_cap": 5652231.26, "avg_hold_shares": 4490.8},
+        dividend={"available": True, "items": [{"report_date": "2024-12-31", "ex_date": "2025-06-20", "cash_per_10": 23.8, "planned": False}]},
+        pledge={"available": True, "date": "2026-12-11", "ratio_pct": 0.15, "pledged_shares_wan": 186.3, "market_cap_wan": 287274.6, "risk": "low"},
+    )
+    assert "## 大宗交易" in text and "-8.20%" in text
+    assert "## 限售解禁" in text and "未来 120 天有 1 批解禁" in text
+    assert "近 1 年已解禁 1 批" in text
+    assert "## 股东户数" in text and "278364.00 户" in text
+    assert "## 分红送配" in text and "派 23.80 元" in text
+    assert "## 股权质押" in text and "低（≤10%）" in text

@@ -93,6 +93,44 @@ MODULE_CATALOG: tuple[dict[str, Any], ...] = (
         "note": "个股每日北向净买额自 2024-08-19 起交易所不再披露，"
         "本页用「季度持股快照」看外资持仓，用「十大成交活跃股」看当日活跃度",
     },
+    {
+        "key": "block_trade",
+        "label": "大宗交易",
+        "source": "东财数据中心（免 key，近半年）",
+        "requires_key": False,
+        "empty_label": "近半年无大宗",
+        "note_empty": "接口正常、近半年确实没有大宗交易记录（真实空结果，不是取数失败）",
+    },
+    {
+        "key": "unlock",
+        "label": "限售解禁",
+        "source": "东财数据中心（免 key，未来 120 天 + 近 1 年）",
+        "requires_key": False,
+        "empty_label": "无解禁安排",
+        "note_empty": "接口正常、近 1 年没有解禁记录且未来 120 天没有解禁安排（全流通老股常见）",
+    },
+    {
+        "key": "holders",
+        "label": "股东户数",
+        "source": "东财数据中心（免 key，最新一期）",
+        "requires_key": False,
+        "empty_label": "无披露",
+    },
+    {
+        "key": "dividend",
+        "label": "分红送配",
+        "source": "东财数据中心（免 key，近 5 次）",
+        "requires_key": False,
+        "empty_label": "无分红记录",
+    },
+    {
+        "key": "pledge",
+        "label": "股权质押",
+        "source": "东财数据中心（免 key，最新快照）",
+        "requires_key": False,
+        "empty_label": "无质押记录",
+        "note_empty": "接口正常、该股没有股权质押记录（真实空结果，不是取数失败）",
+    },
 )
 
 
@@ -897,4 +935,287 @@ def load_popularity(code: str) -> dict[str, Any]:
         return {"available": False, "reason": f"人气榜接口不可用：{exc}"}
 
     return {"available": True, "rank": rank, "scope": scope}
+
+
+# ── 事件与治理面：大宗交易 / 限售解禁 / 股东户数 / 分红送配 / 股权质押 ──────
+#
+# 这五块回答的是「谁在卖、谁马上要卖、筹码在集中还是分散、股东回报多少、
+# 大股东有没有把股票押出去」。全部走东财数据中心公开接口，**免 key**，
+# 与前面几块共用同一个「数据源」面板。
+#
+# 单位一律与别的接口交叉核过（不是照字段名猜）：这类表最容易出错的就是量纲，
+# 差一个数量级，模型就会把「186 万股」写成「186 股」，而报告里看不出异常。
+
+_DC = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+_DC_REF = "https://data.eastmoney.com/"
+
+
+def _dc_query(
+    report: str,
+    filt: str,
+    *,
+    sort: Optional[str] = None,
+    types: int = -1,
+    size: int = 5,
+) -> list[dict[str, Any]]:
+    """东财数据中心通用查询，返回 ``result.data``（空则 ``[]``）。"""
+    params: dict[str, Any] = {
+        "reportName": report,
+        "columns": "ALL",
+        "pageNumber": 1,
+        "pageSize": size,
+        "source": "WEB",
+        "client": "WEB",
+        "filter": filt,
+    }
+    if sort:
+        params["sortColumns"] = sort
+        params["sortTypes"] = types
+    payload = _get_json(_DC, params, referer=_DC_REF)
+    return ((payload or {}).get("result") or {}).get("data") or []
+
+
+def _day(value: Any) -> Optional[str]:
+    """``"2026-12-11 00:00:00"`` → ``"2026-12-11"``；脏值给 None。"""
+    text = str(value or "")[:10]
+    return text if len(text) == 10 and text[4] == "-" else None
+
+
+def load_block_trades(code: str, *, limit: int = 5, lookback_days: int = 180) -> dict[str, Any]:
+    """近期大宗交易（东财 ``RPT_DATA_BLOCKTRADE``）。
+
+    单位（与成交额交叉核过）：``DEAL_PRICE`` 元、``DEAL_VOLUME`` 股、``DEAL_AMT`` 元；
+    ``PREMIUM_RATIO`` 是**小数比率**（0.0003 = 溢价 0.03%），这里换成百分数，
+    正 = 溢价成交、负 = 折价成交。
+
+    为什么必须自己卡时间窗：这个接口默认按时间**正序**返回，不设窗口时
+    600519 的第一条是 2017-12-04 —— 直接取 rows[0] 会把九年前的一笔当「最近的大宗」。
+    """
+    today = _dt.date.today()
+    since = (today - _dt.timedelta(days=lookback_days)).isoformat()
+    try:
+        rows = _dc_query(
+            "RPT_DATA_BLOCKTRADE",
+            f'(SECURITY_CODE="{code}")(TRADE_DATE>=\'{since}\')',
+            sort="TRADE_DATE",
+            size=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("取大宗交易失败 %s：%s", code, exc)
+        return {"available": False, "reason": f"大宗交易接口不可用：{exc}"}
+
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        date = _day(row.get("TRADE_DATE"))
+        if not date or date < since:
+            # 接口万一忽略了日期过滤：宁可不给，也不能把旧记录写成「近期」
+            continue
+        premium = _float(row.get("PREMIUM_RATIO"))
+        items.append(
+            {
+                "date": date,
+                "price": _float(row.get("DEAL_PRICE")),
+                "volume_shares": _float(row.get("DEAL_VOLUME")),
+                "amount": _float(row.get("DEAL_AMT")),
+                "premium_pct": round(premium * 100, 2) if premium is not None else None,
+                "buyer": (row.get("BUYER_NAME") or "").strip() or None,
+                "seller": (row.get("SELLER_NAME") or "").strip() or None,
+            }
+        )
+    if not items:
+        return {
+            "available": False,
+            "empty": True,
+            "reason": f"近 {lookback_days} 天没有大宗交易记录（接口正常，是真实空结果）",
+        }
+    return {
+        "available": True,
+        "window_days": lookback_days,
+        "count": len(items),
+        "total_amount": sum(it.get("amount") or 0 for it in items),
+        # 折价 >5% 的大宗通常是减持出货，溢价成交多为机构接盘：数量单独统计
+        "discount_count": sum(1 for it in items if (it.get("premium_pct") or 0) < -5),
+        "items": items,
+    }
+
+
+def _lift_item(row: dict[str, Any]) -> dict[str, Any]:
+    ratio = _float(row.get("FREE_RATIO"))
+    return {
+        "date": _day(row.get("FREE_DATE")),
+        "shares_wan": _float(row.get("CURRENT_FREE_SHARES")),
+        "market_cap_wan": _float(row.get("LIFT_MARKET_CAP")),
+        "type": (row.get("FREE_SHARES_TYPE") or "").strip() or None,
+        "float_ratio_pct": ratio,
+        "holders": row.get("BATCH_HOLDER_NUM"),
+    }
+
+
+def load_unlock(code: str, *, upcoming_days: int = 120, past_days: int = 365) -> dict[str, Any]:
+    """限售解禁（东财 ``RPT_LIFT_STAGE``）。
+
+    单位（以 002196 交叉核过：964.2 万股 × 约 3.98 元 ≈ 3837 万元市值）：
+    ``CURRENT_FREE_SHARES`` **万股**、``LIFT_MARKET_CAP`` **万元**、
+    ``FREE_RATIO`` 百分数（占流通股）。
+
+    「未来要解禁」是还没释放的供给压力，「刚解禁过」是压力已经落地，两者含义相反，
+    所以分成 ``upcoming`` / ``recent`` 两组，绝不混成一个列表让模型自己猜先后。
+    """
+    today = _dt.date.today()
+    end = (today + _dt.timedelta(days=upcoming_days)).isoformat()
+    begin = (today - _dt.timedelta(days=past_days)).isoformat()
+    try:
+        up_rows = _dc_query(
+            "RPT_LIFT_STAGE",
+            f'(SECURITY_CODE="{code}")(FREE_DATE>=\'{today.isoformat()}\')(FREE_DATE<=\'{end}\')',
+            sort="FREE_DATE",
+            types=1,
+            size=5,
+        )
+        past_rows = _dc_query(
+            "RPT_LIFT_STAGE",
+            f'(SECURITY_CODE="{code}")(FREE_DATE<\'{today.isoformat()}\')(FREE_DATE>=\'{begin}\')',
+            sort="FREE_DATE",
+            size=3,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("取限售解禁失败 %s：%s", code, exc)
+        return {"available": False, "reason": f"限售解禁接口不可用：{exc}"}
+
+    upcoming = [_lift_item(r) for r in up_rows if _day(r.get("FREE_DATE"))]
+    recent = [_lift_item(r) for r in past_rows if _day(r.get("FREE_DATE"))]
+    if not upcoming and not recent:
+        return {
+            "available": False,
+            "empty": True,
+            "reason": (
+                f"近 {past_days // 365} 年没有解禁记录、未来 {upcoming_days} 天也没有解禁安排"
+                "（接口正常，真实空结果；全流通老股常见）"
+            ),
+        }
+    return {
+        "available": True,
+        "upcoming": upcoming,
+        "recent": recent,
+        "next_date": upcoming[0]["date"] if upcoming else None,
+        "next_shares_wan": upcoming[0]["shares_wan"] if upcoming else None,
+    }
+
+
+def load_holder_count(code: str) -> dict[str, Any]:
+    """股东户数（东财 ``RPT_HOLDERNUMLATEST``，最新一期）。
+
+    ``HOLDER_NUM_RATIO`` 是**百分数**（-6.09 = 减少 6.09%）、``AVG_MARKET_CAP`` 元/户、
+    ``AVG_HOLD_NUM`` 股/户（茅台 2026-09-30：27.84 万户、户均 565 万元市值）。
+
+    读法：户数**减少** = 筹码往少数人手里集中（通常偏多）；户数大增 = 筹码分散。
+    但一期数据只是截面，别当成趋势 —— 所以同时给出上一期日期与变化量。
+    """
+    try:
+        rows = _dc_query("RPT_HOLDERNUMLATEST", f'(SECURITY_CODE="{code}")', size=1)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("取股东户数失败 %s：%s", code, exc)
+        return {"available": False, "reason": f"股东户数接口不可用：{exc}"}
+    if not rows:
+        return {
+            "available": False,
+            "empty": True,
+            "reason": "没有股东户数披露记录（接口正常，真实空结果）",
+        }
+    row = rows[0]
+    return {
+        "available": True,
+        "date": _day(row.get("END_DATE")),
+        "prev_date": _day(row.get("PRE_END_DATE")),
+        "holder_num": row.get("HOLDER_NUM"),
+        "change": row.get("HOLDER_NUM_CHANGE"),
+        "change_pct": _float(row.get("HOLDER_NUM_RATIO")),
+        "avg_market_cap": _float(row.get("AVG_MARKET_CAP")),
+        "avg_hold_shares": _float(row.get("AVG_HOLD_NUM")),
+    }
+
+
+def load_dividend(code: str, *, limit: int = 5) -> dict[str, Any]:
+    """分红送配（东财 ``RPT_SHAREBONUS_DET``，按除权日倒序近 ``limit`` 次）。
+
+    单位：``PRETAX_BONUS_RMB`` 元/**每 10 股**、``BONUS_IT_RATIO`` 送股/10 股、
+    ``BONUS_RATIO`` 转增/10 股（茅台 2001 年报那行是「10 派 6 元」，与 6.0 对得上）。
+
+    只给「税前的每 10 股」原值，不替模型折算股息率 —— 股息率要用当日股价算，
+    折错了它不会自己发现。还没到除权日的标 ``planned=True``。
+    """
+    today = _dt.date.today()
+    try:
+        rows = _dc_query(
+            "RPT_SHAREBONUS_DET",
+            f'(SECURITY_CODE="{code}")',
+            sort="EX_DIVIDEND_DATE",
+            size=limit,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("取分红送配失败 %s：%s", code, exc)
+        return {"available": False, "reason": f"分红送配接口不可用：{exc}"}
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        ex_date = _day(row.get("EX_DIVIDEND_DATE"))
+        items.append(
+            {
+                "report_date": _day(row.get("REPORT_DATE")),
+                "plan_date": _day(row.get("PLAN_NOTICE_DATE")),
+                "ex_date": ex_date,
+                "cash_per_10": _float(row.get("PRETAX_BONUS_RMB")),
+                "bonus_per_10": _float(row.get("BONUS_IT_RATIO")),
+                "transfer_per_10": _float(row.get("BONUS_RATIO")),
+                "progress": (row.get("ASSIGN_PROGRESS") or "").strip() or None,
+                "planned": bool(ex_date and ex_date > today.isoformat()),
+            }
+        )
+    if not items:
+        return {
+            "available": False,
+            "empty": True,
+            "reason": "没有分红送配记录（接口正常，真实空结果）",
+        }
+    done = [it for it in items if not it["planned"]]
+    return {
+        "available": True,
+        "count": len(items),
+        "latest_ex_date": done[0]["ex_date"] if done else None,
+        "items": items,
+    }
+
+
+def load_pledge(code: str) -> dict[str, Any]:
+    """股权质押（东财 ``RPT_CSDC_LIST_NEWEST``，最新快照）。
+
+    单位（三个数互相核过：186.3 万股 × 1542 元 ≈ 28.7 亿元）：
+    ``PLEDGE_RATIO`` 百分数（质押股数占总股本）、``REPURCHASE_BALANCE`` **万股**、
+    ``PLEDGE_MARKET_CAP`` **万元**。
+
+    读法：比例高（>30%）说明大股东资金紧张、有平仓风险；0.1% 这种是正常水平。
+    比例低不等于「利好」，只能说明没有质押风险这一项。
+    """
+    try:
+        rows = _dc_query("RPT_CSDC_LIST_NEWEST", f'(SECURITY_CODE="{code}")', size=1)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("取股权质押失败 %s：%s", code, exc)
+        return {"available": False, "reason": f"股权质押接口不可用：{exc}"}
+    if not rows:
+        return {
+            "available": False,
+            "empty": True,
+            "reason": "没有股权质押记录（接口正常，真实空结果）",
+        }
+    row = rows[0]
+    ratio = _float(row.get("PLEDGE_RATIO"))
+    return {
+        "available": True,
+        "date": _day(row.get("TRADE_DATE")),
+        "ratio_pct": ratio,
+        "pledged_shares_wan": _float(row.get("REPURCHASE_BALANCE")),
+        "market_cap_wan": _float(row.get("PLEDGE_MARKET_CAP")),
+        "deal_num": row.get("PLEDGE_DEAL_NUM"),
+        # 风险档由代码算，不让模型自由裁量：>30% 才算高质押
+        "risk": "high" if (ratio or 0) > 30 else ("mid" if (ratio or 0) > 10 else "low"),
+    }
 
