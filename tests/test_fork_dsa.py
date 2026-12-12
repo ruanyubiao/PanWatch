@@ -256,6 +256,70 @@ def test_store_lifecycle():
     assert store.latest_done("600001") is None
 
 
+def _make_done(symbol: str, n: int) -> list[int]:
+    ids = []
+    for i in range(n):
+        rid = store.create(symbol, f"S{i}")
+        store.mark_running(rid)
+        store.finish(rid, {"summary": {"sentiment_score": i}}, "m")
+        ids.append(rid)
+    return ids
+
+
+def test_prune_keeps_only_recent_reports():
+    """每只票只留最近 N 份：删的是最旧的，最新那份必须还在（历史页要能打开）"""
+    ids = _make_done("T001", 25)
+    # finish() 落库时已经自动清到上限，所以这里先确认自动清理生效
+    assert len(store.history("T001", limit=100)) == store.KEEP_PER_SYMBOL
+    assert ids[-1] == store.latest_done("T001")["id"]
+
+    # 再手动收紧到 10：删的是更旧的那 10 份
+    deleted = store.prune(keep=10, symbol="T001")
+    assert deleted == 10
+    remaining = [r["id"] for r in store.history("T001", limit=100)]
+    assert len(remaining) == 10
+    assert store.latest_done("T001")["id"] == ids[-1]  # 最新那份永远在
+
+
+def test_prune_never_deletes_active_reports():
+    """在跑的、排队的绝不删：那是待办，删了任务就丢了"""
+    _make_done("T002", 3)
+    queued = store.create("T002", "排队中")
+    running = store.create("T002", "在跑")
+    store.mark_running(running)
+
+    store.prune(keep=1, symbol="T002")  # 收到极紧，也只删已结束的
+    assert store.get(queued)["status"] == "queued"
+    assert store.get(running)["status"] == "running"
+    done_left = [r for r in store.history("T002", limit=20) if r["status"] == "done"]
+    assert len(done_left) == 1
+
+
+def test_prune_is_per_symbol():
+    """按票分别计数：A 票超了不影响 B 票"""
+    _make_done("T003", 4)
+    _make_done("T004", 2)
+    total = store.prune(keep=2)
+    assert total >= 2
+    assert len(store.history("T003", limit=20)) == 2
+    assert len(store.history("T004", limit=20)) == 2
+
+
+def test_finish_auto_prunes_without_a_timer():
+    """正常落库路径自己就清，不依赖定时任务（否则没人跑就白设上限）"""
+    for i in range(22):
+        rid = store.create("T005", f"R{i}")
+        store.mark_running(rid)
+        store.finish(rid, {"summary": {"sentiment_score": i}}, "m")
+    assert len(store.history("T005", limit=50)) == store.KEEP_PER_SYMBOL
+
+
+def test_prune_rejects_zero_keep():
+    """keep=0 等于把报告全删光，必须是错误而不是静默执行"""
+    with pytest.raises(ValueError):
+        store.prune(keep=0, symbol="T006")
+
+
 def test_badges_return_latest_done_only():
     """指标列徽章：每只票只回**最新一份** done，且带建议与分数。
 

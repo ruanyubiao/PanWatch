@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from datetime import datetime
@@ -34,6 +35,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from src.platform.runtime.paths import get_data_dir
+
+logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
 
@@ -168,6 +171,50 @@ def recover_stale() -> int:
 # ── 状态推进 ─────────────────────────────────────────────────────────────
 
 
+#: 每只票保留多少份已结束的报告。超出的按 id 从旧到新删。
+#: 这份库只存「最近几次分析长什么样」，不是什么档案库；不留上限会无限长（每份报告
+#: 的 payload 有几 KB 到几十 KB，一天跑几次，一年就是几百 MB）。
+KEEP_PER_SYMBOL = 20
+
+
+def _prune_conn(conn: sqlite3.Connection, symbol: str, keep: int = KEEP_PER_SYMBOL) -> int:
+    """删掉该 symbol 第 keep 份之后的旧报告。**在跑的、排队的永不删。**
+
+    必须排除 queued/running：那两行是待办，删了任务就丢了，而且调用方（finish）
+    刚刚才把自己那条从 running 改成 done，前面可能还排着同票的新任务。
+    """
+    if keep < 1:
+        raise ValueError("keep 必须 ≥ 1（填 0 等于把报告全删光）")
+    cur = conn.execute(
+        "DELETE FROM dsa_reports WHERE id IN ("
+        "  SELECT id FROM ("
+        "    SELECT id, ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY id DESC) AS rn"
+        "    FROM dsa_reports WHERE symbol = ? AND status NOT IN ('queued', 'running')"
+        "  ) WHERE rn > ?"
+        ")",
+        (symbol, keep),
+    )
+    return cur.rowcount or 0
+
+
+def prune(keep: int = KEEP_PER_SYMBOL, symbol: Optional[str] = None) -> int:
+    """一次性清理（命令行/运维用）：每个 symbol 只留最近 ``keep`` 份已结束报告。
+
+    返回删掉的行数。``symbol`` 给了就只清那一只。
+    """
+    init()
+    if keep < 1:
+        raise ValueError("keep 必须 ≥ 1")
+    with _LOCK, _connect() as conn:
+        if symbol:
+            return _prune_conn(conn, symbol, keep)
+        symbols = [row["symbol"] for row in conn.execute("SELECT DISTINCT symbol FROM dsa_reports")]
+        total = 0
+        for sym in symbols:
+            total += _prune_conn(conn, sym, keep)
+        return total
+
+
 def finish(report_id: int, payload: dict[str, Any], model_used: Optional[str]) -> None:
     """写结果。**只在 running 时生效** —— 排队/运行期间被取消的任务结果要丢弃。"""
     with _LOCK, _connect() as conn:
@@ -176,6 +223,14 @@ def finish(report_id: int, payload: dict[str, Any], model_used: Optional[str]) -
             " updated_at=? WHERE id=? AND status='running'",
             (json.dumps(payload, ensure_ascii=False), model_used, _now(), report_id),
         )
+        # 顺手把这一只的旧报告清掉：每次跑完都清，就不需要额外的定时任务，
+        # 也不会出现「跑了半年才发现库涨到几百 MB」。失败不影响结果落库。
+        try:
+            row = conn.execute("SELECT symbol FROM dsa_reports WHERE id=?", (report_id,)).fetchone()
+            if row:
+                _prune_conn(conn, row["symbol"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("清理旧报告失败（不影响本次结果）：%s", exc)
 
 
 def fail(report_id: int, error: str) -> None:
@@ -185,6 +240,12 @@ def fail(report_id: int, error: str) -> None:
             " WHERE id=? AND status='running'",
             (error[:500], _now(), report_id),
         )
+        try:
+            row = conn.execute("SELECT symbol FROM dsa_reports WHERE id=?", (report_id,)).fetchone()
+            if row:
+                _prune_conn(conn, row["symbol"])
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("清理旧报告失败（不影响失败落库）：%s", exc)
 
 
 def cancel(report_id: int) -> Optional[str]:
