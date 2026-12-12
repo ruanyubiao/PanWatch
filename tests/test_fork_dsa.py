@@ -1886,3 +1886,56 @@ def test_prompt_carries_event_and_governance_sections():
     assert "## 股东户数" in text and "278364.00 户" in text
     assert "## 分红送配" in text and "派 23.80 元" in text
     assert "## 股权质押" in text and "低（≤10%）" in text
+
+
+def test_collect_keeps_event_blocks_and_sixteen_panel_rows(monkeypatch):
+    """五块事件面要同时出现在「数据源面板」和「落库明细」里
+
+    面板是给人看的；明细是排障用的 —— 缺口到底是「接口挂了」还是「本来就没有」，
+    只有明细里那句 reason 能回答。两者缺一，线上就只能靠猜。
+    """
+    snapshot = dict(_snapshot())
+    monkeypatch.setattr(service.data, "load_market_snapshot", lambda *a, **kw: snapshot)
+    monkeypatch.setattr(service.data, "load_boards", lambda *a, **kw: {"available": True, "industry": "白酒", "concepts": []})
+    monkeypatch.setattr(service.data, "load_capital_flow", lambda *a, **kw: {"available": True, "latest": {"main_net": 1.0}})
+    monkeypatch.setattr(service.data, "load_news", lambda *a, **kw: {"available": True, "items": []})
+    monkeypatch.setattr(service.data, "market_phase", lambda *a, **kw: {"phase": "postmarket", "label": "盘后", "calendar": "live"})
+    for fn in (
+        "load_announcements",
+        "load_margin",
+        "load_flash_news",
+        "load_research",
+        "load_billboard",
+        "load_popularity",
+        "load_northbound",
+    ):
+        monkeypatch.setattr(service.sources, fn, lambda *a, **kw: {"available": True})
+
+    stub = {
+        "load_block_trades": {"available": True, "window_days": 180, "count": 1, "total_amount": 1.0, "discount_count": 0, "items": []},
+        "load_unlock": {"available": False, "empty": True, "reason": "近 1 年没有解禁记录"},
+        "load_holder_count": {"available": True, "date": "2026-09-30", "holder_num": 1},
+        "load_dividend": {"available": True, "count": 1, "items": []},
+        "load_pledge": {"available": True, "ratio_pct": 0.15, "risk": "low"},
+    }
+    for fn, value in stub.items():
+        monkeypatch.setattr(service.sources, fn, lambda *a, _v=value, **kw: _v)
+
+    got = service._collect("600519", "贵州茅台")
+
+    # 明细里五块都在，空结果也保留原文
+    for key in ("block_trade", "unlock", "holders", "dividend", "pledge"):
+        assert key in got, key
+    assert got["unlock"]["empty"] is True
+    assert "没有解禁记录" in got["unlock"]["reason"]
+
+    # 面板 16 行，五块新模块状态正确（empty 不能被写成 unavailable）
+    rows = {row["key"]: row for row in got["sources"]}
+    assert len(rows) == 16
+    assert rows["unlock"]["status"] == "empty"
+    assert rows["block_trade"]["status"] == "ok"
+    assert rows["pledge"]["status"] == "ok"
+
+    # 空结果是缺口，但要写成「无安排」而不是「未纳入」
+    assert any("限售解禁无安排" in x for x in got["limitations"])
+    assert not any("限售解禁未纳入" in x for x in got["limitations"])
