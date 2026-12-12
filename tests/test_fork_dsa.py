@@ -789,7 +789,7 @@ class _FakeConn:
         return None
 
 
-def _patch_calendar(monkeypatch, *, conn=None, index_day=None, raise_db=False):
+def _patch_calendar(monkeypatch, *, conn=None, index_day=None, raise_db=False, tencent_day=None):
     calendar_mod._CACHE.clear()
     if raise_db:
         def boom():
@@ -799,6 +799,8 @@ def _patch_calendar(monkeypatch, *, conn=None, index_day=None, raise_db=False):
     else:
         monkeypatch.setattr(calendar_mod, "_connect", lambda: conn)
     monkeypatch.setattr(calendar_mod, "_index_last_trade_date", lambda: index_day)
+    # 默认把腾讯源也打空：测试不该真的去连公网
+    monkeypatch.setattr(calendar_mod, "_tencent_last_trade_date", lambda: tencent_day)
 
 
 def test_calendar_reads_trading_days_from_stock_db(monkeypatch):
@@ -851,6 +853,54 @@ def test_calendar_marks_approx_only_when_both_sources_fail(monkeypatch):
     calendar_mod._CACHE.clear()
     got = calendar_mod.resolve(dt.datetime(2026, 11, 15, 10, 0))  # 周日
     assert got["is_trading_day"] is False
+
+
+def test_calendar_falls_back_to_tencent_when_push2_blocked(monkeypatch):
+    """push2 被限流（这台出口 IP 的常见状态）→ 换腾讯，不退回工作日近似"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 11, 10), False),
+        index_day=None,
+        tencent_day=dt.date(2026, 11, 11),
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 11, 10, 0))
+    assert got["is_trading_day"] is True
+    assert got["source"] == "live_tx"          # 标明是备用源，不是 push2
+    assert got["last_trade_date"] == dt.date(2026, 11, 11)
+
+
+def test_calendar_uses_trade_calendar_when_both_live_sources_down(monkeypatch):
+    """两个实时源都不可用 → 上一交易日仍取 trade_calendar，标 db_approx 而不是约等"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch, conn=_FakeConn(dt.date(2026, 11, 10), False), index_day=None, tencent_day=None
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 11, 10, 0))
+    assert got["source"] == "db_approx"
+    assert got["is_trading_day"] is True
+    assert got["last_trade_date"] == dt.date(2026, 11, 10)  # 日历给的是准的
+
+    # 同一天如果是周末，仍然判休市（工作日近似只在「今天开没开」上不确定）
+    calendar_mod._CACHE.clear()
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 15, 10, 0))
+    assert got["source"] == "db_approx" and got["is_trading_day"] is False
+
+
+def test_calendar_tencent_parser_reads_snapshot_date():
+    """腾讯返回体里字段位置不固定，只认 14 位时间戳的前 8 位"""
+    import datetime as dt
+
+    raw = (
+        'v_sh000001="1~上证指数~000001~3629.10~3524.11~3530.00~0~0~'
+        '20261211150003~76.99~2.19~3635.00~3510.00~3629.10/0/0~0~0~0~'
+        "85187700~1000000~0~0~0~0~0~0~0\";"
+    )
+    body = raw.partition("=")[2].strip().strip(";").strip('"')
+    stamp = [p for p in body.split("~") if len(p) == 14 and p.isdigit()][0]
+    assert dt.date(int(stamp[0:4]), int(stamp[4:6]), int(stamp[6:8])) == dt.date(2026, 12, 11)
 
 
 def test_market_phase_reports_calendar_source(monkeypatch):
@@ -2098,3 +2148,152 @@ def test_collect_writes_degraded_boards_into_gaps(monkeypatch):
     assert not any("板块归属未纳入" in x for x in got["limitations"])
     panel = {row["key"]: row for row in got["sources"]}
     assert panel["boards"]["degraded"] is True
+
+
+# ── 主力资金流兜底（东财 push2his 被限流 → 库内量价代理）────────────
+
+
+class _FlowCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
+        return None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class _FlowConn:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def cursor(self):
+        return _FlowCursor(self._rows)
+
+    def close(self):
+        return None
+
+
+def test_capital_flow_uses_library_proxy_when_eastmoney_blocked(monkeypatch):
+    """东财资金流挂了 → 用库内 OHLCV 推代理，并标 degraded（口径不同）"""
+    monkeypatch.setattr(
+        dsa_data,
+        "_http_get",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("Server disconnected")),
+    )
+    rows = [
+        # 收盘贴最高 → clv=+1 → 全额算流入
+        {"trade_date": "2026-12-11", "high": 11.0, "low": 10.0, "close": 11.0, "amount": 1e8},
+        # 收盘贴最低 → clv=-1 → 全额算流出
+        {"trade_date": "2026-12-10", "high": 11.0, "low": 10.0, "close": 10.0, "amount": 5e7},
+        # 收在正中 → clv=0
+        {"trade_date": "2026-12-09", "high": 11.0, "low": 9.0, "close": 10.0, "amount": 2e7},
+    ]
+    monkeypatch.setattr(dsa_data, "_connect", lambda: _FlowConn(rows))
+
+    got = dsa_data.load_capital_flow("600519", days=3)
+    assert got["available"] is True
+    assert got["degraded"] is True
+    assert got["method"] == "clv_amount"
+    assert "证监会" not in got["degraded_source"]  # 不是板块那套文案
+    assert "不是东财主力净额" in got["reason"]
+    # 时间升序：先 12-09 再 12-10 再 12-11
+    assert [r["date"] for r in got["recent"]] == ["2026-12-09", "2026-12-10", "2026-12-11"]
+    assert got["recent"][0]["main_net"] == 0.0
+    assert got["recent"][1]["main_net"] == -5e7
+    assert got["recent"][2]["main_net"] == 1e8
+    assert got["sum_main_net"] == pytest.approx(5e7)
+
+
+def test_capital_flow_reports_unavailable_when_library_also_empty(monkeypatch):
+    """兜底也拿不到（库里这只票没日线）→ 仍然是「未纳入」，不许编 0"""
+    monkeypatch.setattr(
+        dsa_data, "_http_get", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    monkeypatch.setattr(dsa_data, "_connect", lambda: _FlowConn([]))
+    got = dsa_data.load_capital_flow("600519")
+    assert got["available"] is False
+    assert "资金流不可用" in got["reason"]
+
+
+def test_capital_flow_ignores_zero_range_day(monkeypatch):
+    """一字板 high==low 时 clv 记 0（不能除零，也不能算成全额流入）"""
+    monkeypatch.setattr(
+        dsa_data, "_http_get", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+    )
+    rows = [{"trade_date": "2026-12-11", "high": 12.0, "low": 12.0, "close": 12.0, "amount": 3e7}]
+    monkeypatch.setattr(dsa_data, "_connect", lambda: _FlowConn(rows))
+    got = dsa_data.load_capital_flow("600519", days=1)
+    assert got["available"] is True
+    assert got["latest"]["clv"] == 0.0 and got["latest"]["main_net"] == 0.0
+
+
+def test_prompt_writes_degraded_flow_header(monkeypatch):
+    """降级时提示词必须换标题、写明口径，否则模型会当成「主力净流入 X 亿」"""
+    flow = {
+        "available": True,
+        "degraded": True,
+        "latest": {"date": "2026-12-11", "main_net": 1e8, "clv": 1.0, "amount": 2e8},
+        "recent": [
+            {"date": "2026-12-10", "main_net": -5e7, "clv": -1.0, "amount": 5e7},
+            {"date": "2026-12-11", "main_net": 1e8, "clv": 1.0, "amount": 2e8},
+        ],
+        "sum_main_net": 5e7,
+    }
+    text = prompt_mod.build_user_prompt(
+        snapshot=_snapshot(), phase={"label": "盘后"}, boards={"available": True, "tags": []}, flow=flow,
+        news={"available": False, "reason": "无"}, limitations=[],
+    )
+    assert "主力资金流向（降级" in text
+    assert "不能与「主力净流入 X 亿」的表述混用" in text
+    assert "主力净流入 1.00 亿" not in text  # 不许用主源的口径写代理值
+
+
+def test_collect_marks_degraded_flow_in_gaps_and_panel(monkeypatch):
+    generic = {"available": True, "items": [], "appearances": 0, "rank": 1, "plans": []}
+    monkeypatch.setattr(dsa_data, "load_market_snapshot", lambda code, bars=130: _snapshot())
+    monkeypatch.setattr(dsa_data, "load_boards", lambda code: generic)
+    monkeypatch.setattr(
+        dsa_data,
+        "load_capital_flow",
+        lambda code: {
+            "available": True,
+            "degraded": True,
+            "degraded_source": "本机行情库 · 量价推算（东财接口不可用，已降级）",
+            "reason": "口径：收盘价在当日区间的位置×成交额推算，不是东财主力净额",
+            "latest": {"date": "2026-12-11", "main_net": 1.0},
+            "recent": [{"date": "2026-12-11", "main_net": 1.0}],
+            "sum_main_net": 1.0,
+        },
+    )
+    monkeypatch.setattr(dsa_data, "load_news", lambda keyword: generic)
+    for name in (
+        "load_announcements",
+        "load_margin",
+        "load_flash_news",
+        "load_research",
+        "load_billboard",
+        "load_popularity",
+        "load_northbound",
+        "load_block_trades",
+        "load_unlock",
+        "load_holder_count",
+        "load_dividend",
+        "load_pledge",
+    ):
+        monkeypatch.setattr(sources, name, lambda *a, **kw: dict(generic))
+
+    got = service._collect("600000", "浦发银行")
+    assert any("主力资金流已降级" in x for x in got["limitations"])
+    assert not any("主力资金流未纳入" in x for x in got["limitations"])
+    panel = {row["key"]: row for row in got["sources"]}
+    assert panel["capital_flow"]["degraded"] is True
+    assert panel["capital_flow"]["status"] == "ok"
+    assert "量价推算" in panel["capital_flow"]["source"]
