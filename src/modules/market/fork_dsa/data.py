@@ -333,6 +333,7 @@ def market_phase(now: Optional[_dt.datetime] = None) -> dict[str, Any]:
         "market_local_time": now.strftime("%Y-%m-%d %H:%M"),
         "is_trading_day": is_trading_day,
         "calendar": calendar_source,
+        "holiday": resolved.get("holiday"),
         "last_trade_date": last_trade_date.isoformat() if isinstance(last_trade_date, _dt.date) else None,
     }
 
