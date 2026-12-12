@@ -330,6 +330,10 @@ def _worker(symbol: str, name: Optional[str], model_id: Optional[int], report_id
         report["details"]["billboard"] = collected.get("billboard") or {"available": False}
         report["details"]["popularity"] = collected.get("popularity") or {"available": False}
         report["details"]["northbound"] = collected.get("northbound") or {"available": False}
+        # 事件与治理面五块也落库：页面不靠它渲染（靠上面的 sources 面板），
+        # 但排障时「这条缺口是接口挂了还是本来就没有」只能从这里看原文。
+        for _key in ("block_trade", "unlock", "holders", "dividend", "pledge"):
+            report["details"][_key] = collected.get(_key) or {"available": False}
         # 数据源面板（页面渲染用）。历史报告没有这一项，前端要能容忍缺失。
         report["details"]["sources"] = collected.get("sources") or sources.module_status({})
         # 技术面快照：与报告一起存，旧报告永远显示旧数据（用户口径：报告可能是
@@ -349,6 +353,11 @@ def _worker(symbol: str, name: Optional[str], model_id: Optional[int], report_id
             "东财龙虎榜",
             "东财人气榜",
             "东财沪深港通十大成交活跃股",
+            "东财大宗交易",
+            "东财限售解禁",
+            "东财股东户数",
+            "东财分红送配",
+            "东财股权质押",
         ]
         store.finish(report_id, report, model_label)
     except Exception as exc:  # noqa: BLE001 - 任何失败都要落成 failed，不能留 running
