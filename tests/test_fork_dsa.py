@@ -768,19 +768,26 @@ class _FakeCursor:
 
     def execute(self, sql, params=None):
         self._sql = sql
+        if getattr(self._conn, "holiday_missing", False) and "trade_holiday" in sql:
+            # 模拟「还没跑过 preload_trade_holiday.py」：表不存在
+            raise RuntimeError("no such table: trade_holiday")
 
     def fetchone(self):
+        if "trade_holiday" in self._sql:
+            return {"name": self._conn.holiday} if self._conn.holiday else None
         if "MAX(trade_date)" in self._sql:
             return {"d": self._conn.last}
         return {"x": 1} if self._conn.has else None
 
 
 class _FakeConn:
-    """只回答日历要用的两条 SQL：MAX(trade_date) 与「这天有没有日线」。"""
+    """只回答日历要用的三条 SQL：MAX(trade_date)、「这天有没有日线」、预排休市表。"""
 
-    def __init__(self, last, has):
+    def __init__(self, last, has, holiday=None, holiday_missing=False):
         self.last = last
         self.has = has
+        self.holiday = holiday
+        self.holiday_missing = holiday_missing
 
     def cursor(self):
         return _FakeCursor(self)
@@ -813,6 +820,7 @@ def test_calendar_reads_trading_days_from_stock_db(monkeypatch):
         "is_trading_day": False,
         "source": "db",
         "last_trade_date": dt.date(2026, 11, 10),
+        "holiday": None,
     }
 
     calendar_mod._CACHE.clear()
@@ -887,6 +895,88 @@ def test_calendar_uses_trade_calendar_when_both_live_sources_down(monkeypatch):
     calendar_mod._CACHE.clear()
     got = calendar_mod.resolve(dt.datetime(2026, 11, 15, 10, 0))
     assert got["source"] == "db_approx" and got["is_trading_day"] is False
+
+
+def test_calendar_holiday_table_turns_weekday_approx_into_certain(monkeypatch):
+    """预排休市表命中 → 周中的假期也判休市，不再靠「工作日 = 交易日」猜。
+
+    这是引入 trade_holiday 的全部意义：11-11 是周三，以前在「实时源全挂」时会被
+    说成开市（is_trading_day=True, source=db_approx），现在确定休市。
+    """
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 11, 10), False, holiday="春节"),
+        index_day=None,
+        tencent_day=None,
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 11, 10, 0))  # 周三
+    assert got["is_trading_day"] is False
+    assert got["source"] == "holiday_cal"
+    assert got["holiday"] == "春节"
+    assert got["last_trade_date"] == dt.date(2026, 11, 10)
+
+
+def test_calendar_holiday_table_answers_before_open(monkeypatch):
+    """开盘前也能确定休市：以前这里只能给「盘前（is_trading_day=True）」"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 9, 30), False, holiday="国庆节"),
+        index_day=dt.date(2026, 9, 30),  # 快照停在上一交易日
+        tencent_day=None,
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 10, 1, 8, 0))  # 未到 09:30
+    assert got["is_trading_day"] is False
+    assert got["source"] == "holiday_cal"
+    assert got["holiday"] == "国庆节"
+
+
+def test_calendar_live_quote_overrides_stale_holiday_table(monkeypatch):
+    """预排表会过期（交易所临时调休）→ 实际数据优先，不能拿旧表否掉真交易日"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 11, 10), False, holiday="春节"),
+        index_day=dt.date(2026, 11, 11),  # 快照显示今天在交易
+        tencent_day=None,
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 11, 10, 0))
+    assert got["is_trading_day"] is True
+    assert got["source"] == "live"
+
+
+def test_calendar_holiday_table_missing_is_backward_compatible(monkeypatch):
+    """还没跑过 preload_trade_holiday.py（表不存在）→ 与引入前的行为完全一致"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 11, 10), False, holiday_missing=True),
+        index_day=None,
+        tencent_day=None,
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 11, 11, 10, 0))
+    assert got["source"] == "db_approx"
+    assert got["is_trading_day"] is True  # 退回工作日近似，不崩
+
+
+def test_calendar_db_coverage_passes_holiday_name_through(monkeypatch):
+    """库里已覆盖这一天时仍以实际日线为准，但把假期名带出来给下游做文案"""
+    import datetime as dt
+
+    _patch_calendar(
+        monkeypatch,
+        conn=_FakeConn(dt.date(2026, 11, 10), False, holiday="国庆节"),
+        index_day=None,
+    )
+    got = calendar_mod.resolve(dt.datetime(2026, 10, 1, 10, 0))
+    assert got["source"] == "db"
+    assert got["is_trading_day"] is False
+    assert got["holiday"] == "国庆节"
 
 
 def test_calendar_tencent_parser_reads_snapshot_date():
