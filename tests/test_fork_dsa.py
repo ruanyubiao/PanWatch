@@ -1939,3 +1939,162 @@ def test_collect_keeps_event_blocks_and_sixteen_panel_rows(monkeypatch):
     # 空结果是缺口，但要写成「无安排」而不是「未纳入」
     assert any("限售解禁无安排" in x for x in got["limitations"])
     assert not any("限售解禁未纳入" in x for x in got["limitations"])
+
+
+# ---------------------------------------------------------------- 来源降级兜底
+#
+# push2.eastmoney.com 会按出口 IP 限流（实测从云服务器 curl 0.03 秒返回 000），
+# 板块归属因此改用库里证监会行业兜底。这三条钉住：主源优先、兜底可用、
+# 两者都失败时不能说「取到了」，以及降级必须在面板上标出来。
+
+
+class _Resp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class _IndustryCursor:
+    def __init__(self, row):
+        self._row = row
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, *args, **kwargs):
+        return None
+
+    def fetchone(self):
+        return self._row
+
+
+class _IndustryConn:
+    def __init__(self, row):
+        self._row = row
+
+    def cursor(self):
+        return _IndustryCursor(self._row)
+
+    def close(self):
+        return None
+
+
+def test_boards_prefers_eastmoney_when_reachable(monkeypatch):
+    """主源能通时不许用兜底 —— 证监会行业没有地区与概念，口径窄得多。"""
+    monkeypatch.setattr(
+        dsa_data,
+        "_http_get",
+        lambda *a, **kw: _Resp(
+            {"data": {"f127": "酿酒行业", "f128": "贵州板块", "f129": "白酒,业绩预增"}}
+        ),
+    )
+    got = dsa_data.load_boards("600519")
+    assert got["available"] is True
+    assert got.get("degraded") is None
+    assert got["tags"] == ["酿酒行业", "贵州板块", "白酒", "业绩预增"]
+
+
+def test_boards_falls_back_to_library_industry_when_eastmoney_blocked(monkeypatch):
+    """push2 被限流时用库里证监会行业顶上，并标明降级、说清缺什么。"""
+    monkeypatch.setattr(
+        dsa_data,
+        "_http_get",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("Server disconnected")),
+    )
+    monkeypatch.setattr(
+        dsa_data,
+        "_connect",
+        lambda: _IndustryConn({"industry": "酒、饮料和精制茶制造业", "industry_l1": "制造业"}),
+    )
+    got = dsa_data.load_boards("600519")
+    assert got["available"] is True
+    assert got["degraded"] == "library_industry"
+    assert "证监会行业" in got["degraded_source"]
+    assert got["industry"] == "酒、饮料和精制茶制造业"
+    # 兜底只补行业：地区和概念必须留空，不能编
+    assert got["region"] is None and got["concepts"] == []
+    assert got["tags"] == ["酒、饮料和精制茶制造业"]
+    assert "地区与概念" in got["reason"]
+
+
+def test_boards_unavailable_when_both_sources_fail(monkeypatch):
+    """两边都拿不到时必须说「没有」，不许返回 available=True 的空壳。"""
+    monkeypatch.setattr(
+        dsa_data,
+        "_http_get",
+        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    monkeypatch.setattr(
+        dsa_data, "_connect", lambda: _IndustryConn({"industry": None, "industry_l1": None})
+    )
+    got = dsa_data.load_boards("600519")
+    assert got["available"] is False
+
+
+def test_degraded_source_marks_panel_row(monkeypatch):
+    """面板行：状态仍是 ok，但要带 degraded + 替换后的来源 + 口径说明。"""
+    rows = [
+        {"key": "boards", "label": "板块归属", "source": "东财公开接口", "status": "ok", "note": None}
+    ]
+    out = service._sources_with_notes(
+        rows,
+        {
+            "boards": {
+                "degraded": "library_industry",
+                "degraded_source": "本机行情库 · 证监会行业（东财接口不可用，已降级）",
+                "reason": "东财板块接口不可用，行业取证监会分类；地区与概念本次没有",
+            }
+        },
+    )
+    assert out[0]["status"] == "ok"
+    assert out[0]["degraded"] is True
+    assert "证监会行业" in out[0]["source"]
+    assert "地区与概念" in out[0]["note"]
+
+
+def test_collect_writes_degraded_boards_into_gaps(monkeypatch):
+    """降级不是「未纳入」，缺口文案要说清是哪种降级。"""
+    generic = {"available": True, "items": [], "appearances": 0, "rank": 1, "plans": []}
+    monkeypatch.setattr(dsa_data, "load_market_snapshot", lambda code, bars=130: _snapshot())
+    monkeypatch.setattr(
+        dsa_data,
+        "load_boards",
+        lambda code: {
+            "available": True,
+            "degraded": "library_industry",
+            "degraded_source": "本机行情库 · 证监会行业（东财接口不可用，已降级）",
+            "industry": "货币金融服务",
+            "region": None,
+            "concepts": [],
+            "tags": ["货币金融服务"],
+            "reason": "东财板块接口不可用，行业取证监会分类；地区与概念本次没有",
+        },
+    )
+    monkeypatch.setattr(dsa_data, "load_capital_flow", lambda code: generic)
+    monkeypatch.setattr(dsa_data, "load_news", lambda keyword: generic)
+    for name in (
+        "load_announcements",
+        "load_margin",
+        "load_flash_news",
+        "load_research",
+        "load_billboard",
+        "load_popularity",
+        "load_northbound",
+        "load_block_trades",
+        "load_unlock",
+        "load_holder_count",
+        "load_dividend",
+        "load_pledge",
+    ):
+        monkeypatch.setattr(sources, name, lambda *a, **kw: dict(generic))
+
+    got = service._collect("600000", "浦发银行")
+    assert any("板块归属已降级" in x for x in got["limitations"])
+    assert not any("板块归属未纳入" in x for x in got["limitations"])
+    panel = {row["key"]: row for row in got["sources"]}
+    assert panel["boards"]["degraded"] is True

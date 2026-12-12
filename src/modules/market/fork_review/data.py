@@ -159,6 +159,123 @@ def _indices(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
                 "amount_yi": round(amount / 1e8, 2) if amount else None,
             }
         )
+    if out:
+        for item in out:
+            item["source"] = "library"
+        return out
+    # 库里当日指数还没入库（同步失败或延迟到 19:00 之后）→ 腾讯行情兜底。
+    # 管道同步本身就用腾讯，口径同源；但**只认当日**，见 _tencent_indices。
+    return _tencent_indices(conn, day)
+
+
+def _parse_tencent_index(line: str) -> Optional[dict[str, Any]]:
+    """解析一行 ``v_sh000001="1~上证指数~000001~3629.10~...";``。
+
+    字段位置不写死：腾讯在中间穿插了大量占位 0，不同品种条数还不一样。
+    可靠锚点是 14 位时间戳（``YYYYMMDDHHMMSS``），它后面紧跟 涨跌额、涨跌幅、
+    最高、最低；成交额在固定位置 37（单位：万元）。前 6 位固定为
+    名称、代码、现价、昨收、开盘、成交量（手）。
+    """
+    if "=" not in line:
+        return None
+    head, _, body = line.partition("=")
+    key = head.strip()
+    if not key.startswith("v_"):
+        return None
+    body = body.strip().strip(";")
+    if len(body) < 2 or body[0] != '"' or body[-1] != '"':
+        return None
+    parts = body[1:-1].split("~")
+    if len(parts) < 12:
+        return None
+    ts_index = next(
+        (i for i, part in enumerate(parts) if len(part) == 14 and part.isdigit()), None
+    )
+    if ts_index is None or ts_index + 4 >= len(parts):
+        return None
+    stamp = parts[ts_index]
+    amount_wan = _f(parts[37]) if len(parts) > 37 else None
+    return {
+        "tencent_code": key[2:],
+        "name": parts[1].strip() or None,
+        "open": _f(parts[5]),
+        "close": _f(parts[3]),
+        "pre_close": _f(parts[4]),
+        "change_pct": _f(parts[ts_index + 2]),
+        "high": _f(parts[ts_index + 3]),
+        "low": _f(parts[ts_index + 4]),
+        "quote_date": f"{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]}",
+        "amount_yi": round(amount_wan / 1e4, 2) if amount_wan else None,
+    }
+
+
+def _tencent_indices(conn: Any, day: _dt.date) -> list[dict[str, Any]]:
+    """腾讯行情兜底：库里当日指数缺失时用。
+
+    三条纪律
+    --------
+    1. 只认**当日**：``quote_date`` 必须等于 ``day``。库里缺的往往是历史日
+       （回补、补跑），腾讯只给最新快照 —— 拿今天的数冒充历史日是造假，
+       宁可返回空让 build() 报「指数数据还没入库」。
+    2. 代码清单从 ``index_info`` 读，不写死：以后加指数，兜底自动覆盖。
+    3. 返回项带 ``source="tencent"``，页面据此标「腾讯备用源」。
+    """
+    import httpx
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT index_code, name_cn FROM index_info "
+            "WHERE market = 'CN' AND enable = 1 ORDER BY sort_order"
+        )
+        meta = [(str(r.get("index_code")), r.get("name_cn")) for r in cur.fetchall()]
+    wanted = [(code, name) for code, name in meta if code[:2] in ("sh", "sz")]
+    if not wanted:
+        return []
+
+    url = "https://qt.gtimg.cn/q=" + ",".join(code for code, _ in wanted)
+    try:
+        with _prefer_ipv4():
+            response = httpx.get(
+                url, timeout=8, headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
+            )
+        text = response.content.decode("gbk", errors="replace")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("腾讯指数兜底失败：%s", exc)
+        return []
+
+    quotes: dict[str, dict[str, Any]] = {}
+    for line in text.splitlines():
+        parsed = _parse_tencent_index(line)
+        if parsed:
+            quotes[parsed["tencent_code"]] = parsed
+
+    target = day.isoformat()
+    out: list[dict[str, Any]] = []
+    for code, name in wanted:
+        quote = quotes.get(code)
+        if not quote or quote.get("quote_date") != target:
+            continue
+        high = quote.get("high")
+        low = quote.get("low")
+        pre_close = quote.get("pre_close")
+        out.append(
+            {
+                "code": code,
+                "name": name or quote.get("name"),
+                "open": quote.get("open"),
+                "close": quote.get("close"),
+                "change_pct": quote.get("change_pct"),
+                "high": high,
+                "low": low,
+                "amplitude": (
+                    round((high - low) / pre_close * 100, 2)
+                    if high is not None and low is not None and pre_close
+                    else None
+                ),
+                "amount_yi": quote.get("amount_yi"),
+                "source": "tencent",
+            }
+        )
     return out
 
 
@@ -472,6 +589,9 @@ def build(trade_date: _dt.date, *, today: Optional[_dt.date] = None, with_sector
     structured: dict[str, Any] = {
         "trade_date": trade_date.isoformat(),
         "indices": indices,
+        # 指数来源：library（库内收盘）/ tencent（库里当日缺失时的备用源）。
+        # 页面据此在「二、指数结构」标「腾讯备用源」，不能让人以为是库里的收盘价。
+        "indices_source": "tencent" if any(i.get("source") == "tencent" for i in indices) else "library",
         "breadth": breadth,
         "turnover": turnover,
         "ladder": streaks,

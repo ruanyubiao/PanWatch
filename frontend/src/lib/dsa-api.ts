@@ -67,6 +67,12 @@ export interface DsaSource {
   note?: string | null
   /** status==='empty' 时的文案（例如「未上榜」），后端 MODULE_CATALOG 给。 */
   empty_label?: string | null
+  /**
+   * 来源降级：主源不可用、换了兜底源（例如板块用库里证监会行业）。
+   * 状态仍是 ok（确实取到数据），但 `source` 已被后端替换成兜底源的说明，
+   * 页面必须打「降级」标记 —— 否则会被读成东财的行业/概念口径。
+   */
+  degraded?: boolean
 }
 
 export interface DsaDetails {

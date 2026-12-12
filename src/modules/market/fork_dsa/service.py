@@ -42,14 +42,29 @@ def _avail(block: dict[str, Any]) -> Any:
 def _sources_with_notes(
     rows: list[dict[str, Any]], extras: dict[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """给个别模块的「空结果」补上具体原因（例如龙虎榜最近一次上榜日期）。
+    """给个别模块补具体说明，并把「来源退化」标出来。
 
-    通用文案只说明「没数据」，带上日期的具体文案才能让人一眼判断「真安静」还是
-    「没取到」。只对 ``status == "empty"`` 的行生效，ok/unavailable 不动。
+    两种用法：
+    - ``degraded``：主源不可用、换了兜底源（例如板块用库内证监会行业）。
+      状态仍是 ``ok``（确实取到了数据），但要额外给 ``degraded=True`` 和
+      替换后的 ``source``，页面据此打「降级」标记 —— 不标的话会被读成
+      「东财行业口径」，那是另一回事。
+    - ``status == "empty"`` 的具体原因（例如龙虎榜最近一次上榜日期）。
+      通用文案只说明「没数据」，带上日期才能一眼判断「真安静」还是「没取到」。
     """
     for row in rows:
         block = extras.get(row.get("key") or "")
-        if not block or row.get("status") != "empty":
+        if not block:
+            continue
+        if block.get("degraded"):
+            row["degraded"] = True
+            if block.get("degraded_source"):
+                row["source"] = block["degraded_source"]
+            reason = block.get("reason")
+            if reason:
+                row["note"] = f"{row['note']}；{reason}" if row.get("note") else reason
+            continue
+        if row.get("status") != "empty":
             continue
         reason = block.get("reason")
         if reason:
@@ -67,6 +82,11 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
     boards = data.load_boards(symbol)
     if not boards.get("available"):
         limitations.append("板块归属未纳入（东财板块接口不可用）")
+    elif boards.get("degraded"):
+        # 降级不是「没取到」，必须写清口径差异：只有行业、且是证监会分类
+        limitations.append(
+            "板块归属已降级（东财接口不可用，行业用证监会分类，地区与概念本次没有）"
+        )
 
     flow = data.load_capital_flow(symbol)
     if not flow.get("available"):
@@ -226,6 +246,8 @@ def _collect(symbol: str, name: Optional[str]) -> dict[str, Any]:
             {
                 # 空结果的「具体日期」比通用文案有用：页面上直接能看到最近一次上榜是哪年
                 "billboard": billboard,
+                # 板块可能降级到库内证监会行业，面板要标出来
+                "boards": boards,
             },
         ),
     }

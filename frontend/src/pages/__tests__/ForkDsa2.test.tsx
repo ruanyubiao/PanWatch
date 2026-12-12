@@ -438,4 +438,41 @@ describe('深度分析2 历史弹窗：状态列对齐', () => {
     expect(advice.className).toContain('min-w-[2.75rem]')
     expect(advice.className).toContain('text-right')
   })
+
+  it('来源降级的模块要打「降级」标，并显示兜底口径（不能当成主源）', async () => {
+    latest.mockResolvedValue({
+      id: 14,
+      symbol: '600519',
+      status: 'done',
+      model_used: 'test/model',
+      created_at: '2026-11-24T10:56:45',
+      report: {
+        ...report,
+        details: {
+          ...report.details,
+          sources: [
+            {
+              key: 'boards',
+              label: '板块归属',
+              source: '本机行情库 · 证监会行业（东财接口不可用，已降级）',
+              status: 'ok',
+              degraded: true,
+              note: '东财板块接口不可用，行业取证监会分类；地区与概念本次没有',
+            },
+            { key: 'market', label: '行情 / 均线 / 技术指标', source: '本机行情库 MySQL', status: 'ok' },
+          ],
+        },
+      },
+    })
+    renderPage()
+    expect(await screen.findByText('数据源')).toBeTruthy()
+    // 降级标只在降级那一行出现，正常来源不许被打标
+    const degraded = document.querySelectorAll('[data-dsa2-source-degraded]')
+    expect(degraded).toHaveLength(1)
+    expect(degraded[0].getAttribute('data-dsa2-source-degraded')).toBe('boards')
+    expect(degraded[0].textContent).toBe('降级')
+    // 兜底来源与口径说明都要看得见 —— 只标「降级」不写换了什么，等于没说
+    expect(screen.getByText(/证监会行业/)).toBeTruthy()
+    expect(screen.getByText(/地区与概念本次没有/)).toBeTruthy()
+  })
 })

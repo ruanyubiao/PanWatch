@@ -103,6 +103,10 @@ export const REVIEW_TEXTS_ZH = {
   // —— DSA 分节口径 ——
   sectionOverview: '盘面总览',
   sectionIndex: '指数结构',
+  // 库里当日指数还没入库时，指数表来自腾讯行情快照 —— 必须标出来，
+  // 它是「行情快照」而不是「收盘后入库的收盘价」，口径不同。
+  indexFallback: '腾讯备用源',
+  indexFallbackHint: '库里当日指数还没入库（同步失败或还没跑），这张表取自腾讯行情快照',
   sectionSectors: '板块主线',
   sectionFunds: '资金与情绪',
   sectionCatalysts: '消息催化',
@@ -590,6 +594,16 @@ export function ForkMarketReviewPage() {
 
               {/* 二、指数结构 */}
               <Block no={CN_NUM[1]} title={REVIEW_TEXTS_ZH.sectionIndex}>
+                {structured?.indices_source === 'tencent' ? (
+                  <div
+                    className="mb-2 flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300"
+                    data-fork-review-index-source="tencent"
+                    title={REVIEW_TEXTS_ZH.indexFallbackHint}
+                  >
+                    <span className="rounded bg-amber-500/20 px-1">{REVIEW_TEXTS_ZH.indexFallback}</span>
+                    <span className="text-amber-200/80">{REVIEW_TEXTS_ZH.indexFallbackHint}</span>
+                  </div>
+                ) : null}
                 <div className="overflow-x-auto scrollbar">
                   <table className="w-full text-xs">
                     <thead className="text-slate-500">
