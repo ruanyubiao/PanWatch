@@ -88,13 +88,20 @@ def test_detection_failure_does_not_kill_scoring(monkeypatch, capsys):
     assert capsys.readouterr().out == ""
 
 
-def test_yield_is_checked_before_every_event():
-    """源码层面钉住：循环体第一句就是让位检查（不是只在市场之间查）。"""
+def test_yield_is_checked_before_every_block():
+    """源码层面钉住：每一批开跑前第一件事就是让位检查（不是只在市场之间查）。
+
+    2026-12-13 起评分按 50 条一批走 ``score_batch``（一批共用一次序列构建），
+    循环从「逐事件」变成「逐批」，但让位语义不能退化：一批 50 条约 6 分钟，
+    仍然远小于「只在市场之间查」时的 90 分钟盲区。
+    """
 
     source = (Path(__file__).resolve().parents[1] / "scripts" / "rally_score_market.py").read_text(encoding="utf-8")
-    loop = source.index("for event_id, value in prepared.items():")
-    body = source[loop : loop + 200]
+    loop = source.index("for base in range(0, len(items), step):")
+    body = source[loop : loop + 260]
     assert "yield_to_pick(args.market)" in body
+    # 逐事件循环不该再单独留一个（留了就是两处都要维护，迟早只改一处）
+    assert "for event_id, value in prepared.items():" not in source
 
 
 if __name__ == "__main__":  # pragma: no cover
