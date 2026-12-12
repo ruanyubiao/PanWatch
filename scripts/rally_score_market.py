@@ -32,6 +32,31 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
+def _score_batch(reqs: list, dataset, days, state: dict):
+    """优先走向量化内核；它没覆盖到的条件树退回 ``score_batch``（绝不静默算错）。"""
+    import os
+
+    if state.get("fast") is None:
+        state["fast"] = os.environ.get("RALLY_FAST_KERNEL", "0") == "1"
+    if state["fast"]:
+        try:
+            panel = state.get("panel")
+            if panel is None:
+                from src.modules.market.fork_screen import fastkernel
+                panel = fastkernel.FastPanel.build(dataset, reqs[0].markets,
+                                                   bool(reqs[0].include_st))
+                state["panel"] = panel
+            from src.modules.market.fork_screen import fastscore
+            return fastscore.score_fast(reqs, panel, days)
+        except Exception as exc:  # noqa: BLE001 - 内核不覆盖/出错都退回标量
+            first = state.setdefault("fast_fallback_logged", 0)
+            if first < 3:
+                print(f"[fast] 退回标量路径：{type(exc).__name__}: {exc}", flush=True)
+                state["fast_fallback_logged"] = first + 1
+    from src.modules.market.fork_screen import scoring
+    return scoring.score_batch(reqs, dataset, days)
+
+
 def yield_to_pick(market: str) -> None:
     """股票推荐在跑时让出内存与 CPU。
 
@@ -85,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     from src.modules.market.api import fork_market
     from src.modules.market.fork_infer.data import load_calendar, load_dataset, load_universe
     from src.modules.market.fork_rally import service, store
-    from src.modules.market.fork_screen import scoring
+    from src.modules.market.fork_screen import fastkernel, fastscore, scoring
     from src.modules.market.fork_screen.models import ScreenRequest
 
     outdir = Path(args.out)
@@ -165,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     done = 0
+    state: dict = {}
     started = time.time()
     items = list(prepared.items())
     step = max(1, args.batch_k)
@@ -188,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 # 一批共用一次序列构建：实测 5.4 倍（20 条 32.6s/条 → 6.1s/条），
                 # 且与逐条结果逐位相同（8 字段 0 差异，四市场合并后亦然）。
-                results = scoring.score_batch(reqs, dataset, days)
+                results = _score_batch(reqs, dataset, days, state)
             except Exception as exc:  # noqa: BLE001
                 print(f"[{args.market}] 批量失败，回退逐条：{exc}", flush=True)
                 results = None
