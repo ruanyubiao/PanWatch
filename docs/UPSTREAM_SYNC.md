@@ -45,8 +45,17 @@ git config --get-all remote.origin.pushurl
   ```
 - `analysis-YYYYMMDD-HHMM`：**唯一**的开发线。功能提交直接落在当前这条上，不要为了
   「干净」另开 `work/`、`dev/` 旁支——线上部署的提交会和定型线分离，下次谁都找不到代码在哪。
-- 每日 08:30 的同步作业会取本地最新的 `^analysis-[0-9]{8}(-[0-9]{4,6})?$` 分支，
-  rebase 到上游、改名为当天时间戳、推两个远端。这是预期行为，不是误伤。
+- **周同步作业**（Hermes cron，周六 09:00，脚本 `/opt/data/bin/panwatch-weekly-sync.sh`）：
+  1. 上游 main 快进到内网 Gitea（`panwatch-sync-main.sh`）；
+  2. 从 `origin/main` 新建 `analysis-YYYYMMDD-HHMM`；
+  3. 把**当前使用的线** merge 进新分支（不用 rebase：rebase 要重放几百个提交、每天同一个
+     冲突重来一遍）；当前线取自状态文件 `/opt/data/cache/panwatch-current-branch.txt`，
+     没有就退回落最新的 `analysis-*`，成功后回写该文件（历史在 `…-branch.history`）；
+  4. 后端 pytest + 前端 tsc/build → `git push origin HEAD`（双 pushurl）→ 回写状态。
+- 冲突时脚本**不回滚、不 abort**，保留 merge 现场并以 exit 3 退出，由 cron 里的 agent 按
+  第 3 节三条硬规矩解完，再跑 `panwatch-weekly-sync.sh --continue` 接着测试+推送。
+- 上游没前进但当前线在远端不存在（本地线被 rebase/改写、远端停在旧 sha）→ 不 no-op，
+  照常新建分支发布出去，绝不 force push 覆盖旧 ref。
 - **同步用 `merge`，不用 `rebase`**：rebase 必须 force push，无人值守会话的审批层会拦掉。
 
 开分支前先模拟自动化会挑中哪条，确认不是你的新分支：
@@ -105,11 +114,15 @@ git log --oneline upstream/main..origin/main | head   # 应全是上游的 PR �
 
 ## 3. 合并
 
-在定型线上合并，**不要**切到 main 去合并再把 main 推上去：
+周作业自动做的就是这个（从 `origin/main` 建新分支，再把当前线 merge 进来）；手工合并时
+也照这个方向做，**不要**切到 main 去合并再把 main 推上去：
 
 ```bash
-BR=$(git branch --show-current)
-git merge --no-ff upstream/main -m "chore(sync): 合并上游 <上游sha>（$(date +%F)）"
+git fetch origin --prune
+NEW="analysis-$(date '+%Y%m%d-%H%M')"
+git switch -c "$NEW" origin/main                 # 新基线
+git merge --no-ff "$(cat /opt/data/cache/panwatch-current-branch.txt)" \
+  -m "chore(sync): 新分析线 $NEW，并入当前线（$(date +%F)）"
 ```
 
 冲突处理的三条硬规矩：
