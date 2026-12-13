@@ -3,6 +3,7 @@ import { Routes, Route, NavLink, useLocation, Navigate } from 'react-router-dom'
 import { TrendingUp, Bot, ScrollText, Settings, List, Database, Clock, LayoutDashboard, Github, BellRing, Sparkles, Activity, ClipboardCheck, MessageCircle, Compass } from 'lucide-react'
 import { useTheme } from '@/hooks/use-theme'
 import { appApi } from '@panwatch/api/app'
+import { authApi } from '@panwatch/api'
 import { fetchAPI, isAuthenticated } from '@panwatch/api/client'
 import LogsModal from '@panwatch/biz-ui/components/logs-modal'
 import AmbientBackground from '@panwatch/biz-ui/components/AmbientBackground'
@@ -22,6 +23,23 @@ import { NotificationBell, NotificationProvider } from '@/components/notificatio
 const {
   LoginPage,
   DashboardPage,
+  // fork：分析页（上游 Stocks.tsx 的副本 + fork 改造），挂在 /analysis
+  ForkAnalysisPage,
+  ForkAnalysisReportPage,
+  ForkAnalysisTaskPage,
+  // fork：深度分析2（DSA 风格决策报告，新窗口）
+  ForkDsa2Page,
+  ForkPredictPage,
+  ForkPredictDetailPage,
+  // fork：大盘复盘（每日列表 + 当日详情，新窗口）
+  ForkReviewPage,
+  // fork：条件探索（一条任务：开始/停止搜索 + 历史条件，新窗口）
+  ForkExplorePage,
+  ForkAnalogPage,
+  // fork：股票推荐（每日盘后清单，新窗口）
+  ForkPickPage,
+  // fork：大涨数据（全库 ≥50% 起涨点，新窗口）
+  ForkRallyPage,
   GettingStartedPage,
   OpportunitiesPage,
   StocksPage,
@@ -39,6 +57,8 @@ const {
 const NAV_ITEMS: Array<{ to: string; icon: typeof LayoutDashboard; labelKey: NavigationItemKey }> = [
   { to: '/', icon: LayoutDashboard, labelKey: 'home' },
   { to: '/portfolio', icon: List, labelKey: 'portfolio' },
+  // fork：新增「分析」页（A 股全市场行情表，读本机 MySQL），紧跟在「持仓」之后。
+  { to: '/analysis', icon: TrendingUp, labelKey: 'analysis' },
   { to: '/assistant', icon: MessageCircle, labelKey: 'assistant' },
   { to: '/opportunities', icon: Sparkles, labelKey: 'opportunities' },
   { to: '/paper-trading', icon: Activity, labelKey: 'paperTrading' },
@@ -57,14 +77,27 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   const location = useLocation()
 
   useEffect(() => {
+    let cancelled = false
     // 检查本地 token
     if (isAuthenticated()) {
       setAuthState('authenticated')
       return
     }
 
-    // 没有 token，需要去登录页（设置密码或登录）
-    setAuthState('unauthenticated')
+    // fork：应用层登录已关闭（后端未设置密码，唯一入口是 nginx basic auth）。
+    // 上游守卫只认本地 token，这里补一次 auth/status 查询：未初始化即放行，
+    // 已初始化（有人设过密码）仍走登录页，行为不退化。
+    authApi.status()
+      .then(status => {
+        if (cancelled) return
+        setAuthState(status?.initialized ? 'unauthenticated' : 'authenticated')
+      })
+      .catch(() => {
+        if (!cancelled) setAuthState('unauthenticated')
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   if (authState === 'checking') {
@@ -103,10 +136,13 @@ function App() {
     icon: item.icon,
     label: t(`navigation:items.${item.labelKey}`),
   }))
-  const desktopPrimaryNavItems = navItems.slice(0, 5)
-  const desktopMoreNavItems = navItems.slice(5)
-  const mobilePrimaryNavItems = navItems.slice(0, 5)
-  const mobileMoreNavItems = navItems.slice(5)
+  // fork：导航栏从 5 项放到 6 项 —— 新增的「分析」页必须留在导航栏里，
+  // 否则它会把「模拟盘」挤进右上角的「更多」菜单。
+  const FORK_PRIMARY_NAV_COUNT = 6
+  const desktopPrimaryNavItems = navItems.slice(0, FORK_PRIMARY_NAV_COUNT)
+  const desktopMoreNavItems = navItems.slice(FORK_PRIMARY_NAV_COUNT)
+  const mobilePrimaryNavItems = navItems.slice(0, FORK_PRIMARY_NAV_COUNT)
+  const mobileMoreNavItems = navItems.slice(FORK_PRIMARY_NAV_COUNT)
 
   useEffect(() => {
     appApi.version()
@@ -143,6 +179,31 @@ function App() {
       .catch(() => {})
   }, [version])
 
+  // 条件分析完整报告：独立页面，不显示任何导航（用户 2026-10-22 第 7 条）
+  // fork：独立页面（完整报告 / 任务详情）不显示任何导航与返回（用户 2026-10-22 第 7 条、2026-11-05）
+  const bareReport =
+    location.pathname.startsWith('/analysis/report/') ||
+    location.pathname.startsWith('/analysis/task/') ||
+    // fork：深度分析2 是新窗口里的独立页（无导航、无侧栏）
+    location.pathname.startsWith('/dsa2/') ||
+    // fork：模型预测（列表 / 详情）同样是新窗口的独立页，没有返回导航
+    location.pathname === '/predict' ||
+    location.pathname.startsWith('/predict/') ||
+    // fork：大盘复盘是新窗口里的独立页（左列列表 + 右侧详情，无导航）
+    location.pathname === '/review' ||
+    location.pathname === '/review/' ||
+    // fork：条件探索是新窗口里的独立页（无导航、无返回按钮）
+    location.pathname === '/explore' ||
+    location.pathname === '/explore/' ||
+    // fork：历史曲线对照（每只票一个独立页，无导航、无返回）
+    location.pathname.startsWith('/analog/') ||
+    // fork：股票推荐（每日盘后清单，新窗口独立页，无导航）
+    location.pathname === '/pick' ||
+    location.pathname === '/pick/' ||
+    // fork：大涨数据（新窗口独立页，无导航）
+    location.pathname === '/rally' ||
+    location.pathname === '/rally/'
+
   // 登录页面不显示导航
   if (isLoginRoute) {
     return (
@@ -163,10 +224,13 @@ function App() {
     <div
       className={isAssistantRoute
         ? 'relative flex h-dvh flex-col overflow-hidden bg-background'
-        : 'min-h-screen pb-16 md:pb-0 relative overflow-x-clip bg-background'}
+        : bareReport
+          ? 'min-h-screen relative overflow-x-clip bg-background'
+          : 'min-h-screen pb-16 md:pb-0 relative overflow-x-clip bg-background'}
     >
       <AmbientBackground />
       {/* Desktop Floating Nav */}
+      {!bareReport && (
       <div className="sticky top-0 z-50 shrink-0 px-4 md:px-6 pt-3 md:pt-4 pb-2 hidden md:block">
         <header className="card px-4 md:px-5">
           <div className="h-14 flex items-center justify-between">
@@ -241,8 +305,10 @@ function App() {
           </div>
         </header>
       </div>
+      )}
 
       {/* Mobile Top Bar */}
+      {!bareReport && (
       <div className="sticky top-0 z-50 shrink-0 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 md:hidden">
         <header className="card px-3 min-[380px]:px-4">
           <div className="h-12 flex items-center justify-between">
@@ -281,8 +347,10 @@ function App() {
           </div>
         </header>
       </div>
+      )}
 
       {/* Mobile Bottom Nav */}
+      {!bareReport && (
       <nav className="fixed bottom-0 left-0 right-0 z-50 md:hidden bg-card border-t border-border px-2 pb-[env(safe-area-inset-bottom)]">
         <div className="flex items-center justify-around h-14">
           {mobilePrimaryNavItems.map(({ to, icon: Icon, label }) => {
@@ -306,12 +374,13 @@ function App() {
           })}
         </div>
       </nav>
+      )}
 
       {/* Content */}
       <main
         className={`${isAssistantRoute
           ? 'flex min-h-0 flex-1 flex-col overflow-hidden pb-[calc(3.5rem+env(safe-area-inset-bottom))] md:pb-6'
-          : 'pb-4 md:pb-6'} px-4 pt-4 md:px-6 md:pt-6 w-full`}
+          : bareReport ? 'pb-6' : 'pb-4 md:pb-6'} px-4 pt-4 md:px-6 md:pt-6 w-full`}
       >
         <AssistantOpenBridge />
         <RouteErrorBoundary>
@@ -321,6 +390,27 @@ function App() {
               <Route path="/getting-started" element={<GettingStartedPage />} />
               <Route path="/opportunities" element={<OpportunitiesPage />} />
               <Route path="/portfolio" element={<StocksPage />} />
+              {/* fork：分析页（A 股全市场行情表） */}
+              <Route path="/analysis" element={<ForkAnalysisPage />} />
+              {/* fork：条件分析完整报告（弹窗里「查看完整报告」在新标签页打开） */}
+              <Route path="/analysis/report/:runId" element={<ForkAnalysisReportPage />} />
+              {/* fork：任务详情独立页（历史任务点一行，在新窗口打开；无导航、无返回） */}
+              <Route path="/analysis/task/:kind/:runId" element={<ForkAnalysisTaskPage />} />
+              {/* fork：深度分析2（DSA 风格决策报告，新窗口打开；无导航） */}
+              <Route path="/dsa2/:symbol" element={<ForkDsa2Page />} />
+              {/* fork：模型预测（每日个股预测列表 / 个股详情，新窗口打开；无导航） */}
+              <Route path="/predict" element={<ForkPredictPage />} />
+              <Route path="/predict/:code" element={<ForkPredictDetailPage />} />
+              {/* fork：大盘复盘（每日列表 + 当日详情，新窗口打开；无导航） */}
+              <Route path="/review" element={<ForkReviewPage />} />
+              {/* fork：条件探索（一条任务：开始/停止搜索 + 历史条件；新窗口打开，无导航） */}
+              <Route path="/explore" element={<ForkExplorePage />} />
+              {/* fork：历史曲线对照（分析页操作列那颗按钮新窗口打开；无导航） */}
+              <Route path="/analog/:symbol" element={<ForkAnalogPage />} />
+              {/* fork：股票推荐（分析页那颗按钮新窗口打开；无导航） */}
+              <Route path="/pick" element={<ForkPickPage />} />
+              {/* fork：大涨数据（分析页那颗按钮新窗口打开；无导航） */}
+              <Route path="/rally" element={<ForkRallyPage />} />
               <Route path="/agents" element={<AgentsPage />} />
               <Route path="/evaluations" element={<EvaluationsPage />} />
               <Route path="/history" element={<HistoryPage />} />

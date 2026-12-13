@@ -1189,6 +1189,12 @@ def reload_scheduler() -> bool:
                 pass
         scheduler = build_scheduler()
         register_mcp_log_cleanup(scheduler)
+        try:  # fork: 重载时也要把复盘/条件维护挂回去，否则重载一次就丢
+            from src.modules.market.fork_review.jobs import register_fork_jobs
+
+            register_fork_jobs(scheduler)
+        except Exception as e:
+            logger.error(f"fork 定时作业注册失败: {e}")
         scheduler.start()
         logger.info("Agent 调度器已重载")
         return True
@@ -1582,6 +1588,13 @@ async def lifespan(app):
         register_mcp_log_cleanup(scheduler)
     except Exception as e:
         logger.error(f"MCP 日志清理任务注册失败: {e}")
+    # fork: 大盘复盘 / 条件维护（原在 crontab，2026-12-04 搬进本调度器）
+    try:
+        from src.modules.market.fork_review.jobs import register_fork_jobs
+
+        register_fork_jobs(scheduler)
+    except Exception as e:
+        logger.error(f"fork 定时作业注册失败: {e}")
     try:
         # Preserve FastAPI's original lifespan, including registered recovery
         # hooks. Database initialization must precede this context.
