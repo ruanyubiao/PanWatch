@@ -79,6 +79,23 @@ def test_date_format_registered(conn):
     assert row["m"] == "2026-12"
 
 
+def test_locate_registered(conn):
+    """分析页主表的 ST 判定用 LOCATE；缺它会整个 /api/stocks/market-table 503。"""
+    row = conn.execute("SELECT LOCATE('ST', UPPER(REPLACE(' st 股份', ' ', ''))) AS p").fetchone()
+    assert row["p"] == 1
+    assert conn.execute("SELECT LOCATE('ST', '平安银行') AS p").fetchone()["p"] == 0
+    # 参数顺序是 MySQL 的（子串在前），要显式断言方向，否则写成 instr 的顺序也「恰好能跑」
+    assert conn.execute("SELECT LOCATE('bc', 'abcd') AS p").fetchone()["p"] == 2
+    assert conn.execute("SELECT LOCATE('bc', 'abcd', 3) AS p").fetchone()["p"] == 0
+
+
+def test_substring_index_registered(conn):
+    """fork_market 用 SUBSTRING_INDEX(GROUP_CONCAT(... ORDER BY ...), ',', 1) 取状态。"""
+    assert conn.execute("SELECT SUBSTRING_INDEX('a,b,c', ',', 1) AS x").fetchone()["x"] == "a"
+    assert conn.execute("SELECT SUBSTRING_INDEX('a,b,c', ',', -1) AS x").fetchone()["x"] == "c"
+    assert conn.execute("SELECT SUBSTRING_INDEX('a,b,c', ',', 5) AS x").fetchone()["x"] == "a,b,c"
+
+
 def test_group_concat_separator(conn):
     got = conn.plan("SELECT GROUP_CONCAT(k SEPARATOR '|') FROM t")[0]
     assert "group_concat(k, '|')" in got.lower()

@@ -526,6 +526,35 @@ class Connection:
             n = int(n or 0)
             return None if v is None else (_s(v)[-n:] if n else "")
 
+        def locate(sub, s, pos=None):
+            """MySQL ``LOCATE(substr, str [, pos])`` —— 1 基位置，找不到回 0。
+
+            注意参数顺序与 SQLite 内置 ``instr(str, substr)`` **相反**（MySQL 是
+            子串在前）。分析页主表（fork_market._IS_ST_CASE）与复权前瞻都用它，
+            缺了这个函数整个 ``/api/stocks/market-table`` 直接 503。
+            """
+            if sub is None or s is None:
+                return None
+            hay, needle = _s(s), _s(sub)
+            start = 0 if pos is None else max(int(pos) - 1, 0)
+            idx = hay.find(needle, start)
+            return idx + 1 if idx >= 0 else 0
+
+        def substring_index(s, delim, count):
+            """MySQL ``SUBSTRING_INDEX(str, delim, count)``。
+
+            count>0 取前 count 段、count<0 从右取 |count| 段。fork_market 用
+            ``SUBSTRING_INDEX(GROUP_CONCAT(... ORDER BY ...), ',', 1)`` 取每个
+            代码「优先级最高」的那条状态，缺了它板块状态列整段 SQL 报错。
+            """
+            if s is None or delim is None or count is None:
+                return None
+            text, d, c = _s(s), _s(delim), int(count)
+            if d == "" or c == 0:
+                return ""
+            parts = text.split(d)
+            return d.join(parts[:c]) if c > 0 else d.join(parts[c:])
+
         def greatest(*vals):
             vals = [v for v in vals if v is not None]
             return max(vals) if vals else None
@@ -579,6 +608,7 @@ class Connection:
         for name, fn, nargs in (
             ("md5", md5, 1), ("sha1", sha1, 1),
             ("concat", concat, -1), ("left", left, 2), ("right", right, 2),
+            ("locate", locate, -1), ("substring_index", substring_index, 3),
             ("greatest", greatest, -1), ("least", least, -1),
             ("datediff", datediff, 2), ("date_format", date_format, 2),
             ("regexp", regexp, 2),
