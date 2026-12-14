@@ -38,7 +38,7 @@ const {
   ForkAnalogPage,
   // fork：股票推荐（每日盘后清单，新窗口）
   ForkPickPage,
-  // fork：大涨数据（全库 ≥50% 起涨点，新窗口）
+  // fork：大涨数据（全库 ≥100% 起涨点，新窗口）
   ForkRallyPage,
   GettingStartedPage,
   OpportunitiesPage,

@@ -11,7 +11,14 @@
   且右侧要有 ``k`` 根来确认 —— 不确认的谷底会随着新数据不断后移，今天扫出来的
   事件明天就变了，条件也就不可复现。
 * **起涨 = 从谷底往后至多 ``--max-days``（默认 120）个交易日内，后复权涨幅
-  ≥ ``--gain``（默认 50%）**。取该窗口内的最高收盘作为峰值日。
+  ≥ ``--gain``（默认 100%，2026-12-15 用户要求从 50% 提到 100%）**。取该窗口内的最高收盘作为峰值日。
+* **新股阶段剔除**：``--min-listed-days``（默认 250 个交易日 ≈ 1 年）。上市首年属于
+  次新股阶段（前 5 日无涨跌幅限制、首日炒作，走势结构与老股完全不同），而且
+  起涨条件要回看 30~60 个交易日、胜率统计要有稳定样本。口径用「该票在
+  stock_daily 里首个 ``traded=1`` 的交易日」当上市日（不用 stock_info.list_date：
+  实测有 800 多条退市/更名股的 list_date 被刷成 2026-11-11，拿它算会得到负数）。
+* ``--prune``：扫描完成后，把库里「这次没扫出来」的旧事件删掉（symbol+start_date
+  不匹配的行），保留的行原样不动 —— 它们已经生成过条件、算过分数，不需要重评。
 * 一波只记一条：记完跳到峰值日之后再继续找下一个谷底，所以同一波不会因为
   「中间有回撤」被拆成好几条，也不会因为「涨得更久」重复计数。
 * 北交所（symbol 以 bj 开头、或代码 4/8/92 开头）不进池 —— 这是全局规则。
@@ -47,11 +54,13 @@ import os
 import sys
 from typing import Any, Iterator, Sequence
 
-DEFAULT_GAIN = 50.0
+DEFAULT_GAIN = 100.0
 DEFAULT_MAX_DAYS = 120
 DEFAULT_K = 10
 #: 起涨前回撤的参照窗口（交易日）
 DEFAULT_PRE_WINDOW = 60
+#: 上市不足这么多个交易日（≈1 年）不算 —— 新股阶段，2026-12-15 用户要求
+DEFAULT_MIN_LISTED_DAYS = 250
 
 TABLE = "rally_event"
 
@@ -299,6 +308,21 @@ def _cal_seq(seq_map: dict[Any, int], day: Any) -> int | None:
     return seq_map.get(text)
 
 
+def _since_listing(seq_map: dict[Any, int] | None, first_day: Any, start_day: Any) -> int | None:
+    """起涨日距「首个有成交的交易日」过了几个交易日；算不出来返回 ``None``。
+
+    用 stock_daily 里首个 ``traded=1`` 的日期当上市日，不看 stock_info.list_date
+    （那个字段对退市/更名股不可靠，实测有 800 多条被刷成 2026-11-11）。
+    """
+    if seq_map is None:
+        return None
+    s0 = _cal_seq(seq_map, first_day)
+    s1 = _cal_seq(seq_map, start_day)
+    if s0 is None or s1 is None:
+        return None
+    return s1 - s0
+
+
 def _load_calendar(conn: Any) -> dict[Any, int]:
     """交易日 → 日历序号（只取 is_trading=1）。"""
     cur = conn.cursor()
@@ -451,6 +475,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-days", type=int, default=DEFAULT_MAX_DAYS)
     parser.add_argument("--k", type=int, default=DEFAULT_K)
     parser.add_argument("--pre-window", type=int, default=DEFAULT_PRE_WINDOW)
+    parser.add_argument("--min-listed-days", type=int, default=DEFAULT_MIN_LISTED_DAYS,
+                        help="上市不足这么多个交易日的事件跳过（0 = 不过滤）")
+    parser.add_argument("--prune", action="store_true",
+                        help="扫完后删掉库里这次没扫出来的旧事件（保留的行不动，不重评）")
     parser.add_argument("--limit", type=int, default=None, help="只扫前 N 只（自测用）")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不写库")
     parser.add_argument("--no-write", action="store_true", help="同 --dry-run，兼容旧写法")
@@ -471,6 +499,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         seq_map = None
     total_events = 0
     total_stocks = 0
+    skipped_new_listing = 0
+    seen: set[tuple[str, str]] = set()
     started = _dt.datetime.now()
     try:
         batch: list[dict[str, Any]] = []
@@ -488,10 +518,17 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pre_window=args.pre_window,
                 seq_map=seq_map,
             )
+            first_day = rows[0][0] if rows else None
             for event in events:
+                if args.min_listed_days > 0:
+                    gap = _since_listing(seq_map, first_day, event["start_date"])
+                    if gap is not None and gap < args.min_listed_days:
+                        skipped_new_listing += 1
+                        continue
                 event["symbol"] = symbol
                 event["code"] = code
                 event["tier"] = tier_of(event["cap_yi"])
+                seen.add((symbol, str(event["start_date"])[:10]))
                 batch.append(event)
             batch_symbols.append(symbol)
             if len(batch) >= 500:
@@ -500,18 +537,59 @@ def main(argv: Sequence[str] | None = None) -> int:
             if total_stocks % 500 == 0:
                 elapsed = (_dt.datetime.now() - started).total_seconds()
                 print(
-                    f"[{elapsed:6.0f}s] 股票 {total_stocks}，事件 {total_events + len(batch)}",
+                    f"[{elapsed:6.0f}s] 股票 {total_stocks}，事件 {total_events + len(batch)}"
+                    f"（新股阶段跳过 {skipped_new_listing}）",
                     flush=True,
                 )
         total_events += _flush(out, batch, batch_symbols, write)
+        if write and out is not None:
+            # SQLite 建表时没保留 MySQL 的 DEFAULT 'pending'（兼容层 DDL 翻译丢了），
+            # 新插入的行 cond_status 会是 NULL；流水线只认 'pending'，不修就永远排不上队。
+            with out.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE `rally_event` SET cond_status = 'pending' WHERE cond_status IS NULL"
+                )
+        if write and args.prune:
+            removed, kept = _prune_missing(out, seen)
+            print(f"清理：删掉这次没扫出来的旧事件 {removed} 条，保留 {kept} 条", flush=True)
     finally:
         conn.close()
         if out is not None:
             out.close()
 
     elapsed = (_dt.datetime.now() - started).total_seconds()
-    print(f"完成：股票 {total_stocks} 只，事件 {total_events} 条，耗时 {elapsed:.0f}s", flush=True)
+    print(
+        f"完成：股票 {total_stocks} 只，事件 {total_events} 条（新股阶段跳过 {skipped_new_listing}），"
+        f"耗时 {elapsed:.0f}s",
+        flush=True,
+    )
     return 0
+
+
+def _prune_missing(out: Any, keep: set[tuple[str, str]]) -> tuple[int, int]:
+    """删掉 ``keep`` 之外的旧事件（symbol+start_date 不匹配）。
+
+    保留的行一个字都不动 —— 它们已经生成过条件、算过分数，不需要重评。
+    用「读全表 id+键 → Python 里比对 → 按 id 分批删」而不是一条大 SQL：
+    NOT EXISTS 子查询在 6 万行上要扫好几遍，且 SQLite 兼容层对临时表不保证。
+    """
+    with out.cursor() as cursor:
+        cursor.execute("SELECT id, symbol, start_date FROM `rally_event`")
+        rows = cursor.fetchall() or []
+    doomed: list[int] = []
+    for row in rows:
+        if isinstance(row, dict):
+            rid, symbol, start_date = row.get("id"), row.get("symbol"), row.get("start_date")
+        else:
+            rid, symbol, start_date = row[0], row[1], row[2]
+        if (str(symbol), str(start_date)[:10]) not in keep:
+            doomed.append(int(rid))
+    for start in range(0, len(doomed), 400):
+        chunk = doomed[start: start + 400]
+        marks = ",".join(["%s"] * len(chunk))
+        with out.cursor() as cursor:
+            cursor.execute(f"DELETE FROM `rally_event` WHERE id IN ({marks})", tuple(chunk))
+    return len(doomed), len(rows) - len(doomed)
 
 
 def _flush(out: Any, batch: list[dict[str, Any]], symbols: list[str], write: bool) -> int:

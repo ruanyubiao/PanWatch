@@ -1,7 +1,7 @@
 /**
  * 「大涨数据」独立页（/rally）—— 分析页「大涨数据」按钮新窗口打开。
  *
- * 一张大表：每行 = 一只票历史上一波 ≥50% 的大涨（起涨点、涨幅、条件、条件评分）。
+ * 一张大表：每行 = 一只票历史上一波 ≥100% 的大涨（起涨点、涨幅、条件、条件评分）。
  * 点一行看那条条件的完整预览与评分明细。
  *
  * 口径（页面上也要写清，否则三个月后没人分得清）
@@ -48,7 +48,7 @@ function ddClass(bucket: RallyItem['dd_bucket']): string {
   return DD_BUCKETS.find((item) => item.key === bucket)?.cls ?? 'text-slate-600 border-slate-700'
 }
 
-/** 「涨 50% 用几个交易日」这一列的分档：≤20 快、21~60 中、>60 慢。 */
+/** 「涨 100% 用几个交易日」这一列的分档：≤20 快、21~60 中、>60 慢。 */
 function speedClass(days: number | null): string {
   if (days === null) return 'text-slate-600'
   if (days <= 20) return 'text-emerald-300'
@@ -90,7 +90,7 @@ export default function ForkRally() {
   const [order, setOrder] = useState<'asc' | 'desc'>('asc')
   const [tier, setTier] = useState<string | null>(null)
   const [dd, setDd] = useState<'deep' | 'mid' | 'shallow' | 'unknown' | null>(null)
-  const [minGain, setMinGain] = useState<number | null>(50)
+  const [minGain, setMinGain] = useState<number | null>(100)
   const [fastOnly, setFastOnly] = useState(true)
   const [buyableOnly, setBuyableOnly] = useState(false)
   const [onlyScored, setOnlyScored] = useState(false)
@@ -179,8 +179,8 @@ export default function ForkRally() {
         <div className="flex-1">
           <h1 className="text-lg font-semibold text-white">大涨数据</h1>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            全库扫出的 ≥{minGain ?? 50}% 大涨（谷底起 120 个交易日内达到，默认只看 60 日内涨够）。
-            「涨50%用了几天」= 首次涨够 50% 的交易日数；「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。
+            全库扫出的 ≥{minGain ?? 100}% 大涨（谷底起 120 个交易日内达到，默认只看 60 日内涨够；已剔除上市不足 250 个交易日的新股）。
+            「涨100%用了几天」= 首次涨够 100% 的交易日数；「起涨前回撤」= 谷底相对前 60 根最高收盘的跌幅。
           </p>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -303,7 +303,7 @@ export default function ForkRally() {
               {sortTh('start_date', '起涨日期')}
               {sortTh('gain_pct', '峰值涨幅')}
               {sortTh('max_gain_pct', '最高涨幅')}
-              {sortTh('days_to_50', '涨50%用了几天')}
+              {sortTh('days_to_50', '涨100%用了几天')}
               {sortTh('pre_dd_pct', '起涨前回撤')}
               {sortTh('dd_bucket', '回撤分组')}
               <th className="border-b border-slate-800 py-2 pr-2 font-normal">可买性</th>
@@ -355,7 +355,7 @@ export default function ForkRally() {
                 </td>
                 <td className="border-b border-slate-800/60 py-1.5 pr-2" data-fork-rally-buycell>
                   {item.halt_days !== null && item.halt_days > 0 ? (
-                    <span className="text-amber-300" title={`起涨到涨够 50% 这段里停牌 ${item.halt_days} 个交易日`}>
+                    <span className="text-amber-300" title={`起涨到涨够 100% 这段里停牌 ${item.halt_days} 个交易日`}>
                       含停牌 {item.halt_days} 日
                     </span>
                   ) : item.buyable === null ? (
@@ -428,7 +428,7 @@ export default function ForkRally() {
                 <p className="mt-1 text-[11px] text-slate-400">
                   {detail.start_date} 起涨 → {detail.peak_date}，到峰值 {detail.days} 个交易日，
                   {detail.gain_pct === null ? '—' : ` +${detail.gain_pct.toFixed(1)}%`}
-                  {detail.days_to_50 === null ? '' : `；涨 50% 用了 ${detail.days_to_50} 日`}
+                  {detail.days_to_50 === null ? '' : `；涨 100% 用了 ${detail.days_to_50} 日`}
                   {detail.buyable === false ? '；起涨次日一字板，买不进' : ''}
                   {detail.halt_days !== null && detail.halt_days > 0
                     ? `；这段里停牌 ${detail.halt_days} 个交易日`
@@ -448,7 +448,7 @@ export default function ForkRally() {
                 ['平均盈利 W', detail.avg_win === null ? '—' : `${detail.avg_win.toFixed(2)}%`],
                 ['平均亏损 L', detail.avg_loss === null ? '—' : `${detail.avg_loss.toFixed(2)}%`],
                 ['期望 E', detail.expectancy === null ? '—' : `${detail.expectancy.toFixed(2)}%`],
-                ['涨 50% 用', detail.days_to_50 === null ? '—' : `${detail.days_to_50} 日`],
+                ['涨 100% 用', detail.days_to_50 === null ? '—' : `${detail.days_to_50} 日`],
                 ['起涨前回撤', detail.pre_dd_pct === null ? '—' : `${detail.pre_dd_pct.toFixed(1)}%`],
                 ['半路最大回撤', detail.max_dd_pct === null ? '—' : `${detail.max_dd_pct.toFixed(1)}%`],
                 ['停牌天数', detail.halt_days === null ? '—' : `${detail.halt_days} 日`],

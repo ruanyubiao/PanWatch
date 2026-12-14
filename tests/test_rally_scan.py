@@ -213,3 +213,39 @@ def test_load_calendar_accepts_dict_rows():
     seq_map = _load_calendar(_Conn())
     assert seq_map[_dt.date(2024, 1, 2)] == 1
     assert seq_map["2024-01-03"] == 2
+
+
+def test_default_gain_is_100_and_listed_filter_is_250():
+    """默认门槛 2026-12-15 改成 100%（用户要求），新股阶段 250 个交易日。"""
+    from scripts import rally_scan
+
+    assert rally_scan.DEFAULT_GAIN == 100.0
+    assert rally_scan.DEFAULT_MIN_LISTED_DAYS == 250
+
+
+def test_since_listing_counts_trading_days():
+    from scripts.rally_scan import _since_listing
+
+    seq = {_dt.date(2024, 1, 2): 1, _dt.date(2024, 1, 3): 2, _dt.date(2024, 1, 4): 3,
+           "2024-01-02": 1, "2024-01-03": 2, "2024-01-04": 3}
+    assert _since_listing(seq, _dt.date(2024, 1, 2), _dt.date(2024, 1, 4)) == 2
+    assert _since_listing(seq, "2024-01-02", "2024-01-03") == 1
+    assert _since_listing(None, _dt.date(2024, 1, 2), _dt.date(2024, 1, 4)) is None
+    assert _since_listing(seq, _dt.date(2020, 1, 1), _dt.date(2024, 1, 4)) is None
+
+
+def test_new_listing_events_are_skipped():
+    """上市不足 250 个交易日的事件不进集合：同一段行情，把首个日期挪到窗口中间就没了。"""
+    from scripts.rally_scan import _since_listing
+
+    prices = [20.0 - 0.5 * i for i in range(12)]
+    for _ in range(20):
+        prices.append(prices[-1] + 0.5)
+    rows = _rows(prices)
+    events = find_rallies(rows, gain=50.0, max_days=120, k=10)
+    assert len(events) == 1
+    # 日历：每天连续（seq = 下标），谷底在第 11 根 → 距首日 11 天 < 250
+    seq = {row[0]: index + 1 for index, row in enumerate(rows)}
+    gap = _since_listing(seq, rows[0][0], events[0]["start_date"])
+    assert gap == events[0]["start_index"]
+    assert gap < 250
