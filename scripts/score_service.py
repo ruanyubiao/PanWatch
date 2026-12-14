@@ -48,8 +48,11 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+# 脚本可能在 /opt/PanWatch/scripts（发布只铺 app/，这个目录是手动同步的），
+# 而 src 包在 /opt/PanWatch/app —— 两个都塞进 sys.path，哪种位置都能跑。
+for _cand in (ROOT, ROOT / "app"):
+    if (_cand / "src").is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
 
 #: 面板缓存：key = (markets tuple, include_st, start iso, end iso)
 _CACHE: dict[tuple, dict[str, Any]] = {}
