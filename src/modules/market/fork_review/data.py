@@ -405,6 +405,72 @@ def _board_rank(kind: str) -> dict[str, Any]:
     }
 
 
+def _board_rank_tencent(kind: str) -> dict[str, Any]:
+    """备用板块排行：腾讯行情 rank 接口（``proxy.finance.qq.com``）。
+
+    2026-12-14 加：东财 ``push2`` 被出口 IP 限流（实测 40ms 就被重置，curl 返回 000）
+    后，复盘页的「板块数据未取到：东财板块接口本次不可用」一直亮着。腾讯这个接口
+    同一台机器可达、免 key，字段 ``name`` / ``zdf``（涨跌幅，百分数）。
+
+    口径与东财一致（都是「最近一个交易日的收盘快照」），但不给上涨/下跌家数
+    （``up`` / ``down`` 留 None，不编）。行业一次取全（31 个）；概念按每页最多
+    200 条翻页取全（约 811 个）后在本地按涨跌幅排序。
+    """
+    import httpx
+
+    board = "hy" if kind == "industry" else "gn"
+    rows: list[dict[str, Any]] = []
+    offset = 0
+    with _prefer_ipv4():
+        for _ in range(10):  # 概念 811 条 → 5 页；10 页封顶防止死循环
+            response = httpx.get(
+                "https://proxy.finance.qq.com/cgi/cgi-bin/rank/pt/getRank",
+                params={"board_type": board, "sort_type": "price", "direct": "down",
+                        "offset": offset, "count": 200},
+                timeout=10,
+                headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
+            )
+            payload = response.json() or {}
+            data = payload.get("data") or {}
+            page = data.get("rank_list") or []
+            for row in page:
+                try:
+                    pct = float(row.get("zdf"))
+                except (TypeError, ValueError):
+                    continue
+                rows.append({
+                    "code": row.get("code"),
+                    "name": row.get("name"),
+                    "change_pct": round(pct, 4),
+                    "up": None,
+                    "down": None,
+                })
+            total = int(data.get("total") or 0)
+            offset += len(page)
+            if not page or (total and offset >= total) or len(page) < 200:
+                break
+    if not rows:
+        raise RuntimeError("腾讯板块接口返回空")
+    rows.sort(key=lambda item: item["change_pct"], reverse=True)
+    return {
+        "total": len(rows),
+        "top": rows[:5],
+        "bottom": list(reversed(rows[-5:])),
+    }
+
+
+def _board_rank_with_fallback(kind: str) -> tuple[dict[str, Any], str]:
+    """东财优先，失败退腾讯。返回 (排行, 来源)。两边都挂才抛异常。"""
+    errors: list[str] = []
+    for source, loader in (("eastmoney", _board_rank), ("tencent", _board_rank_tencent)):
+        try:
+            return loader(kind), source
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{source}: {exc}")
+            logger.warning("板块排行取数失败（%s / %s）：%s", kind, source, exc)
+    raise RuntimeError("；".join(errors))
+
+
 def load_sectors(
     trade_date: _dt.date,
     *,
@@ -452,17 +518,23 @@ def load_sectors(
         "asof": trade_date.isoformat(),
         "trade_date": trade_date.isoformat(),
     }
+    sources: set[str] = set()
     for kind, key in (("industry", "industry"), ("concept", "concept")):
         try:
-            out[key] = _board_rank(kind)
+            block, source = _board_rank_with_fallback(kind)
+            out[key] = block
+            sources.add(source)
         except Exception as exc:  # noqa: BLE001
             logger.warning("板块排行取数失败（%s）：%s", kind, exc)
             out[key] = None
             out.setdefault("errors", []).append(f"{kind}: {exc}")
+    if sources:
+        # 东财与腾讯口径相同（都是最近一个交易日的收盘快照）；标出来便于排障与页面提示
+        out["source"] = "eastmoney" if sources == {"eastmoney"} else "tencent"
     if out.get("industry") is None and out.get("concept") is None:
         return {
             "available": False,
-            "reason": "东财板块接口本次不可用",
+            "reason": "东财与腾讯板块接口本次都不可用",
             "trade_date": trade_date.isoformat(),
         }
     return out

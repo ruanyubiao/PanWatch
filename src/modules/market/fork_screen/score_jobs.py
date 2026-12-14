@@ -178,15 +178,30 @@ def _log_path(name: str) -> Path:
 
 
 def _spawn(name: str) -> int:
-    """起一个打分进程（独立进程组，服务重启不会连带杀掉）。返回 pid。"""
-    script = _repo_root() / "scripts" / "score_presets.py"
+    """起一个打分进程（独立进程组，服务重启不会连带杀掉）。返回 pid。
+
+    2026-12-14：算分改走常驻评分服务（``scripts/score_via_service.py`` 把条件
+    交给 127.0.0.1:8011 算，自己不再载面板）。服务探测不通时退回原来的
+    ``score_presets.py``（本进程载面板）——不能因为评分服务挂了，按钮就点不动。
+    """
+    script = _repo_root() / "scripts" / "score_via_service.py"
+    argv = [sys.executable, str(script), "--names", name, "--write"]
+    try:
+        from . import score_client
+
+        if not script.exists() or not score_client.health():
+            script = _repo_root() / "scripts" / "score_presets.py"
+            argv = [sys.executable, str(script), "--names", name, "--write", "--baseline", "skip"]
+    except Exception:  # noqa: BLE001 - 探测失败也退回老路径
+        script = _repo_root() / "scripts" / "score_presets.py"
+        argv = [sys.executable, str(script), "--names", name, "--write", "--baseline", "skip"]
     if not script.exists():
         raise FileNotFoundError(f"打分脚本不存在：{script}")
     log = _log_path(name).open("ab")
     env = dict(os.environ)
     env.setdefault("PYTHONUNBUFFERED", "1")
     proc = subprocess.Popen(  # noqa: S603 - 固定脚本＋白名单参数，没有用户输入拼进命令行
-        [sys.executable, str(script), "--names", name, "--write", "--baseline", "skip"],
+        argv,
         cwd=str(_repo_root()),
         env=env,
         stdout=log,

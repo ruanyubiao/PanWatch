@@ -300,6 +300,41 @@ def test_sectors_available_for_weekend_rerun_of_friday(monkeypatch):
     assert result["asof"] == "2026-11-27"
 
 
+def test_sectors_fallback_to_tencent_when_eastmoney_fails(monkeypatch):
+    """东财 push2 被限流时退腾讯：板块排行照样有，来源标 tencent。"""
+    def boom(kind):
+        raise RuntimeError("push2 disconnected")
+
+    payload = {"total": 31, "top": [{"name": "半导体设备", "change_pct": 17.6}], "bottom": []}
+    monkeypatch.setattr(review_data, "_board_rank", boom)
+    monkeypatch.setattr(review_data, "_board_rank_tencent", lambda kind: payload)
+    result = review_data.load_sectors(
+        dt.date(2026, 12, 11),
+        today=dt.date(2026, 12, 11),
+        last_session=dt.date(2026, 12, 11),
+        now=dt.datetime(2026, 12, 11, 19, 0),
+    )
+    assert result["available"] is True
+    assert result["source"] == "tencent"
+    assert result["industry"]["top"][0]["name"] == "半导体设备"
+
+
+def test_sectors_both_sources_fail_reports_unavailable(monkeypatch):
+    def boom(kind):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(review_data, "_board_rank", boom)
+    monkeypatch.setattr(review_data, "_board_rank_tencent", boom)
+    result = review_data.load_sectors(
+        dt.date(2026, 12, 11),
+        today=dt.date(2026, 12, 11),
+        last_session=dt.date(2026, 12, 11),
+        now=dt.datetime(2026, 12, 11, 19, 0),
+    )
+    assert result["available"] is False
+    assert "都不可用" in result["reason"]
+
+
 def test_sectors_refused_intraday(monkeypatch):
     """盘中不取：那时是半天的瞬时值，不能当全天写进复盘。"""
     called = []

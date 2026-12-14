@@ -103,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--years", type=int, default=3)
     parser.add_argument("--max-days", type=int, default=400)
     parser.add_argument("--chunk", type=int, default=200)
+    parser.add_argument("--via-service", choices=("auto", "off"), default="auto",
+                        help="算分走常驻评分服务（默认 auto：服务活着就用，不可用退回本地载面板）")
     parser.add_argument("--batch-k", type=int, default=50,
                         help="一次 score_batch 合几条条件（共用一次序列构建）；1 = 退回逐条")
     args = parser.parse_args(argv)
@@ -162,32 +164,50 @@ def main(argv: list[str] | None = None) -> int:
     start = asof - _dt.timedelta(days=365 * max(1, args.years))
 
     began = time.time()
-    conn = fork_market._connect()
-    try:
-        universe = load_universe(conn, [args.market], False)
-        calendar = load_calendar(conn, start, asof)
-        dataset = load_dataset(conn, universe, calendar) if universe and calendar else None
-    finally:
-        conn.close()
+    use_service = False
+    if args.via_service != "off":
+        try:
+            from src.modules.market.fork_screen import score_client as _sc
 
-    if dataset is None:
+            use_service = bool(_sc.health())
+        except Exception:  # noqa: BLE001
+            use_service = False
+
+    dataset = None
+    days: list[int] = []
+
+    def ensure_local() -> bool:
+        """加载本地面板（服务不可用时 / 服务中途挂了时的退路）。"""
+        nonlocal dataset, days
+        if dataset is not None:
+            return True
+        conn = fork_market._connect()
+        try:
+            universe = load_universe(conn, [args.market], False)
+            calendar = load_calendar(conn, start, asof)
+            dataset = load_dataset(conn, universe, calendar) if universe and calendar else None
+        finally:
+            conn.close()
+        if dataset is None:
+            return False
+        usable = scoring.usable_days(dataset)
+        if not usable:
+            return False
+        skip = max(1, math.ceil(len(usable) / max(1, args.max_days)))
+        days = usable[::skip]
+        print(
+            f"[{args.market}] 面板就绪 {len(universe)} 只 × {len(days)} 个评估日"
+            f"（载入 {time.time() - began:.0f}s），开始回放",
+            flush=True,
+        )
+        return True
+
+    if use_service:
+        print(f"[{args.market}] 走常驻评分服务（127.0.0.1:8011），本进程不载面板", flush=True)
+    elif not ensure_local():
         print(f"[{args.market}] 面板为空，写哨兵退出", flush=True)
         sentinel.write_text(str(int(time.time())), encoding="utf-8")
         return 0
-
-    usable = scoring.usable_days(dataset)
-    if not usable:
-        print(f"[{args.market}] 没有可用评估日，写哨兵退出", flush=True)
-        sentinel.write_text(str(int(time.time())), encoding="utf-8")
-        return 0
-    skip = max(1, math.ceil(len(usable) / max(1, args.max_days)))
-    days = usable[::skip]
-    loaded = time.time() - began
-    print(
-        f"[{args.market}] 面板就绪 {len(universe)} 只 × {len(days)} 个评估日"
-        f"（载入 {loaded:.0f}s），开始回放",
-        flush=True,
-    )
 
     done = 0
     state: dict = {}
@@ -211,16 +231,50 @@ def main(argv: list[str] | None = None) -> int:
                 done += 1
         results = None
         if reqs:
-            try:
-                # 一批共用一次序列构建：实测 5.4 倍（20 条 32.6s/条 → 6.1s/条），
-                # 且与逐条结果逐位相同（8 字段 0 差异，四市场合并后亦然）。
-                results = _score_batch(reqs, dataset, days, state)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[{args.market}] 批量失败，回退逐条：{exc}", flush=True)
-                results = None
+            if use_service:
+                try:
+                    from src.modules.market.fork_screen import score_client
+
+                    payloads = {f"e{event_id}": req.model_dump(mode="json")
+                                for (event_id, _v), req in zip(metas, reqs)}
+                    out = score_client.score(
+                        payloads, start=start.isoformat(), end=asof.isoformat(),
+                        max_days=args.max_days,
+                    )
+                    got = out.get("results") or {}
+                    results = [got.get(f"e{event_id}") for (event_id, _v) in metas]
+                    if any(r is None for r in results):
+                        raise RuntimeError("评分服务返回缺少条目")
+                except Exception as exc:  # noqa: BLE001 - 服务挂了退回本地面板
+                    print(f"[{args.market}] 评分服务不可用，退回本地面板：{exc}", flush=True)
+                    use_service = False
+                    if not ensure_local():
+                        results = None
+                    else:
+                        results = None
+                        try:
+                            results = _score_batch(reqs, dataset, days, state)
+                        except Exception as exc2:  # noqa: BLE001
+                            print(f"[{args.market}] 本地批量也失败：{exc2}", flush=True)
+                            results = None
+            else:
+                try:
+                    # 一批共用一次序列构建：实测 5.4 倍（20 条 32.6s/条 → 6.1s/条），
+                    # 且与逐条结果逐位相同（8 字段 0 差异，四市场合并后亦然）。
+                    results = _score_batch(reqs, dataset, days, state)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[{args.market}] 批量失败，回退逐条：{exc}", flush=True)
+                    results = None
         if results is None:
+            if dataset is None:
+                # 服务挂了且本地面板也没载起来：如实写失败，不编结果
+                for event_id, _value in metas:
+                    emit({"id": event_id, "market": args.market,
+                          "error": "评分服务与本地回放都不可用"})
+                    done += 1
+                results = []
             # 兜底：批量整体失败时退回逐条，绝不因为一批出错就丢 200 条结果
-            for (event_id, value), req in zip(metas, reqs):
+            for (event_id, value), req in zip(metas, reqs) if dataset is not None else []:
                 try:
                     result = scoring.score_request(req, dataset, None, days)
                 except Exception as exc:  # noqa: BLE001

@@ -104,7 +104,8 @@ def build_user_prompt(structured: dict[str, Any]) -> str:
 
     sectors = structured.get("sectors") or {}
     if sectors.get("available"):
-        lines.append("\n## 板块涨跌（东财，当日快照）")
+        _src = "腾讯" if sectors.get("source") == "tencent" else "东财"
+        lines.append(f"\n## 板块涨跌（{_src}，当日快照）")
         for key, title in (("industry", "行业板块"), ("concept", "概念板块")):
             block = sectors.get(key) or {}
             if not block:
