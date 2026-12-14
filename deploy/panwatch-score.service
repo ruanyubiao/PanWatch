@@ -1,0 +1,29 @@
+[Unit]
+Description=PanWatch 评分服务（常驻内存面板 + 127.0.0.1:8011 评分入口）
+Documentation=file:/opt/PanWatch/deploy/README.txt
+After=network-online.target panwatch.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/PanWatch/app
+
+Environment=DATA_DIR=/opt/PanWatch/data
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/opt/stock/.env
+
+ExecStart=/opt/PanWatch/venv/bin/python /opt/PanWatch/scripts/score_service.py --host 127.0.0.1 --port 8011
+
+Restart=always
+RestartSec=10
+Nice=5
+# 面板一份常驻几百 MB（四市场合计约 1G），封顶 2.4G 避免把系统打爆
+MemoryMax=2400M
+StandardOutput=append:/opt/PanWatch/logs/score_service.log
+StandardError=append:/opt/PanWatch/logs/score_service.err
+
+[Install]
+WantedBy=multi-user.target
