@@ -8,7 +8,7 @@
 
 库名 -> 文件：
     stock    -> STOCK_DB_SQLITE   (默认 /opt/PanWatch/data/stock.db)
-    panwatch -> PRESET_DB_SQLITE  (默认 /opt/PanWatch/data/screen.db)
+    panwatch -> PRESET_DB_SQLITE  (默认 /opt/PanWatch/data/fork.db)
 
 回滚：STOCK_DB_ENGINE=mysql 或去掉 install() 调用，即恢复 pymysql。
 """
@@ -52,8 +52,8 @@ err = types.SimpleNamespace(
 
 DEFAULT_PATHS = {
     "stock": ("STOCK_DB_SQLITE", "/opt/PanWatch/data/stock.db"),
-    "panwatch": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/screen.db"),
-    "screen": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/screen.db"),
+    "panwatch": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/fork.db"),
+    "screen": ("PRESET_DB_SQLITE", "/opt/PanWatch/data/fork.db"),
 }
 
 _TRUTHY = {"1", "sqlite", "true", "yes", "on"}

@@ -31,7 +31,7 @@ _LOCK = threading.Lock()
 def _db_path() -> Path:
     directory = get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / "market_reviews.db"
+    return directory / "fork.db"
 
 
 def _connect() -> sqlite3.Connection:

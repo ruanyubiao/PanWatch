@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 APP_DIR = "/opt/PanWatch/app"
-DB = "/opt/PanWatch/data/dsa_reports.db"
+DB = "/opt/PanWatch/data/fork.db"
 ENV_FILE = "/opt/stock/.env"
 
 
