@@ -60,10 +60,6 @@ def main() -> int:
     from src.modules.market.fork_screen import presets as preset_api
     from src.modules.market.fork_screen import score_client
 
-    if not score_client.health():
-        print("评分服务不可用（127.0.0.1:8011 无响应），请检查 panwatch-score.service", flush=True)
-        return 2
-
     if args.all:
         names = [row["name"] for row in preset_api.list_all()]
     else:
@@ -78,7 +74,24 @@ def main() -> int:
         requests[name] = record["request"]
 
     began = time.time()
-    out = score_client.score(requests, start=args.start, end=args.end or None, every=args.every)
+    # 不先探 /health：两个 worker 都在算分时 /health 会排队超时（不是服务挂了），
+    # 2026-12-15 实测因此丢掉两整轮（先探 10 分钟也探不到，因为 worker 一直在忙）。
+    # 直接 POST /score —— 服务活着时连接会被内核接进 backlog 排队，等 worker 空闲就处理；
+    # 真挂了才会连不上（ECONNREFUSED），那时再重试 3 次就报错。
+    out = None
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            out = score_client.score(requests, start=args.start, end=args.end or None, every=args.every)
+            break
+        except Exception as exc:  # noqa: BLE001 - 连接失败重试，其余也一并记录后重试
+            last_exc = exc
+            print(f"评分服务调用失败（第 {attempt + 1} 次）：{exc}", flush=True)
+            time.sleep(15)
+    if out is None:
+        print(f"评分服务不可用（127.0.0.1:8011 无响应）：{last_exc}，请检查 panwatch-score.service",
+              flush=True)
+        return 2
     results = out.get("results") or {}
     for name, result in results.items():
         if args.write and result.get("score") is not None:
