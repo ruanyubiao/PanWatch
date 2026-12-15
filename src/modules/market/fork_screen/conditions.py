@@ -1931,7 +1931,7 @@ def box(series: StockSeries, params: BoxParams, ctx: EvalContext) -> bool:
         box_start = box_end - box_days + 1
         pre_start = box_start - pre_days
         pre_amt_start = box_start - pre_amt_days
-        if box_start < 0 or pre_amt_start < 0:
+        if box_start < 0 or pre_start < 0 or pre_amt_start < 0:
             ctx.insufficient = True
             return False
 

@@ -317,3 +317,18 @@ def test_未知参数被拒绝():
 
     with pytest.raises(ValidationError):
         BoxParams.model_validate({"n": 60})
+
+
+def test_前置天数不够时返回不足而不是越界() -> None:
+    """pre_start 可能比 box_start 更早，只校验 box_start/pre_amt_start 不够。
+
+    2026-12-15 夜间条件维护就是在这里崩的：bars[i] 用负数下标越界
+    （IndexError → ScreenEvalError「条件计算失败（box）：list index out of range」），
+    整条重打分/变异流程随之中止。
+    """
+    series = build(pre=80, box=60)  # 前 80 根够箱体，但小于小盘档要求的 120 根前置
+    spec = CONDITIONS["box"]
+    parsed = spec.params_model.model_validate({})
+    ctx = ctx_of(series)
+    assert spec.evaluate(series, parsed, ctx) is False
+    assert ctx.insufficient is True

@@ -423,3 +423,21 @@ def test_all_sql_files_translate(conn):
     if checked == 0:
         pytest.skip("本机没有 sql/*.sql（管道仓库不在默认路径）")
     assert not bad, "以下 sql 文件语句建不出来：\n" + "\n".join(bad[:8])
+
+
+def test_information_schema_db_size(conn):
+    row = conn.execute(
+        "SELECT ROUND(SUM(data_length+index_length)/1024/1024,1) AS mb "
+        "FROM information_schema.tables WHERE table_schema=DATABASE()").fetchone()
+    assert row and "mb" in row and row["mb"] is not None and row["mb"] >= 0
+
+
+def test_year_month_day_and_timestampdiff(conn):
+    conn.execute("INSERT INTO t (k, v, note, d) VALUES (%s, %s, %s, %s)",
+                 ("a", 1, "x", "2026-12-15 10:00:00"))
+    row = conn.execute(
+        "SELECT YEAR(d) y, MONTH(d) m, DAY(d) dd, "
+        "TIMESTAMPDIFF(SECOND, d, '2026-12-15 10:01:30') s, "
+        "TIMESTAMPDIFF(DAY, d, '2026-12-17 10:00:00') dd2 "
+        "FROM t WHERE k=%s", ("a",)).fetchone()
+    assert (row["y"], row["m"], row["dd"], row["s"], row["dd2"]) == (2026, 12, 15, 90, 2)

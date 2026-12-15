@@ -605,6 +605,56 @@ class Connection:
             except Exception:
                 return 0
 
+        def _parse_dt(x):
+            import datetime as _dt
+
+            if isinstance(x, _dt.datetime):
+                return x
+            if isinstance(x, _dt.date):
+                return _dt.datetime(x.year, x.month, x.day)
+            text = _s(x).strip().replace("T", " ")
+            for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+                try:
+                    return _dt.datetime.strptime(text[:26], fmt)
+                except ValueError:
+                    continue
+            return None
+
+        def year(v):
+            d = _parse_dt(v)
+            return d.year if d else None
+
+        def month(v):
+            d = _parse_dt(v)
+            return d.month if d else None
+
+        def day(v):
+            d = _parse_dt(v)
+            return d.day if d else None
+
+        def timestampdiff(unit, a, b):
+            """MySQL ``TIMESTAMPDIFF(UNIT, a, b)``；a/b 为时间，返回 b-a。"""
+            da, db_ = _parse_dt(a), _parse_dt(b)
+            if da is None or db_ is None:
+                return None
+            delta = db_ - da
+            u = _s(unit).upper()
+            if u == "SECOND":
+                return int(delta.total_seconds())
+            if u == "MINUTE":
+                return int(delta.total_seconds() // 60)
+            if u == "HOUR":
+                return int(delta.total_seconds() // 3600)
+            if u == "DAY":
+                return int(delta.total_seconds() // 86400)
+            if u == "WEEK":
+                return int(delta.days // 7)
+            if u == "MONTH":
+                return (db_.year - da.year) * 12 + (db_.month - da.month)
+            if u == "YEAR":
+                return db_.year - da.year
+            return None
+
         for name, fn, nargs in (
             ("md5", md5, 1), ("sha1", sha1, 1),
             ("concat", concat, -1), ("left", left, 2), ("right", right, 2),
@@ -612,6 +662,8 @@ class Connection:
             ("greatest", greatest, -1), ("least", least, -1),
             ("datediff", datediff, 2), ("date_format", date_format, 2),
             ("regexp", regexp, 2),
+            ("year", year, 1), ("month", month, 1), ("day", day, 1),
+            ("timestampdiff", timestampdiff, 3),
         ):
             try:
                 self._raw.create_function(name, nargs, fn)
@@ -664,6 +716,18 @@ class Connection:
         if "information_schema.columns" in low or re.match(r"^show\s+(columns|full\s+columns)", low):
             return [self._plan_columns(text, args)]
         if "information_schema.tables" in low or re.match(r"^show\s+tables", low):
+            # 「库总大小」查询（SUM(data_length+index_length)）在 SQLite 没有对应
+            # 表；以前这里会回一堆表名，调用方取 row["mb"] 直接 KeyError
+            # （report.py 第 6 节、health_check 深度巡检 growth.size 都栽在这）。
+            # 直接用库文件大小合成一行 mb 返回，口径与 MySQL 的 data+index 近似。
+            if "data_length" in low or "index_length" in low:
+                try:
+                    import os as _os
+
+                    mb = round(_os.path.getsize(self.path) / 1048576.0, 1)
+                except OSError:
+                    mb = 0.0
+                return [f"SELECT {mb} AS mb, {mb} AS size_mb"]
             return [self._plan_objects("table")]
         if "information_schema.views" in low:
             return [self._plan_objects("view")]
@@ -718,6 +782,10 @@ class Connection:
         text = re.sub(r"@@(?:session\.|global\.)?(\w+)", "0", text, flags=re.I)
         text = re.sub(r"\bCURDATE\(\s*\)", "date('now','localtime')", text, flags=re.I)
         text = re.sub(r"\bUNIX_TIMESTAMP\(\s*\)", "strftime('%s','now')", text, flags=re.I)
+        # TIMESTAMPDIFF(SECOND, a, b)：单位在 MySQL 是关键字，SQLite 会把它当列名；
+        # 改成字符串实参交给自定义函数。
+        text = re.sub(r"\bTIMESTAMPDIFF\s*\(\s*(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|YEAR)\s*,",
+                      lambda m: "timestampdiff('" + m.group(1).upper() + "',", text, flags=re.I)
         text = re.sub(r"\bIF\(", "IIF(", text, flags=re.I)
         text = _RE_SEPARATOR.sub(lambda m: f"GROUP_CONCAT({m.group(1)}, '{m.group(2)}')", text)
         text = re.sub(r"\bDATABASE\(\s*\)", "'main'", text, flags=re.I)
