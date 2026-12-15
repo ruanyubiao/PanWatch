@@ -380,10 +380,28 @@ def test_量价条件的_K_含预热根数():
 
 def test_候选SQL_锚点能被替换成指定日期():
     sql = repository.candidate_sql(dt.date(2026, 9, 1))
-    assert "DATE '2026-09-01'" in sql
+    assert "date('2026-09-01')" in sql
     assert repository._LATEST_ANCHOR not in sql
     # 不带日期时保持原样
     assert repository._LATEST_ANCHOR in repository.candidate_sql()
+
+
+def test_指定日期的锚点能被SQLite真执行():
+    """字符串断言钉不住方言：`DATE '...'` 在 SQLite 是语法错，曾让指定日期的选股/推荐直接 503。
+
+    所以这里把锚点那一段抠出来、真在 SQLite 里跑一次。
+    """
+    import re
+    import sqlite3
+
+    sql = repository.candidate_sql(dt.date(2026, 9, 1))
+    assert "DATE '" not in sql  # MySQL 日期字面量残留 = 必炸
+    anchor = re.search(r"latest AS \(SELECT .*? AS asof\)", sql)
+    assert anchor is not None
+    con = sqlite3.connect(":memory:")
+    got = con.execute(f"WITH {anchor.group(0)} SELECT asof FROM latest").fetchone()[0]
+    con.close()
+    assert got == "2026-09-01"
 
 
 def test_锚点在_WITH_UNI_里只出现一次():

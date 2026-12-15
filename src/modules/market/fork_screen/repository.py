@@ -171,7 +171,10 @@ def candidate_sql(
     )
     if asof is None:
         return sql
-    anchored = f"latest AS (SELECT DATE '{asof.isoformat()}' AS asof)"
+    # 用 date('...') 函数而不是 MySQL 的 DATE '...' 字面量 —— 后者在 SQLite 是语法错
+    # （迁移到 SQLite 后「条件选股勾选启用/股票推荐指定日期」直接 503）。
+    # date('...') 两边都认，且返回 DATE 类型，交给下游的 _convert。
+    anchored = f"latest AS (SELECT date('{asof.isoformat()}') AS asof)"
     return sql.replace(_LATEST_ANCHOR, anchored)
 
 
