@@ -350,6 +350,49 @@ def test_update_join_derived_table_with_where(conn):
     assert rows["b"] is None           # enable=0，没被动
 
 
+def test_begin_commit_persists(tmp_path, monkeypatch):
+    """显式 begin() 之后 commit() 必须真的提交。
+
+    2026-12-15 的 bug：commit() 原本是 no-op（按 isolation_level=None 的 autocommit
+    语义写），而股票推荐的 replace_day() 是 begin → 删 → 插 → commit，事务一直开着，
+    with 块结束 close() 被回滚 —— 81 条推荐一条没落库，函数却返回 1、运行记录还是 done。
+    """
+    monkeypatch.setenv("STOCK_DB_ENGINE", "sqlite")
+    path = str(tmp_path / "stock.db")
+    monkeypatch.setenv("STOCK_DB_SQLITE", path)
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE t (k TEXT PRIMARY KEY, v INTEGER)")
+    raw.commit()
+    raw.close()
+
+    c = sc.connect(database="stock")
+    with c:
+        c.begin()
+        c.begin()  # 幂等：已在事务里再 BEGIN 不该炸
+        c.execute("INSERT INTO t (k, v) VALUES (%s, %s)", ("a", 1))
+        c.commit()
+
+    assert sqlite3.connect(path).execute("SELECT count(*) FROM t WHERE k='a'").fetchone()[0] == 1
+
+
+def test_begin_rollback_discards(tmp_path, monkeypatch):
+    monkeypatch.setenv("STOCK_DB_ENGINE", "sqlite")
+    path = str(tmp_path / "stock.db")
+    monkeypatch.setenv("STOCK_DB_SQLITE", path)
+    raw = sqlite3.connect(path)
+    raw.execute("CREATE TABLE t (k TEXT PRIMARY KEY, v INTEGER)")
+    raw.commit()
+    raw.close()
+
+    c = sc.connect(database="stock")
+    with c:
+        c.begin()
+        c.execute("INSERT INTO t (k, v) VALUES (%s, %s)", ("a", 1))
+        c.rollback()
+
+    assert sqlite3.connect(path).execute("SELECT count(*) FROM t").fetchone()[0] == 0
+
+
 def test_all_sql_files_translate(conn):
     """sql/*.sql 里的 DDL 也必须能建出来。
 

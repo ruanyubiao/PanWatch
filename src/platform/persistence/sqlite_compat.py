@@ -966,7 +966,11 @@ class Connection:
         return cur
 
     def commit(self):
-        pass  # isolation_level=None：每条语句自动提交，与原 autocommit 语义一致
+        # isolation_level=None：普通语句自动提交；但显式 begin() 开了事务时，
+        # commit() 必须真的 COMMIT —— 否则 with 块结束时 close() 会把事务回滚，
+        # 写入静默丢失（2026-12-15 股票推荐 replace_day 就因此一行没落库）。
+        if self._raw.in_transaction:
+            self._raw.execute("COMMIT")
 
     def rollback(self):
         try:
@@ -990,7 +994,8 @@ class Connection:
             raise
 
     def begin(self):
-        self._raw.execute("BEGIN")
+        if not self._raw.in_transaction:  # 幂等：已在事务里再 BEGIN 会报错
+            self._raw.execute("BEGIN")
 
     def __enter__(self):
         return self
