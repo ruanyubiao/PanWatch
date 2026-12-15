@@ -254,3 +254,96 @@ def test_score_one_converts_win_rate_to_percent(monkeypatch):
     assert out["analog_score"] == 32.2
     assert out["analog_prob"] == 56.3          # 百分数，不是 0.563
     assert out["analog_samples"] == 8314
+
+
+def test_replace_day_persists_in_sqlite(tmp_path, monkeypatch):
+    """replace_day 必须真的落库（2026-12-15 的 begin/commit 回归）。
+
+    兼容层 commit() 原来是 no-op、事务要等 close() 被回滚 —— 12-14 那轮 81 条推荐
+    一条没写进库，函数却返回 81、运行记录还是 done，页面上是空列表。
+    """
+    import sqlite3
+
+    path = tmp_path / "fork.db"
+    sqlite3.connect(path).close()
+    monkeypatch.setenv("STOCK_DB_ENGINE", "sqlite")
+    monkeypatch.setenv("PRESET_DB_SQLITE", str(path))
+    monkeypatch.setattr(
+        store, "db_config",
+        lambda: {"host": "h", "port": 3306, "user": "u", "password": "p", "database": "panwatch"},
+    )
+    st = store.PickStore()
+    st.ensure_schema()
+    n = st.replace_day(_dt.date(2026, 12, 14), [{
+        "symbol": "600519", "name": "贵州茅台", "conditions": ["c1"], "cond_count": 1,
+        "pred_rank": 1, "pred_percentile": 99.0, "analog_score": 12.3,
+        "analog_prob": 55.5, "analog_samples": 100, "analog_rule": {"conditions": []},
+    }])
+    assert n == 1
+    assert sqlite3.connect(path).execute(
+        "SELECT count(*) FROM stock_pick_daily WHERE pick_date='2026-12-14'"
+    ).fetchone()[0] == 1
+    # 同一天重跑是整体替换（幂等），不是累加
+    st.replace_day(_dt.date(2026, 12, 14), [{
+        "symbol": "600519", "name": "贵州茅台", "conditions": ["c1"], "cond_count": 1,
+        "pred_rank": 1, "pred_percentile": 99.0, "analog_score": 12.3,
+        "analog_prob": 55.5, "analog_samples": 100, "analog_rule": None,
+    }])
+    assert sqlite3.connect(path).execute(
+        "SELECT count(*) FROM stock_pick_daily WHERE pick_date='2026-12-14'"
+    ).fetchone()[0] == 1
+
+
+def test_score_many_batches_and_converts_units(monkeypatch):
+    """批量打分走 score_batch（共用序列），且胜率仍是百分数。"""
+    from src.modules.market.fork_analog import service as analog_service
+    from src.modules.market.fork_screen import scoring
+
+    class _Gen:
+        request = {"conditions": []}
+
+    class _Req:
+        @staticmethod
+        def model_validate(value):
+            return object()
+
+    seen = {}
+    monkeypatch.setattr(analog_service, "load_target_series", lambda s: (object(), "m", "n"))
+    monkeypatch.setattr(service.features, "build_request", lambda series, window: _Gen())
+    monkeypatch.setattr(service, "ScreenRequest", _Req)
+
+    def _batch(reqs, dataset, days):
+        seen["n"] = len(reqs)
+        return [
+            {"score": 12.3, "win_rate": 0.555, "signals": 100},
+            {"score": 7.0, "win_rate": 0.40, "signals": 50},
+        ]
+
+    monkeypatch.setattr(scoring, "score_batch", _batch)
+    out = service._score_many(["600519", "000001"], dataset=None, days=[], window=30)
+    assert seen["n"] == 2, "两条条件一次批量提交，而不是各跑一遍"
+    assert out["600519"]["analog_prob"] == 55.5
+    assert out["000001"]["analog_score"] == 7.0
+
+
+def test_score_many_falls_back_to_single(monkeypatch):
+    """批量失败要退回逐条，不能丢整轮。"""
+    from src.modules.market.fork_analog import service as analog_service
+    from src.modules.market.fork_screen import scoring
+
+    class _Gen:
+        request = {"conditions": []}
+
+    class _Req:
+        @staticmethod
+        def model_validate(value):
+            return object()
+
+    monkeypatch.setattr(analog_service, "load_target_series", lambda s: (object(), "m", "n"))
+    monkeypatch.setattr(service.features, "build_request", lambda series, window: _Gen())
+    monkeypatch.setattr(service, "ScreenRequest", _Req)
+    monkeypatch.setattr(scoring, "score_batch", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(scoring, "score_request", lambda *a, **k: {"score": 3.0, "win_rate": 0.5, "signals": 10})
+
+    out = service._score_many(["600519"], dataset=None, days=[], window=30)
+    assert out["600519"]["analog_score"] == 3.0

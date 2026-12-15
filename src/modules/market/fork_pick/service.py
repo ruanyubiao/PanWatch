@@ -226,6 +226,64 @@ def _score_one(symbol: str, dataset: Any, days: Sequence[int], window: int) -> O
     }
 
 
+def _score_many(symbols: Sequence[str], dataset: Any, days: Sequence[int], window: int,
+                on_step: Optional[Callable[[str], None]] = None) -> dict[str, dict[str, Any]]:
+    """批量打分：多条条件共用一次序列构建（``scoring.score_batch``）。
+
+    逐条 ``score_request`` 每条都要重建一遍全市场序列 —— 12-14 那轮 81 只跑了
+    2 小时 20 分。批量共用之后同样的 81 只只要几分钟，而且结果逐位相同（这是
+    score_batch 的约定，有 A/B 与单测钉着）。批量失败自动退回逐条，不丢整轮。
+    """
+    from ..fork_analog import service as analog_service
+
+    prepared: list[tuple[str, Any, Any]] = []
+    for index, symbol in enumerate(symbols, start=1):
+        try:
+            series, _market, _error = analog_service.load_target_series(symbol)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("%s 读取日线失败，跳过打分：%s", symbol, exc)
+            continue
+        try:
+            generated = features.build_request(series, window)
+            req = ScreenRequest.model_validate(generated.request)
+        except Exception as exc:  # noqa: BLE001
+            logger.info("%s 形态刻画失败，跳过打分：%s", symbol, exc)
+            continue
+        prepared.append((symbol, req, generated.request))
+        if on_step:
+            on_step(f"生成条件 {index}/{len(symbols)} · {symbol}")
+
+    out: dict[str, dict[str, Any]] = {}
+    if not prepared:
+        return out
+    reqs = [item[1] for item in prepared]
+    results: list[Optional[dict[str, Any]]]
+    try:
+        results = list(scoring.score_batch(reqs, dataset, list(days)))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("批量回放失败，退回逐条：%s", exc)
+        results = []
+        for req in reqs:
+            try:
+                results.append(scoring.score_request(req, dataset, None, list(days)))
+            except Exception as inner:  # noqa: BLE001
+                logger.warning("回放失败，跳过打分：%s", inner)
+                results.append(None)
+    if on_step:
+        on_step(f"批量回放 {len(prepared)} 条条件")
+    for (symbol, _req, raw_rule), result in zip(prepared, results):
+        if not result:
+            continue
+        win = result.get("win_rate")
+        out[symbol] = {
+            "analog_score": result.get("score"),
+            "analog_prob": None if win is None else round(float(win) * 100, 1),
+            "analog_samples": result.get("signals"),
+            "analog_rule": raw_rule,
+        }
+    return out
+
+
 def run(
     pick_date: Optional[_dt.date] = None,
     *,
@@ -279,11 +337,14 @@ def run(
             progress("panel", f"交集 {len(both)} 只，载入行情面板")
         dataset, days = _load_panel(day, ("sh", "sz", "cyb", "kcb"), False)
 
+        symbols = sorted(both)
+        scored_map = _score_many(
+            symbols, dataset, days, window,
+            on_step=(lambda msg: progress("score", msg)) if progress else None,
+        )
         items: list[dict[str, Any]] = []
-        for index, (symbol, slot) in enumerate(sorted(both.items()), start=1):
-            if progress:
-                progress("score", f"回放打分 {index}/{len(both)} · {symbol}")
-            scored = _score_one(symbol, dataset, days, window)
+        for symbol in symbols:
+            slot = both[symbol]
             merged = {
                 "symbol": symbol,
                 "name": slot.get("name"),
@@ -291,6 +352,7 @@ def run(
                 "cond_count": len(slot.get("conditions") or []),
                 **top[symbol],
             }
+            scored = scored_map.get(symbol)
             if scored:
                 merged.update(scored)
             items.append(merged)
