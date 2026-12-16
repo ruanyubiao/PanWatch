@@ -271,13 +271,21 @@ def build_request(
     else:
         skipped.append("market_cap_single")
 
-    # ⑦ 阴阳线结构：这一段的 K 线实体偏红还是偏绿
-    bull = sum(1 for bar in bars[:-1] if bar.close > bar.open)
-    bear = sum(1 for bar in bars[:-1] if bar.close < bar.open)
-    if bull or bear:
+    # ⑦ 阴阳线结构：这一段的 K 线实体偏红还是偏绿。
+    #    计数窗口必须和条件求值窗口**同一批 K 线**：条件写 n=1、m=0（哨兵 =
+    #    统计窗口最后一天），求值时遍历 D[1..W] 共 W 根（含 asof 那根）。这里原来
+    #    用 bars[:-1] 少算最后一天，两边一旦差一根就会翻盘（15:14 → 15:15），
+    #    `more_bullish_candles` 立刻变 false，被自检判「选不中自己」——
+    #    实测 1678 条大涨事件就是这样被误判为条件无效的。
+    #    平局（阳 == 阴）时也**不写**：两个严格不等式都不成立，写哪个都会失败。
+    bull = sum(1 for bar in bars if bar.close > bar.open)
+    bear = sum(1 for bar in bars if bar.close < bar.open)
+    if bull != bear:
         values["candles"] = float(bull - bear)
         name = "more_bullish_candles" if bull > bear else "more_bearish_candles"
         children.append(_condition(name, n=1, m=0))  # m=0：哨兵 = 统计窗口最后一天
+    else:
+        skipped.append("candles")
 
     # ⑧ 均线排列：只写「现在的排列状态」，不写「金叉」这种需要昨天的事。
     # 三条均线完全相等（横盘/新股）时**不写** —— ma_bullish 与 ma_bearish 都是

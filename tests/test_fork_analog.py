@@ -115,6 +115,64 @@ def test_bearish_candles_when_falling():
     assert "more_bullish_candles" not in names
 
 
+def _series_pattern(pattern: str) -> StockSeries:
+    """按 'B'（阳）/ 'S'（阴）/ 'F'（平）逐根造日线，用来钉住阴阳线计数窗口。"""
+    start = _dt.date(2026, 1, 1)
+    bars: list[Bar] = []
+    extras = BarExtras.empty_for(
+        frozenset({"volume", "amount", "turnover_rate", "total_market_cap"})
+    )
+    assert extras is not None
+    close = 10.0
+    for index, kind in enumerate(pattern):
+        open_ = close
+        if kind == "B":
+            close = open_ * 1.01
+        elif kind == "S":
+            close = open_ * 0.99
+        else:
+            close = open_
+        bars.append(
+            Bar(
+                trade_date=start + _dt.timedelta(days=index),
+                open=open_,
+                close=close,
+                pre_close=open_,
+                c_adj=close,
+            )
+        )
+        extras.traded.append(1)
+        extras.volume.append(5e6)
+        extras.amount.append(8e7)
+        extras.turnover.append(3.0)
+        extras.mcap.append(60e8)
+    return StockSeries.build("sh600000", bars, extras)
+
+
+def test_candle_span_counts_the_same_bars_as_the_condition():
+    """阴阳线计数必须覆盖整个统计窗口（含 asof 那根），否则条件会选不中自己。
+
+    ``more_bullish_candles(n=1, m=0)`` 求值时遍历 D[1..W] 共 W 根；生成侧原来只数
+    ``bars[:-1]``（W-1 根）。最后一根是阴线时 15:14 会翻成 15:15，条件为假，
+    自检直接抛「选不中自己」——这正是 1678 条大涨事件被判无效的原因。
+    """
+    tie = features.build_request(_series_pattern("B" * 15 + "S" * 15), 30)
+    names = _names(tie.request)
+    assert "more_bullish_candles" not in names
+    assert "more_bearish_candles" not in names
+    assert "candles" in tie.skipped  # 平局不写，两个严格不等式都不成立
+
+    # 最后一根是阳线、与前面 14:15 的方向相反：整窗 15:15 平局 → 同样要跳过
+    tie2 = features.build_request(_series_pattern("S" * 15 + "B" * 15), 30)
+    assert "more_bullish_candles" not in _names(tie2.request)
+    assert "more_bearish_candles" not in _names(tie2.request)
+
+    # 非平局：整窗 16:14 → 照常写阳线多于
+    clear = features.build_request(_series_pattern("B" * 16 + "S" * 14), 30)
+    assert "more_bullish_candles" in _names(clear.request)
+    assert clear.values["candles"] == 2.0
+
+
 @pytest.mark.parametrize("raw", ["600519", "sh600519", "600519.SH", "SH600519"])
 def test_normalize_accepts_common_forms(raw):
     assert normalize_symbol(raw) == ("sh600519", "600519")
