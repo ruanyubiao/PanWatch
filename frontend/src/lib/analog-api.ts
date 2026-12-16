@@ -53,11 +53,43 @@ export interface AnalogItem extends AnalogRun {
   skipped?: string[]
 }
 
+/** 相似 K 线的一条命中（形状相似的历史窗口，用户 2026-12-16 第 2 条） */
+export interface AnalogSimilarItem {
+  symbol: string
+  code: string
+  name?: string | null
+  /** 命中窗口的最后一个交易日 */
+  date: string
+  sim: number
+  corr_p?: number
+  corr_v?: number
+  corr_t?: number
+  /** 10 日曲线（画图用）：价格是相对首日的百分比，量是相对首日的倍数，换手是原值 */
+  price: number[]
+  volume: number[]
+  turnover: number[]
+}
+
+/** 目标票自己的 10 日曲线（列表上方画图用） */
+export interface AnalogTargetCurve {
+  date: string
+  start: string
+  price: number[]
+  volume: number[]
+  turnover: number[]
+}
+
 /** 生成条件并排一次回放。已有一条在跑时后端回 429。 */
-export async function startAnalog(symbol: string, window: number): Promise<{ item: AnalogItem }> {
+export async function startAnalog(
+  symbol: string,
+  window: number,
+  asof?: string | null,
+): Promise<{ item: AnalogItem }> {
+  const body: Record<string, unknown> = { symbol, window }
+  if (asof) body.asof = asof
   return fetchAPI('/stocks/analog/start', {
     method: 'POST',
-    body: JSON.stringify({ symbol, window }),
+    body: JSON.stringify(body),
   })
 }
 

@@ -60,7 +60,9 @@ for _cand in (ROOT, ROOT / "app"):
 DATA_DIR = Path(os.environ.get("DATA_DIR") or "/opt/PanWatch/data")
 RELOAD_FLAG = DATA_DIR / ".score_reload_request"
 RELOAD_TIMES = [x.strip() for x in (os.environ.get("SCORE_RELOAD_TIMES") or "06:05,18:05").split(",") if x.strip()]
-DEFAULT_START = "2021-01-04"
+#: 统一起点（用户 2026-12-16：analysis_floor）—— 只从 fork_screen.floor 取一次，
+#: 不在脚本里另写一份日期，否则改一次要全仓 grep。
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO as DEFAULT_START  # noqa: E402
 ALL_MARKETS = ("sh", "sz", "cyb", "kcb")
 
 #: 内存里的全量面板（父进程载入，fork 后所有 worker 共享）

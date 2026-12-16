@@ -106,6 +106,84 @@ describe('ForkAnalogPage', () => {
     )
   })
 
+  it('日期选择在统计窗口下拉之前，默认今天', async () => {
+    status.mockResolvedValue({ run: null })
+    renderPage()
+    const date = document.querySelector('[data-fork-analog-asof]') as HTMLInputElement
+    expect(date).toBeTruthy()
+    expect(date.type).toBe('date')
+    expect(date.value).toBe(new Date().toISOString().slice(0, 10))
+    // 位置：在「统计窗口」那颗 Select 之前
+    const select = document.querySelector('[aria-label="' + T.window + '"]') as HTMLElement
+    expect(select).toBeTruthy()
+    expect(date.compareDocumentPosition(select) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('done 结果带相似K线时渲染列表与曲线', async () => {
+    const similarItem = {
+      symbol: 'sh600001',
+      code: '600001',
+      name: '某股',
+      date: '2025-04-18',
+      sim: 0.97,
+      price: [0, 1, 2, 1.5, 3, 4, 5, 4.5, 6, 7],
+      volume: [1, 1.2, 1.4, 1.3, 1.8, 2, 2.1, 2, 2.4, 2.6],
+      turnover: [2, 2.2, 2.4, 2.1, 2.8, 3, 3.1, 3, 3.4, 3.6],
+    }
+    status.mockResolvedValue({
+      run: {
+        id: 9,
+        symbol: 'sz000975',
+        code: '000975',
+        name: '山金国际',
+        window: 30,
+        asof: '2026-12-04',
+        status: 'done',
+        request: RULE,
+        score: 24.1,
+        win_rate: 0.52,
+        signals: 219,
+        result: {
+          similar: [similarItem],
+          similar_curve: {
+            date: '2026-12-04',
+            start: '2026-11-21',
+            price: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            volume: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            turnover: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+          },
+        },
+      },
+    })
+    renderPage()
+    await waitForReady(() => expect(document.querySelector('[data-fork-analog-similar]')).toBeTruthy())
+    const rows = document.querySelectorAll('[data-fork-analog-similar-row]')
+    expect(rows.length).toBe(1)
+    expect(rows[0].textContent).toContain('600001')
+    expect(rows[0].textContent).toContain('0.970')
+    // 每行三条曲线各一个小图
+    expect(rows[0].querySelectorAll('svg').length).toBe(3)
+  })
+
+  it('done 但没有相似K线时显示空提示（不是空白）', async () => {
+    status.mockResolvedValue({
+      run: {
+        id: 10,
+        symbol: 'sz000975',
+        code: '000975',
+        name: '山金国际',
+        window: 30,
+        asof: '2026-12-04',
+        status: 'done',
+        request: RULE,
+        score: 1,
+        result: { similar: [] },
+      },
+    })
+    renderPage()
+    await waitForReady(() => expect(screen.getByText(T.similarEmpty)).toBeTruthy())
+  })
+
   it('点开始搜索：调用接口并显示生成的条件', async () => {
     start.mockResolvedValue({
       item: {
@@ -128,7 +206,8 @@ describe('ForkAnalogPage', () => {
     await user.click(await screen.findByRole('button', { name: T.start }))
 
     await waitForReady(() => expect(start).toHaveBeenCalledTimes(1))
-    expect(start).toHaveBeenCalledWith('000975', 30)
+    // 第三个参数是「数据截至」，默认今天（用户 2026-12-16 第 3 条）
+    expect(start).toHaveBeenCalledWith('000975', 30, new Date().toISOString().slice(0, 10))
     // 条件先出来（不等奖分）
     await waitForReady(() => expect(screen.getByText(/统计窗口/)).toBeTruthy())
     expect(document.querySelector('[data-fork-analog-rule]')).toBeTruthy()

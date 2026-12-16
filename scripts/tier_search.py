@@ -51,6 +51,7 @@ from src.modules.market.fork_infer.data import (  # noqa: E402
     load_dataset,
     load_universe,
 )
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO  # noqa: E402
 from src.modules.market.fork_screen import explore, mutate, preset_store, scoring, tiers  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
 
@@ -133,7 +134,7 @@ def _verify(payload: dict, dataset, days, by_tier: dict) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--start", default="2021-01-04")
+    ap.add_argument("--start", default=ANALYSIS_FLOOR_ISO)
     ap.add_argument("--end", default="")
     ap.add_argument("--every", type=int, default=1, help="每 N 个交易日取 1 天")
     ap.add_argument("--limit", type=int, default=0, help="最多跑几条（0=全部）")

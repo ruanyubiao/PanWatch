@@ -88,12 +88,14 @@ def test_name_for_does_not_stack_version_suffix():
 # --------------------------------------------------------------- 接口默认
 
 
-def test_start_request_defaults_to_2000():
-    # 用户 2026-12-03 第 4 条：起始时间默认 2000-01-01（库里最早日线 1990-12-19，
-    # 2000 起数据完整）。注意这跟已保存条件的评分基准（2021-01-04）不是同一口径 ——
-    # 长窗口的分数不能和旧分直接比，比较时以区间为准。
+def test_start_request_defaults_to_analysis_floor():
+    # 用户 2026-12-16：统一数据起点 analysis_floor = 2016-01-04（早于这条线的数据
+    # 有制度断档：涨跌停口径、市值倒推、退市常态）。前端默认、评分服务默认、这里
+    # 必须是同一个常量，否则「统一」就只是各自为政。
+    from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO
+
     payload = StartRequest()
-    assert payload.start_date == "2000-01-01"
+    assert payload.start_date == ANALYSIS_FLOOR_ISO == "2016-01-04"
     assert payload.base_name is None
     assert payload.end_date is None
 

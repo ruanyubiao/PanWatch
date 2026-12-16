@@ -49,6 +49,7 @@ from src.modules.market.fork_infer.data import (  # noqa: E402
     load_dataset,
     load_universe,
 )
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO
 from src.modules.market.fork_screen import presets as preset_api  # noqa: E402
 from src.modules.market.fork_screen import scoring  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
@@ -157,7 +158,7 @@ def main() -> int:
     ap.add_argument("--names", default="", help="逗号分隔；留空配合 --all")
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--from-json", default="", help="额外的条件来源（备份文件，库里的同名优先）")
-    ap.add_argument("--start", default="2021-01-04")
+    ap.add_argument("--start", default=ANALYSIS_FLOOR_ISO)
     ap.add_argument("--end", default="")
     ap.add_argument("--every", type=int, default=1, help="抽样：每 N 个交易日取一天（1=全量）")
     ap.add_argument("--write", action="store_true", help="算完把分数写进库里（score 列）")

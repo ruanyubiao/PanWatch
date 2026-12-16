@@ -66,6 +66,7 @@ from src.modules.market.fork_infer.data import (  # noqa: E402
     load_dataset,
     load_universe,
 )
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO  # noqa: E402
 from src.modules.market.fork_screen import explore, preset_store, scoring, tiers  # noqa: E402
 from src.modules.market.fork_screen import tier_battery as tb  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
@@ -205,7 +206,7 @@ def _pool(acc: dict) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="先导出备份再删光旧条件与搜索历史")
-    ap.add_argument("--start", default="2021-01-04")
+    ap.add_argument("--start", default=ANALYSIS_FLOOR_ISO)
     ap.add_argument("--every", type=int, default=2, help="每 N 个交易日取 1 天")
     ap.add_argument("--tiers", default=",".join(tiers.TIER_LABELS))
     ap.add_argument("--markets", default=",".join(tb.MARKETS))

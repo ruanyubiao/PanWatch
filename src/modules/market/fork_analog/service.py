@@ -133,7 +133,43 @@ def normalize_symbol(raw: str) -> tuple[str, str]:
 # --------------------------------------------------------------------------- #
 # 取目标股票的窗口
 # --------------------------------------------------------------------------- #
-def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
+def _resolve_asof(conn: Any, asof: Any) -> _dt.date:
+    """把「数据截至」落到交易日上：给定日期 → 不晚于它的最近交易日；不给 → 最新交易日。
+
+    用户 2026-12-16 第 3 条：「统计窗口」前加日期选择，默认当前日期，也可选别的日期。
+    选到周末/节假日不能直接当窗口终点（那天没有 K 线），所以往下找最近交易日；
+    比库里最新一天还晚就退回最新一天，不让它变成空窗口。
+    """
+    # 用模块级 ``latest_trade_date``（测试与其它函数都 patch 这个名字），不再就地 import，
+    # 否则 monkeypatch 打不到、测试里的假连接会被真连库替换掉。
+    newest = latest_trade_date()
+    if newest is None:
+        raise AnalogError("行情库里没有数据")
+    if asof is None or str(asof).strip() == "":
+        return newest
+    try:
+        wanted = _dt.date.fromisoformat(str(asof)[:10])
+    except ValueError as exc:
+        raise AnalogError(f"日期格式不对：{asof}") from exc
+    if wanted >= newest:
+        return newest
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT MAX(trade_date) AS d FROM stock_daily WHERE trade_date <= %s",
+            (wanted,),
+        )
+        picked = cur.fetchone() or {}
+    value = picked.get("d") if isinstance(picked, dict) else (picked[0] if picked else None)
+    if value is None:
+        raise AnalogError(f"{wanted.isoformat()} 之前行情库里没有日线")
+    if isinstance(value, _dt.datetime):
+        return value.date()
+    if isinstance(value, _dt.date):
+        return value
+    return _dt.date.fromisoformat(str(value)[:10])
+
+
+def load_target_series(symbol: str, asof: Any = None) -> tuple[Any, str, str | None]:
     """读这只票的日线，返回 ``(StockSeries, asof, name)``。
 
     日线必须走 **tuple 游标**（``repository._tuple_cursor``）：连接默认是 DictCursor，
@@ -149,9 +185,7 @@ def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
 
     conn = fork_market._connect()
     try:
-        asof = latest_trade_date()
-        if asof is None:
-            raise AnalogError("行情库里没有数据")
+        asof = _resolve_asof(conn, asof)
         start = asof - _dt.timedelta(days=(WINDOW_MAX + _WARMUP_BARS) * 3)
         columns = extras_select(_EXTRA_COLUMNS)
         rows: list[Sequence[Any]] = []
@@ -187,8 +221,12 @@ def load_target_series(symbol: str) -> tuple[Any, str, str | None]:
 # --------------------------------------------------------------------------- #
 # 排任务
 # --------------------------------------------------------------------------- #
-def start(symbol: str, window: int = WINDOW_DEFAULT) -> dict[str, Any]:
-    """生成条件并排一次回放。返回 run 行（含 request，页面直接显示规则）。"""
+def start(symbol: str, window: int = WINDOW_DEFAULT, asof: Any = None) -> dict[str, Any]:
+    """生成条件并排一次回放。返回 run 行（含 request，页面直接显示规则）。
+
+    ``asof`` = 「数据截至」那天（可选，默认最新交易日）：选历史某天 = 用那天为末端的
+    窗口生成条件，回放区间也跟着那天走（worker 里读的是 run 行里的 asof）。
+    """
     full, code = normalize_symbol(symbol)
     window = int(window or WINDOW_DEFAULT)
     if not WINDOW_MIN <= window <= WINDOW_MAX:
@@ -201,7 +239,7 @@ def start(symbol: str, window: int = WINDOW_DEFAULT) -> dict[str, Any]:
             f"已经有一次对照在跑（{busy[0]['code']} #{busy[0]['id']}），同时只跑一个"
         )
 
-    series, asof_text, name = load_target_series(full)
+    series, asof_text, name = load_target_series(full, asof)
     try:
         generated = features.build_request(series, window)
     except AnalogFeatureError as exc:

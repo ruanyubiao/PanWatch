@@ -37,6 +37,9 @@ class _Strict(BaseModel):
 class StartBody(_Strict):
     symbol: str = Field(min_length=1, max_length=16)
     window: int = Field(default=WINDOW_DEFAULT, ge=WINDOW_MIN, le=WINDOW_MAX)
+    #: 「数据截至」：默认最新交易日；选历史某天就用那天当窗口末端（用户 2026-12-16 第 3 条）。
+    #: 周末/节假日自动落到不晚于它的最近交易日；晚于库里最新一天按最新一天。
+    asof: str | None = Field(default=None, max_length=10)
 
 
 class RunBody(_Strict):
@@ -62,7 +65,7 @@ def _translate(exc: Exception) -> HTTPException:
 def start_analog(payload: StartBody) -> dict[str, Any]:
     """生成条件并排一次回放。"""
     try:
-        return {"item": service.start(payload.symbol, payload.window)}
+        return {"item": service.start(payload.symbol, payload.window, payload.asof)}
     except Exception as exc:  # noqa: BLE001 - 统一翻译成契约里的错误码
         raise _translate(exc) from exc
 

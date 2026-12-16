@@ -51,10 +51,40 @@ def _clamp(value: float, low: float = 0.0, high: float = 100.0) -> float:
     return max(low, min(high, value))
 
 
-def limit_pct(code: str, *, is_st: bool) -> float:
-    """涨跌幅上限：主板 10%、创业板/科创板 20%、ST 主板 5%。"""
-    if code[:2] in ("30", "68"):
+#: 创业板涨跌幅从 10% 改成 20% 的日子（科创板 2019-07-22 开板起就是 20%）
+_CYB_20PCT_FROM = _dt.date(2020, 8, 24)
+
+
+def _row_day(row: dict[str, Any]) -> Optional[_dt.date]:
+    """行里的 trade_date → date（date / datetime / 字符串都认）。"""
+    value = row.get("trade_date")
+    if value is None:
+        return None
+    if isinstance(value, _dt.datetime):
+        return value.date()
+    if isinstance(value, _dt.date):
+        return value
+    try:
+        return _dt.date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def limit_pct(code: str, *, is_st: bool, day: Optional[_dt.date] = None) -> float:
+    """涨跌幅上限：主板 10%、创业板/科创板 20%、ST 主板 5%。
+
+    按板块与日期分支（用户 2026-12-16 允许，是 analysis_floor 往前放到 2016 的前提）：
+    科创板 20%（2019-07-22 开板起，此前没有 688 标的）、创业板 20% 自 2020-08-24
+    起（此前 10%）、ST 只压主板（创业板/科创板 ST 仍是 20%）。
+    ``day=None`` 按现行口径（不改旧调用方）；传 ``day`` 就按那天的制度算。
+    """
+    prefix = code[:3]
+    if prefix in ("688", "689"):
         return 0.20
+    if prefix in ("300", "301", "302"):
+        if day is None or day >= _CYB_20PCT_FROM:
+            return 0.20
+        return 0.10
     return 0.05 if is_st else 0.10
 
 
@@ -69,14 +99,18 @@ def limit_down_price(pre_close: float, pct: float) -> float:
     return float(raw.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
 
 
-def board_state(row: dict[str, Any], *, is_st: bool) -> str:
-    """``up`` 收盘涨停 / ``down`` 收盘跌停 / ``broken`` 盘中触板但收盘未封 / ``""`` 普通。"""
+def board_state(row: dict[str, Any], *, is_st: bool, day: Optional[_dt.date] = None) -> str:
+    """``up`` 收盘涨停 / ``down`` 收盘跌停 / ``broken`` 盘中触板但收盘未封 / ``""`` 普通。
+
+    ``day`` 不传就用行里的 ``trade_date``（历史回放必须按那天的涨跌幅制度判，
+    否则 2020-08-24 之前的创业板 10% 涨停会被判成「没涨停」）。
+    """
     close = _f(row.get("close"))
     high = _f(row.get("high"))
     pre_close = _f(row.get("pre_close"))
     if close is None or pre_close is None or pre_close <= 0:
         return ""
-    pct = limit_pct(str(row.get("code", "")), is_st=is_st)
+    pct = limit_pct(str(row.get("code", "")), is_st=is_st, day=day or _row_day(row))
     up = limit_price(pre_close, pct)
     down = limit_down_price(pre_close, pct)
     if close >= up - 0.005:
@@ -283,7 +317,11 @@ def _streaks(
     conn: Any, day: _dt.date, today_rows: list[dict[str, Any]], st_today: set[str]
 ) -> dict[str, Any]:
     """连板梯队：只对当日涨停的票回溯，避免全市场扫 12 天。"""
-    ups = [str(r["code"]) for r in today_rows if board_state(r, is_st=str(r["code"]) in st_today) == "up"]
+    ups = [
+        str(r["code"])
+        for r in today_rows
+        if board_state(r, is_st=str(r["code"]) in st_today, day=day) == "up"
+    ]
     if not ups:
         return {"max_streak": 0, "buckets": [], "sample": []}
     days = _trading_days_before(conn, day, _STREAK_WINDOW)
@@ -315,7 +353,7 @@ def _streaks(
         value = row.get("trade_date")
         key = value.date() if isinstance(value, _dt.datetime) else value
         code = str(row.get("code"))
-        if board_state(row, is_st=code in st_hist.get(key, set())) == "up":
+        if board_state(row, is_st=code in st_hist.get(key, set()), day=key) == "up":
             by_day.setdefault(key, set()).add(code)
 
     ordered = sorted(by_day)
@@ -626,7 +664,7 @@ def build(trade_date: _dt.date, *, today: Optional[_dt.date] = None, with_sector
             else:
                 flat += 1
         amount += _f(row.get("amount")) or 0.0
-        state = board_state(row, is_st=str(row["code"]) in st_today)
+        state = board_state(row, is_st=str(row["code"]) in st_today, day=trade_date)
         if state == "up":
             limit_up += 1
         elif state == "down":

@@ -37,11 +37,15 @@ import {
   stopAnalog,
   type AnalogRun,
   type AnalogRunBrief,
+  type AnalogSimilarItem,
+  type AnalogTargetCurve,
 } from '@/lib/analog-api'
 
 export const ANALOG_TEXTS_ZH = {
   title: '历史曲线对照',
   subtitle: '把这只票最近 N 个交易日的形态写成一条条件，再去历史上找同类窗口看结果',
+  asofLabel: '数据截至',
+  asofHint: '默认今天（周末/节假日自动落到最近交易日），也可以选历史某一天。',
   window: '统计窗口',
   windowUnit: '个交易日',
   start: '开始搜索',
@@ -71,6 +75,16 @@ export const ANALOG_TEXTS_ZH = {
   /** 窗口区间：起点 ~ 终点（交易日数）。只看「最近 30 个交易日」看不出起点。 */
   windowRange: (start: string, end: string, days: number) =>
     `窗口 ${start} ~ ${end}（${days} 个交易日）`,
+  similarTitle: '相似K线',
+  similarHint:
+    '近 10 个交易日的价格、成交量、换手率三条曲线形状相似（允许上下平移）的历史窗口，按综合相似度排序。',
+  similarEmpty: '没有找到相似度 ≥ 0.85 的历史窗口。',
+  similarThisStock: '这只票（目标）',
+  similarDate: '窗口末',
+  similarSim: '相似度',
+  similarPrice: '价格',
+  similarVolume: '量',
+  similarTurnover: '换手',
   historyTitle: '已分析日期',
   historyEmpty: '这只票还没有跑过对照。',
   historyCurrent: '当前',
@@ -98,6 +112,8 @@ function num(value?: number | null, digits = 1) {
 export default function ForkAnalogPage() {
   const { symbol = '' } = useParams()
   const [windowDays, setWindowDays] = useState(30)
+  // 「数据截至」：默认今天（用户 2026-12-16 第 3 条），可以选历史某天
+  const [asofDay, setAsofDay] = useState(() => new Date().toISOString().slice(0, 10))
   const [run, setRun] = useState<AnalogRun | null>(null)
   const [runs, setRuns] = useState<AnalogRunBrief[]>([])
   const [values, setValues] = useState<Record<string, number> | null>(null)
@@ -191,7 +207,7 @@ export default function ForkAnalogPage() {
     setError(null)
     setSavedName(null)
     try {
-      const { item } = await startAnalog(symbol, windowDays)
+      const { item } = await startAnalog(symbol, windowDays, asofDay || null)
       setRun(item as AnalogRun)
       setValues(item.values ?? null)
       setSkipped(item.skipped ?? [])
@@ -309,6 +325,18 @@ export default function ForkAnalogPage() {
               {symbol}
             </span>
             <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-slate-400">{ANALOG_TEXTS_ZH.asofLabel}</span>
+              <input
+                type="date"
+                value={asofDay}
+                max={new Date().toISOString().slice(0, 10)}
+                onChange={event => setAsofDay(event.target.value)}
+                disabled={running || busy}
+                aria-label={ANALOG_TEXTS_ZH.asofLabel}
+                title={ANALOG_TEXTS_ZH.asofHint}
+                data-fork-analog-asof="1"
+                className="h-8 rounded-md border border-white/10 bg-[#0b1220] px-2 text-xs text-slate-200 disabled:opacity-50"
+              />
               <span className="text-xs text-slate-400">{ANALOG_TEXTS_ZH.window}</span>
               <Select
                 value={String(windowDays)}
@@ -456,9 +484,96 @@ export default function ForkAnalogPage() {
             </section>
           </div>
         ) : null}
+
+        {run ? <SimilarSection run={run} /> : null}
         </div>
       </div>
     </div>
+  )
+}
+
+/** 10 日曲线小图：一条折线，归一化到 viewBox（画图用，不参与计算）。 */
+function Sparkline({ values, width = 76, height = 22 }: { values: number[]; width?: number; height?: number }) {
+  if (!values || values.length < 2) return null
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const span = max - min || 1
+  const points = values
+    .map((value, index) => {
+      const x = (index / (values.length - 1)) * width
+      const y = height - ((value - min) / span) * height
+      return `${x.toFixed(1)},${y.toFixed(1)}`
+    })
+    .join(' ')
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="overflow-visible text-cyan-300">
+      <polyline points={points} fill="none" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  )
+}
+
+/** 相似 K 线列表（用户 2026-12-16 第 2 条）：只在跑完之后有（worker 把结果写进 result.similar）。 */
+function SimilarSection({ run }: { run: AnalogRun }) {
+  const result = (run.result || {}) as {
+    similar?: AnalogSimilarItem[]
+    similar_curve?: AnalogTargetCurve
+  }
+  const items = Array.isArray(result.similar) ? result.similar : []
+  const target = result.similar_curve
+  if (run.status !== 'done') return null
+  return (
+    <section className={`${CARD} min-w-0 p-4`} data-fork-analog-similar="1">
+      <h2 className="text-sm font-semibold text-slate-200">{ANALOG_TEXTS_ZH.similarTitle}</h2>
+      <p className="mt-1 text-xs text-slate-500">{ANALOG_TEXTS_ZH.similarHint}</p>
+
+      {target ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-black/30 p-3 text-[11px] text-slate-400">
+          <span className="text-slate-300">{ANALOG_TEXTS_ZH.similarThisStock}</span>
+          <span className="font-mono">{target.start} ~ {target.date}</span>
+          <span>{ANALOG_TEXTS_ZH.similarPrice}</span>
+          <Sparkline values={target.price} width={110} height={26} />
+          <span>{ANALOG_TEXTS_ZH.similarVolume}</span>
+          <Sparkline values={target.volume} width={80} height={26} />
+          <span>{ANALOG_TEXTS_ZH.similarTurnover}</span>
+          <Sparkline values={target.turnover} width={80} height={26} />
+        </div>
+      ) : null}
+
+      {!items.length ? (
+        <p className="mt-3 text-[11px] text-slate-500">{ANALOG_TEXTS_ZH.similarEmpty}</p>
+      ) : (
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-[11px]">
+            <thead className="text-slate-500">
+              <tr>
+                <th className="py-1 pr-2 font-normal">#</th>
+                <th className="py-1 pr-2 font-normal">股票</th>
+                <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarDate}</th>
+                <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarSim}</th>
+                <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarPrice}</th>
+                <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarVolume}</th>
+                <th className="py-1 font-normal">{ANALOG_TEXTS_ZH.similarTurnover}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item, index) => (
+                <tr key={`${item.symbol}-${item.date}`} className="border-t border-white/5" data-fork-analog-similar-row="1">
+                  <td className="py-1 pr-2 text-slate-500">{index + 1}</td>
+                  <td className="py-1 pr-2 text-slate-200">
+                    {item.name || ''} <span className="font-mono text-slate-500">{item.code}</span>
+                  </td>
+                  <td className="py-1 pr-2 font-mono text-slate-400">{item.date}</td>
+                  <td className="py-1 pr-2 text-cyan-300">{item.sim.toFixed(3)}</td>
+                  <td className="py-1 pr-2"><Sparkline values={item.price} /></td>
+                  <td className="py-1 pr-2"><Sparkline values={item.volume} /></td>
+                  <td className="py-1"><Sparkline values={item.turnover} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }
 

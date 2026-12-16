@@ -59,6 +59,7 @@ from src.modules.market.fork_infer.data import (  # noqa: E402
     load_universe,
 )
 from src.modules.market.fork_infer.engine import Engine  # noqa: E402
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO  # noqa: E402
 from src.modules.market.fork_screen import scoring, tier_battery as tb  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
 
@@ -136,7 +137,7 @@ def _window_days(dataset, every: int, since: date | None) -> list[int]:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tier", default="中盘")
-    ap.add_argument("--start", default="2021-01-04")
+    ap.add_argument("--start", default=ANALYSIS_FLOOR_ISO)
     ap.add_argument("--every", type=int, default=2)
     ap.add_argument("--depth", type=int, default=6)
     ap.add_argument("--beam", type=int, default=3)

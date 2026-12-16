@@ -26,6 +26,8 @@ for _cand in (ROOT, ROOT / "app"):
     if (_cand / "src").is_dir() and str(_cand) not in sys.path:
         sys.path.insert(0, str(_cand))
 
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO  # noqa: E402
+
 
 def _write_score(name: str, result: dict) -> None:
     """与 score_presets._write_score 同一写入口径（都是百分数；缺的不编）。"""
@@ -50,7 +52,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--names", default="", help="逗号分隔")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--start", default="2021-01-04")
+    ap.add_argument("--start", default=ANALYSIS_FLOOR_ISO)
     ap.add_argument("--end", default="")
     ap.add_argument("--every", type=int, default=1)
     ap.add_argument("--write", action="store_true")

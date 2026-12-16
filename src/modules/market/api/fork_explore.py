@@ -29,6 +29,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..fork_screen import explore
+from ..fork_screen.floor import ANALYSIS_FLOOR_ISO, clamp_start
 
 logger = logging.getLogger(__name__)
 
@@ -44,9 +45,10 @@ class StartRequest(BaseModel):
 
     #: 搜索基础条件：已保存条件的名字；不传 = 从空条件开始
     base_name: Optional[str] = Field(default=None, max_length=64)
-    #: 起始时间默认 2000-01-01（用户 2026-12-03；库里最早日线 1990-12-19，2000 起完整），
-    #: 结束时间默认今天
-    start_date: str = "2000-01-01"
+    #: 起始时间默认 = 统一起点 analysis_floor（用户 2026-12-16 定 2016-01-04）。
+    #: 早于这条线的数据有制度断档（涨跌停/市值倒推/退市），不参与统计；
+    #: 传进来的更早日期会被 ``clamp_start`` 抬到这条线上，不静默放行。
+    start_date: str = ANALYSIS_FLOOR_ISO
     end_date: Optional[str] = None
     #: 市值分档：只在「小盘/中盘/大盘/超大盘」里搜（用户 2026-12-06）。
     #: 不传 = 不分档，和以前完全一样。
@@ -56,7 +58,7 @@ class StartRequest(BaseModel):
 @router.post("/screen/explore/start")
 def start(payload: StartRequest) -> dict[str, Any]:
     try:
-        start_date = dt.date.fromisoformat(payload.start_date)
+        start_date = dt.date.fromisoformat(clamp_start(payload.start_date))
     except ValueError as exc:
         raise _bad(400, "explore_bad_date", f"起始时间不合法：{payload.start_date}") from exc
     end_text = payload.end_date or dt.date.today().isoformat()

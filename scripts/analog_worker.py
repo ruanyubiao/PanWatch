@@ -152,6 +152,26 @@ def main() -> int:
         )
     )
 
+    # 相似 K 线（用户 2026-12-16 第 2 条）：近 10 个交易日价格/量/换手的形状相似
+    # 的窗口。用已经在内存里的面板，不重新查库；失败只是这一段空着，不影响分数。
+    try:
+        from src.modules.market.fork_analog import similar  # noqa: E402
+
+        asof_index = dataset.cal_index.get(asof)
+        if asof_index is not None:
+            began = time.time()
+            items = similar.find_similar(
+                dataset, row["symbol"], asof_index, include_st=bool(request.include_st)
+            )
+            result["similar"] = items
+            result["similar_curve"] = similar.target_curve(dataset, row["symbol"], asof_index)
+            _say(f"相似K线 {len(items)} 条，用时 {time.time() - began:.1f}s")
+        else:
+            result["similar"] = []
+    except Exception as exc:  # noqa: BLE001
+        result["similar"] = []
+        _say(f"相似K线失败（不影响分数）：{exc}")
+
     if store.stopping(run_id):
         store.finish(run_id, status=store.STATUS_STOPPED,
                      message="已停止（回放已跑完，结果未保存）")
