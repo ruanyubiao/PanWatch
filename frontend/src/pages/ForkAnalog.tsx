@@ -542,7 +542,7 @@ function SimilarSection({ run }: { run: AnalogRun }) {
       {!items.length ? (
         <p className="mt-3 text-[11px] text-slate-500">{ANALOG_TEXTS_ZH.similarEmpty}</p>
       ) : (
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-3 overflow-x-auto scrollbar">
           <table className="w-full text-left text-[11px]">
             <thead className="text-slate-500">
               <tr>
