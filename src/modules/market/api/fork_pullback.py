@@ -82,7 +82,7 @@ def pullback_day(date: Optional[str] = Query(None)) -> dict[str, Any]:
 def pullback_run(body: RunBody) -> dict[str, Any]:
     """排一次推荐任务（子进程跑，立刻返回）。"""
     try:
-        day = service.resolve_pick_date(_parse_date(body.date))
+        day = service.resolve_pb_date(_parse_date(body.date))
         st = store.PullbackStore()
         st.ensure_schema()
         current = st.run_of(day)

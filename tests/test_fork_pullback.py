@@ -75,6 +75,7 @@ def test_routes_do_not_repeat_the_stocks_prefix():
     for path in ('"/pullback/dates"', '"/pullback/day"', '"/pullback/run"'):
         assert path in source
     assert '"/stocks/pullback/' not in source
+    assert 'resolve_pick_date' not in source, "抄股票推荐的接口时漏改函数名会 500（2026-12-17 实测）"
 
 
 def _sqlite_env(tmp_path, monkeypatch):
