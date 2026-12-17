@@ -8,7 +8,7 @@
 | 进程 | 内存 | 说明 |
 |---|---|---|
 | mysqld | 1442 MB | 其中 768MB 在 swap 里；buffer pool 1536MB，对 15GB 的库是合理配置 |
-| pick_worker.py | 497 MB | 股票推荐，20:20 一次 |
+| pick_worker.py | 497 MB | 股票推荐，18:30 一次 |
 | rally_score_market.py | 278 MB | 大涨评分流水线 |
 | uvicorn (PanWatch) | 81 MB | |
 | YDService | 47 MB | 腾讯云镜，别停 |

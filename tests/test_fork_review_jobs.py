@@ -33,11 +33,11 @@ def test_registers_three_review_ticks_preset_pick_and_rally_jobs():
     pick = [c for c in calls if c.kwargs["id"] == "fork_pick_daily"]
 
     # 原 crontab: 10,20,30 18 * * 1-5
-    assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in review] == [(18, 10), (18, 20), (18, 30)]
+    assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in review] == [(18, 0), (18, 5), (18, 10)]
     # 原 crontab: 0 20 * * 1-5
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in preset] == [(20, 0)]
-    # 股票推荐：复盘与条件维护之后，拿到当天最新的行情 / 预测
-    assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in pick] == [(20, 20)]
+    # 股票推荐：17:00 日终同步 + 17:30 指数补同步之后，复盘重试窗口之外
+    assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in pick] == [(18, 30)]
 
     for call in calls:
         assert call.args[1] == "cron"
@@ -57,9 +57,9 @@ def test_job_ids_are_stable_so_reload_does_not_duplicate():
     ids2 = {c.kwargs["id"] for c in second.scheduler.add_job.call_args_list}
     assert ids1 == ids2
     assert ids1 == {
+        "fork_market_review_1800",
+        "fork_market_review_1805",
         "fork_market_review_1810",
-        "fork_market_review_1820",
-        "fork_market_review_1830",
         "fork_preset_daily",
         "fork_pick_daily",
         "fork_rally_score",
@@ -96,7 +96,7 @@ def test_review_job_runs_the_script_as_a_subprocess(monkeypatch, tmp_path):
 
 
 def test_second_trigger_is_skipped_while_previous_still_runs(monkeypatch):
-    """18:10 跑到 18:20 还没结束时，18:20 那次不该再起一个进程。"""
+    """18:00 跑到 18:05 还没结束时，18:05 那次不该再起一个进程。"""
     from src.modules.market.fork_review import jobs
 
     popen = Mock(name="Popen")
