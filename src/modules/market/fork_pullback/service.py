@@ -94,11 +94,28 @@ def load_names(symbols: list[str]) -> dict[str, str]:
         conn.close()
 
 
+def in_universe(symbol: str) -> bool:
+    """是否在模型股票池里：**排除北交所**（bj / 4xx / 8xx / 920xxx，用户口径）。"""
+    text = (symbol or "").strip().lower()
+    code = text[2:] if text[:2] in ("sh", "sz", "bj") else text
+    if text.startswith("bj"):
+        return False
+    return not (code.startswith("4") or code.startswith("8") or code.startswith("920"))
+
+
 def screen(day: _dt.date, params: Optional[rules.PullbackParams] = None) -> list[dict[str, Any]]:
     """今天的候选（未打分）。规则不成立的不出现。"""
     history = load_history(day)
     hits: list[dict[str, Any]] = []
     for symbol, rows in history.items():
+        if not in_universe(symbol):
+            continue
+        # 停牌日 open/high/low 是 NULL：那是没交易的一天，不该算进回踩天数
+        rows = [
+            r for r in rows
+            if r.get("open") is not None and r.get("high") is not None
+            and r.get("low") is not None and r.get("close") is not None
+        ]
         if not rows or rows[-1]["trade_date"] != str(day):
             continue  # 当天没交易（停牌）就不算
         hit = rules.screen_bars(rows, params)

@@ -88,6 +88,11 @@ def screen_bars(
     if n < need:
         return None
 
+    if any(
+        r.get("open") is None or r.get("high") is None or r.get("low") is None or r.get("close") is None
+        for r in rows
+    ):
+        return None  # 停牌行（OHLC 为 NULL）不参与判定
     adj = _adj(rows)
     i = n - 1  # 今天（评估日）
 

@@ -51,6 +51,13 @@ def test_screen_hit_has_all_fields():
     assert hit["vol_ratio"] == pytest.approx(0.4, abs=1e-6), "缩量比 = 回踩日量 / 启动日量"
 
 
+def test_null_ohlc_rows_are_skipped_not_crashing():
+    """停牌行 open/high/low 是 NULL —— 规则要跳过（返回 None）而不是 float(None) 抛异常。"""
+    rows = _bars()
+    rows[20]["open"] = None
+    assert rules.screen_bars(rows) is None
+
+
 def test_no_start_bar_means_no_pullback():
     assert rules.screen_bars(_bars(make_start=False)) is None
 
@@ -64,6 +71,15 @@ def test_no_start_bar_means_no_pullback():
 ])
 def test_fake_pullbacks_are_rejected(kwargs):
     assert rules.screen_bars(_bars(**kwargs)) is None
+
+
+def test_universe_excludes_beijing():
+    from src.modules.market.fork_pullback import service as pb_service
+
+    assert pb_service.in_universe("sz000975") and pb_service.in_universe("sh600519")
+    assert not pb_service.in_universe("bj920298")
+    assert not pb_service.in_universe("920298") and not pb_service.in_universe("430047")
+    assert not pb_service.in_universe("830799")
 
 
 def test_routes_do_not_repeat_the_stocks_prefix():
