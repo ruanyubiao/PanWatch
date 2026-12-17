@@ -347,3 +347,14 @@ def test_score_many_falls_back_to_single(monkeypatch):
 
     out = service._score_many(["600519"], dataset=None, days=[], window=30)
     assert out["600519"]["analog_score"] == 3.0
+
+
+def test_bare_symbol_strips_exchange_prefix():
+    """推荐清单 symbol 是裸代码、行情库是带前缀的 —— 价位映射要按裸代码对得上。
+
+    2026-12-17 前一直没对：entry/stop/resist 三列永远查不到（页面全「—」）。
+    """
+    assert service._bare("sz000926") == "000926"
+    assert service._bare("sh600519") == "600519"
+    assert service._bare("bj920000") == "920000"
+    assert service._bare("000926") == "000926"

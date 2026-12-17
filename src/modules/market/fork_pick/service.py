@@ -193,6 +193,17 @@ def _load_panel(pick_date: _dt.date, markets: Sequence[str], include_st: bool):
     return dataset, usable[::step]
 
 
+def _bare(symbol: str) -> str:
+    """去掉 sh/sz/bj 前缀。
+
+    股票推荐清单里 symbol 是裸代码（``000926``），行情库 stock_daily 里是带前缀的
+    （``sz000926``）—— 之前拿裸代码直接去查带前缀的字典，永远查不到，
+    买入点 / 止损点 / 压力位三列一直是空的（用户 2026-12-17：「这两列还没有添加」）。
+    """
+    text = str(symbol or "")
+    return text[2:] if text[:2].lower() in ("sh", "sz", "bj") else text
+
+
 def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float, float]]:
     """买入点 / 止损点 / 压力位（股票推荐与回踩买点列表的「操作价位」三列）。
 
@@ -244,7 +255,7 @@ def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float, float]]:
         if low20 is None or close <= 0:
             continue
         high20 = highs.get(symbol)
-        out[symbol] = (round(close, 3), round(low20 * 0.975, 2), round(high20, 2) if high20 else 0.0)
+        out[_bare(symbol)] = (round(close, 3), round(low20 * 0.975, 2), round(high20, 2) if high20 else 0.0)
     return out
 
 
@@ -419,7 +430,7 @@ def run(
             logger.warning("取买入点/止损点失败，本次留空：%s", exc)
             levels = {}
         for item in items:
-            pair = levels.get(item["symbol"])
+            pair = levels.get(_bare(item["symbol"]))
             if pair:
                 item["entry_price"], item["stop_price"], item["resist_price"] = pair
 
