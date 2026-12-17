@@ -193,12 +193,14 @@ def _load_panel(pick_date: _dt.date, markets: Sequence[str], include_st: bool):
     return dataset, usable[::step]
 
 
-def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float]]:
-    """买入点 / 止损点（股票推荐与回踩买点列表的「操作价位」两列）。
+def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float, float]]:
+    """买入点 / 止损点 / 压力位（股票推荐与回踩买点列表的「操作价位」三列）。
 
     口径（写在这里，免得以后两处各算一套）：
       * **买入点** = 当天收盘价（清单是盘后生成的，次日能拿到的最近参考价就是它）；
-      * **止损点** = 近 20 个交易日最低价 × (1 − 2.5%)。
+      * **止损点** = 近 20 个交易日最低价 × (1 − 2.5%)；
+      * **压力位** = 近 20 个交易日最高价（真实价，加权不复权）——与止损点同一个 20 日窗口，
+        对称的「上面那道天花板」，收盘站上去才算右侧确认。
 
     股票推荐不是回踩买点（没有「启动阳线开盘价」可当止损基准），所以用近 20 日
     低点当结构性止损位：跌破它说明这波形态已经走坏。回踩买点的止损点另有口径
@@ -223,19 +225,26 @@ def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float]]:
             )
             closes = {str(r["symbol"]): float(r["close"]) for r in (cur.fetchall() or []) if r.get("close") is not None}
             cur.execute(
-                "SELECT symbol, MIN(low) AS low20 FROM stock_daily "
+                "SELECT symbol, MIN(low) AS low20, MAX(high) AS high20 FROM stock_daily "
                 "WHERE trade_date >= %s AND trade_date <= %s GROUP BY symbol",
                 (first, day),
             )
-            lows = {str(r["symbol"]): float(r["low20"]) for r in (cur.fetchall() or []) if r.get("low20") is not None}
+            lows: dict[str, float] = {}
+            highs: dict[str, float] = {}
+            for r in (cur.fetchall() or []):
+                if r.get("low20") is not None:
+                    lows[str(r["symbol"])] = float(r["low20"])
+                if r.get("high20") is not None:
+                    highs[str(r["symbol"])] = float(r["high20"])
     finally:
         conn.close()
-    out: dict[str, tuple[float, float]] = {}
+    out: dict[str, tuple[float, float, float]] = {}
     for symbol, close in closes.items():
         low20 = lows.get(symbol)
         if low20 is None or close <= 0:
             continue
-        out[symbol] = (round(close, 3), round(low20 * 0.975, 2))
+        high20 = highs.get(symbol)
+        out[symbol] = (round(close, 3), round(low20 * 0.975, 2), round(high20, 2) if high20 else 0.0)
     return out
 
 
@@ -412,7 +421,7 @@ def run(
         for item in items:
             pair = levels.get(item["symbol"])
             if pair:
-                item["entry_price"], item["stop_price"] = pair
+                item["entry_price"], item["stop_price"], item["resist_price"] = pair
 
         # 有分的排前面（分高的在前），没分的按条件数、预测名次兜底
         items.sort(

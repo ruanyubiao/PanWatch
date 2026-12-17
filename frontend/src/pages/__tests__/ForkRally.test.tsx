@@ -127,4 +127,26 @@ describe('ForkRallyPage 回撤分组', () => {
     const deep = document.querySelector('[data-fork-rally-dd="deep"]') as HTMLElement
     expect(deep.textContent).toContain('14105')
   })
+
+  it('详情里的条件信封（{rule}）要渲染出来，不能显示「还没有生成条件」', async () => {
+    detail.mockResolvedValue({
+      ...ITEM,
+      window_days: 30,
+      condition: {
+        trading_days: 30,
+        markets: ['sh', 'sz'],
+        include_st: false,
+        rule: {
+          type: 'group',
+          operator: 'AND',
+          children: [{ type: 'condition', name: 'amount_single', params: { n: 1, min: 1, max: 10 } }],
+        },
+      },
+    })
+    render(<ForkRallyPage />)
+    await waitForReady(() => expect(document.querySelector('[data-fork-rally-row="7"]')).toBeTruthy())
+    await userEvent.click(document.querySelector('[data-fork-rally-row="7"]') as HTMLElement)
+    await waitForReady(() => expect(document.body.textContent).toContain('成交额'))
+    expect(document.body.textContent).not.toContain('还没有生成条件')
+  })
 })

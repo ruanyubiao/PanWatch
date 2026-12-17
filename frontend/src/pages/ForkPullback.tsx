@@ -45,6 +45,7 @@ export const PULLBACK_TEXTS_ZH = {
     name: '名称',
     entry: '买入点',
     stop: '止损点',
+    resist: '压力位',
     score: '分数 S',
     prob: '胜率 P',
     samples: '样本 N',
@@ -56,6 +57,7 @@ export const PULLBACK_TEXTS_ZH = {
   },
   entryHint: '止跌 K 线当日收盘价（第一批试仓参考价）',
   stopHint: '回踩低点下方 2.5%；跌破就走，不等收盘',
+  resistHint: '回踩前的高点（启动阳线到回踩前一段的最高价）；放量站上去才算右侧确认',
   scoreHint: '期望值 × 10（0 分 = 不赚不赔）。只说明这种形态历史怎么走，不是买入建议。',
   datesTitle: (n: number) => `有清单的交易日（${n}）`,
   countUnit: (n: number) => `${n} 只`,
@@ -71,6 +73,11 @@ function pct(value?: number | null) {
 
 function num(value?: number | null, digits = 2) {
   return value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits)
+}
+
+/** 显示用代号：去掉 sh / sz / bj 前缀（接口里是 sh600519 这种）。 */
+function bareCode(symbol?: string | null) {
+  return symbol ? symbol.replace(/^(sh|sz|bj)/i, '') : '—'
 }
 
 export default function ForkPullbackPage() {
@@ -225,6 +232,9 @@ export default function ForkPullbackPage() {
                     <th className="px-2 py-2 text-right" title={PULLBACK_TEXTS_ZH.stopHint}>
                       {PULLBACK_TEXTS_ZH.columns.stop}
                     </th>
+                    <th className="px-2 py-2 text-right" title={PULLBACK_TEXTS_ZH.resistHint}>
+                      {PULLBACK_TEXTS_ZH.columns.resist}
+                    </th>
                     <th className="px-2 py-2 text-right" title={PULLBACK_TEXTS_ZH.scoreHint}>
                       {PULLBACK_TEXTS_ZH.columns.score}
                     </th>
@@ -240,13 +250,16 @@ export default function ForkPullbackPage() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.symbol} className="border-t border-white/5 hover:bg-white/5">
-                      <td className="px-2 py-1.5 font-mono text-cyan-300">{item.symbol}</td>
+                      <td className="px-2 py-1.5 font-mono text-cyan-300">{bareCode(item.symbol)}</td>
                       <td className="px-2 py-1.5 text-slate-200">{item.name || '—'}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-amber-200">
                         {num(item.entry_price)}
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-rose-300">
                         {num(item.stop_price)}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-emerald-200">
+                        {num(item.resist_price)}
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-cyan-200">
                         {num(item.analog_score, 1)}

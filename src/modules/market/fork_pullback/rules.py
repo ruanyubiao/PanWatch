@@ -160,6 +160,11 @@ def screen_bars(
     raw_low = min(float(rows[k]["low"]) for k in range(start + 1, i + 1))
     entry = float(rows[i]["close"])
     stop = round(raw_low * (1.0 - p.stop_pct), 2)
+    # 压力位 = 回踩前的高点（启动阳线到回踩前一根里的最高价，不含今天）。
+    # 这正是第五步「右侧确认」要站上去的那条线（放量收复前高），
+    # 与股票推荐用近 20 日最高价的口径不同，因为回踩买点有明确的启动点。
+    highs = [float(rows[k]["high"]) for k in range(start, i) if rows[k].get("high") is not None]
+    resist = round(max(highs), 2) if highs else None
     start_date = rows[start].get("trade_date")
     if isinstance(start_date, (_dt.date, _dt.datetime)):
         start_date = str(start_date)[:10]
@@ -173,6 +178,7 @@ def screen_bars(
         "signal": signal,
         "entry_price": round(entry, 3),
         "stop_price": stop,
+        "resist_price": resist,
     }
 
 

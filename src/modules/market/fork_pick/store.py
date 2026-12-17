@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS {table} (
   analog_rule JSON DEFAULT NULL,
   entry_price DECIMAL(12,3) DEFAULT NULL,
   stop_price DECIMAL(12,3) DEFAULT NULL,
+  resist_price DECIMAL(12,3) DEFAULT NULL,
   created_at DATETIME NOT NULL,
   PRIMARY KEY (pick_date, symbol),
   KEY idx_pick_score (pick_date, analog_score)
@@ -121,6 +122,7 @@ class PickStore:
                 _ensure_columns(cur, TABLE_DAILY, {
                     "entry_price": "DECIMAL(12,3) DEFAULT NULL",
                     "stop_price": "DECIMAL(12,3) DEFAULT NULL",
+                    "resist_price": "DECIMAL(12,3) DEFAULT NULL",
                 })
 
     # -- 运行记录 -----------------------------------------------------------
@@ -210,8 +212,8 @@ class PickStore:
                             f"INSERT INTO {TABLE_DAILY} "
                             "(pick_date, symbol, name, conditions, cond_count, pred_rank, "
                             " pred_percentile, analog_score, analog_prob, analog_samples, "
-                            " analog_rule, entry_price, stop_price, created_at) "
-                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            " analog_rule, entry_price, stop_price, resist_price, created_at) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                             [
                                 (
                                     pick_date,
@@ -229,6 +231,7 @@ class PickStore:
                                     else None,
                                     item.get("entry_price"),
                                     item.get("stop_price"),
+                                    item.get("resist_price"),
                                     now,
                                 )
                                 for item in items
@@ -245,7 +248,8 @@ class PickStore:
             with conn.cursor() as cur:
                 cur.execute(
                     f"SELECT symbol, name, conditions, cond_count, pred_rank, pred_percentile, "
-                    f"analog_score, analog_prob, analog_samples, analog_rule, entry_price, stop_price, created_at "
+                    f"analog_score, analog_prob, analog_samples, analog_rule, entry_price, stop_price, "
+                    f"resist_price, created_at "
                     f"FROM {TABLE_DAILY} WHERE pick_date=%s "
                     f"ORDER BY analog_score DESC, symbol ASC",
                     (pick_date,),
@@ -309,7 +313,7 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
                 out[key] = json.loads(raw)
             except ValueError:
                 out[key] = None
-    for key in ("pred_percentile", "analog_score", "analog_prob", "entry_price", "stop_price"):
+    for key in ("pred_percentile", "analog_score", "analog_prob", "entry_price", "stop_price", "resist_price"):
         value = out.get(key)
         if value is not None:
             try:

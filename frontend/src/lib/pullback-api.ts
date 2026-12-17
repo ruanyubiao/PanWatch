@@ -34,6 +34,7 @@ export interface PullbackItem {
   signal?: string | null
   entry_price?: number | null
   stop_price?: number | null
+  resist_price?: number | null
   analog_score?: number | null
   analog_prob?: number | null
   analog_samples?: number | null

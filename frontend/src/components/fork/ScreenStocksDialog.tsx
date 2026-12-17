@@ -596,6 +596,8 @@ export function ScreenStocksDialog({
   const contentRef = useRef<HTMLDivElement | null>(null)
   /** 后台打分任务的本地快照（轮询 listScoreJobs）：用来显示「计算中」和防重复点击。 */
   const [jobs, setJobs] = useState<Record<string, ScoreJob>>({})
+  /** 「条件列表」里正在跑选股的那条（防止连点两次同时跑两条）。 */
+  const [runningPreset, setRunningPreset] = useState<string | null>(null)
   /** 条件列表表头排序（2026-12-10 用户第 2 条）：三态循环，只影响这一屏的顺序。 */
   const [presetSort, setPresetSort] = useState<PresetSort | null>(null)
   /** 排好序的副本。未排序时原样返回接口顺序（不复制，避免每帧新建数组）。 */
@@ -698,6 +700,31 @@ export function ScreenStocksDialog({
       }
     },
     [toast],
+  )
+
+  /**
+   * 「条件列表」里那颗「选股」：直接用这条已保存条件跑一次选股，不依赖弹窗里的草稿。
+   * 成功后把结果交给页面（与「开始选股」同一条路径：onResult），并关掉弹窗。
+   */
+  const handleRunPreset = useCallback(
+    async (preset: ScreenPreset) => {
+      if (runningPreset) return
+      const payload = toApiRequest(preset.request)
+      setRunningPreset(preset.name)
+      setError(null)
+      try {
+        const response = await screenStocks(payload)
+        toast(T.success(response.total), 'success')
+        onResult(response, payload)
+        onOpenChange(false)
+      } catch (exc) {
+        const message = exc instanceof Error ? exc.message : String(exc)
+        toast(T.failed(message), 'error')
+      } finally {
+        setRunningPreset(null)
+      }
+    },
+    [runningPreset, toast, onResult, onOpenChange],
   )
 
   const request = useMemo(() => toRequest(form), [form])
@@ -1354,7 +1381,7 @@ export function ScreenStocksDialog({
                       onSort={key => setPresetSort(cur => nextPresetSort(cur, key))}
                       width="w-36"
                     />
-                    <th className="w-40 px-2 py-1.5 text-right font-normal">{T.listColActions}</th>
+                    <th className="w-40 px-2 py-1.5 text-left font-normal">{T.listColActions}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1428,7 +1455,17 @@ export function ScreenStocksDialog({
                       <td className="px-2 py-1.5 text-muted-foreground" data-fork-preset-savedat>
                         {savedAtText(preset.saved_at)}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                      <td className="whitespace-nowrap px-2 py-1.5 text-left">
+                        <button
+                          type="button"
+                          className="px-1 text-[11px] text-primary hover:underline disabled:opacity-40 disabled:no-underline"
+                          data-fork-preset-run={preset.name}
+                          disabled={runningPreset !== null}
+                          title={T.listRunHint}
+                          onClick={() => void handleRunPreset(preset)}
+                        >
+                          {runningPreset === preset.name ? T.listRunRunning : T.listRun}
+                        </button>
                         <button
                           type="button"
                           className="px-1 text-[11px] text-primary hover:underline disabled:opacity-40 disabled:no-underline"

@@ -36,7 +36,7 @@ vi.mock('@/lib/pick-api', async () => {
 })
 
 const PB_ITEM = {
-  symbol: '600519',
+  symbol: 'sh600519',
   name: '贵州茅台',
   start_date: '2026-12-10',
   start_open: 1500,
@@ -46,6 +46,7 @@ const PB_ITEM = {
   signal: '带下影小阳线',
   entry_price: 1542,
   stop_price: 1482.49,
+  resist_price: 1600,
   analog_score: 21.5,
   analog_prob: 55.2,
   analog_samples: 300,
@@ -68,9 +69,19 @@ describe('ForkPullbackPage', () => {
     await waitForReady(() => expect(screen.getByText('贵州茅台')).toBeTruthy())
     expect(screen.getByText(T.columns.entry)).toBeTruthy()
     expect(screen.getByText(T.columns.stop)).toBeTruthy()
+    expect(screen.getByText(T.columns.resist)).toBeTruthy()
     expect(screen.getByText('1542.00')).toBeTruthy()
     expect(screen.getByText('1482.49')).toBeTruthy()
+    expect(screen.getByText('1600.00')).toBeTruthy()
     expect(screen.getByText('带下影小阳线')).toBeTruthy()
+  })
+
+  it('代号列只显示数字，不带 sh/sz 前缀（用户 2026-12-17 第 3 条）', async () => {
+    render(<ForkPullbackPage />)
+    await waitForReady(() => expect(screen.getByText('贵州茅台')).toBeTruthy())
+    // sh600519 显示成 600519：表格里不能出现带前缀的写法
+    expect(screen.queryByText('sh600519')).toBeNull()
+    expect(screen.getByText('600519')).toBeTruthy()
   })
 
   it('空清单说清「这一天的清单是空的」', async () => {
@@ -99,6 +110,7 @@ describe('股票推荐表也加了买入点 / 止损点', () => {
     render(<ForkPickPage />)
     await waitForReady(() => expect(screen.getByText(PT.columns.entry)).toBeTruthy())
     expect(screen.getByText(PT.columns.stop)).toBeTruthy()
+    expect(screen.getByText(PT.columns.resist)).toBeTruthy()
     await waitForReady(() => expect(screen.getByText('11.23')).toBeTruthy())
     expect(screen.getByText('10.24')).toBeTruthy()
   })

@@ -21,6 +21,7 @@ import json
 import logging
 from typing import Any, Optional, Sequence
 
+from ..fork_pick.store import _ensure_columns
 from ..fork_screen.preset_store import StoreError, db_config
 
 logger = logging.getLogger(__name__)
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS {table} (
   signal VARCHAR(64) DEFAULT NULL,
   entry_price DECIMAL(12,3) DEFAULT NULL,
   stop_price DECIMAL(12,3) DEFAULT NULL,
+  resist_price DECIMAL(12,3) DEFAULT NULL,
   analog_score DECIMAL(8,1) DEFAULT NULL,
   analog_prob DECIMAL(6,1) DEFAULT NULL,
   analog_samples INT DEFAULT NULL,
@@ -108,6 +110,9 @@ class PullbackStore:
             with conn.cursor() as cur:
                 cur.execute(DDL_DAILY.format(table=TABLE_DAILY))
                 cur.execute(DDL_RUN.format(table=TABLE_RUN))
+                _ensure_columns(cur, TABLE_DAILY, {
+                    "resist_price": "DECIMAL(12,3) DEFAULT NULL",
+                })
 
     # -- 运行记录 -----------------------------------------------------------
 
@@ -181,9 +186,10 @@ class PullbackStore:
                         cur.executemany(
                             f"INSERT INTO {TABLE_DAILY} "
                             "(pb_date, symbol, name, start_date, start_open, pullback_low, pullback_days, "
-                            " vol_ratio, signal, entry_price, stop_price, analog_score, analog_prob, "
+                            " vol_ratio, signal, entry_price, stop_price, resist_price,"
+                            " analog_score, analog_prob, "
                             " analog_samples, analog_rule, created_at) "
-                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                             [
                                 (
                                     pb_date,
@@ -197,6 +203,7 @@ class PullbackStore:
                                     item.get("signal"),
                                     item.get("entry_price"),
                                     item.get("stop_price"),
+                                    item.get("resist_price"),
                                     item.get("analog_score"),
                                     item.get("analog_prob"),
                                     item.get("analog_samples"),
@@ -219,7 +226,7 @@ class PullbackStore:
             with conn.cursor() as cur:
                 cur.execute(
                     f"SELECT symbol, name, start_date, start_open, pullback_low, pullback_days, "
-                    f"vol_ratio, signal, entry_price, stop_price, analog_score, analog_prob, "
+                    f"vol_ratio, signal, entry_price, stop_price, resist_price, analog_score, analog_prob, "
                     f"analog_samples, analog_rule, created_at "
                     f"FROM {TABLE_DAILY} WHERE pb_date=%s ORDER BY analog_score DESC, symbol ASC",
                     (pb_date,),
@@ -258,7 +265,7 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
         except ValueError:
             out["analog_rule"] = None
     for key in ("start_open", "pullback_low", "vol_ratio", "entry_price", "stop_price",
-                "analog_score", "analog_prob"):
+                "resist_price", "analog_score", "analog_prob"):
         value = out.get(key)
         if value is not None:
             try:

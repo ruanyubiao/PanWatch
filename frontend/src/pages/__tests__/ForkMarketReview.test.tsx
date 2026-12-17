@@ -179,6 +179,14 @@ describe('大盘复盘页', () => {
     await waitForReady(() => expect(runReview).toHaveBeenCalledWith('2026-11-27'))
   })
 
+  it('重跑之后自动切到新那份并读详情（不用手动刷新）', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForReady(() => expect(screen.getByTestId('review-rerun')).toBeTruthy())
+    await user.click(screen.getByTestId('review-rerun'))
+    await waitForReady(() => expect(getDetail).toHaveBeenCalledWith(13))
+  })
+
   it('某段数字对不上被丢弃时要写出来，不能留空', async () => {
     getDetail.mockResolvedValue(
       detailPayload({

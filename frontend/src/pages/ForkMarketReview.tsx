@@ -252,20 +252,37 @@ export function ForkMarketReviewPage() {
     setBusy(true)
     setError(null)
     try {
-      await runReview(target)
+      const res = await runReview(target)
       await loadList()
+      // 重跑会新建一份（新 id），页面此前仍停在旧那份上，所以重跑完必须切过去并读它；
+      // 否则要手动刷新才看到（用户 2026-12-17 第 2 条）。
+      const nextId = res?.id ?? activeId
+      if (nextId != null) {
+        setActiveId(nextId)
+        await loadDetail(nextId)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
-  }, [detail?.trade_date, items, loadList])
+  }, [detail?.trade_date, items, activeId, loadList, loadDetail])
 
   const structured = detail?.payload?.structured
   const narrative = detail?.payload?.narrative
   const dropped = detail?.payload?.numbers_dropped || {}
   const isRunning = detail?.status === 'running'
   const isFailed = detail?.status === 'failed'
+
+  // 正在生成时每 3 秒自动拉一次详情（重跑之后不用手动刷新就能看到结果）
+  useEffect(() => {
+    if (!isRunning || activeId == null) return
+    const timer = window.setInterval(() => {
+      void loadDetail(activeId)
+      void loadList()
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [isRunning, activeId, loadDetail, loadList])
 
   const narrativeMissing = useMemo(
     () => !narrative || !(narrative.summary || narrative.rotation || narrative.risk),

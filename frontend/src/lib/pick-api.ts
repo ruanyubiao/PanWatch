@@ -37,6 +37,7 @@ export interface PickItem {
   analog_samples?: number | null
   entry_price?: number | null
   stop_price?: number | null
+  resist_price?: number | null
   analog_rule?: {
     trading_days: number
     markets: string[]

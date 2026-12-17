@@ -155,10 +155,18 @@ export default function ForkRally() {
   const pages = list?.pages ?? 1
   const total = list?.total ?? 0
   const conditionText = useMemo(() => {
-    const rule = (detail?.condition ?? null) as GroupNode | null
-    if (!rule) return null
+    // cond_json 是个信封 {trading_days, markets, include_st, rule}（见 fork_rally/store.py），
+    // 直接当 GroupNode 喂给 formatRule 会抛错 → 返回 null → 弹窗说「还没有生成条件」，
+    // 而列表里明明写着「已生成」（用户 2026-12-17 第 4 条）。两种形状都兼容。
+    const raw = (detail?.condition ?? null) as unknown
+    if (!raw) return null
+    const envelope =
+      typeof raw === 'object' && raw !== null && 'rule' in (raw as Record<string, unknown>)
+        ? ((raw as { rule: GroupNode | null }).rule ?? null)
+        : (raw as GroupNode)
+    if (!envelope) return null
     try {
-      return formatRule(rule)
+      return formatRule(envelope)
     } catch {
       return null
     }

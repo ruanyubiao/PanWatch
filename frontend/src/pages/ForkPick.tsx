@@ -45,6 +45,7 @@ export const PICK_TEXTS_ZH = {
     name: '名称',
     entry: '买入点',
     stop: '止损点',
+    resist: '压力位',
     score: '分数 S',
     prob: '胜率 P',
     samples: '样本 N',
@@ -54,6 +55,7 @@ export const PICK_TEXTS_ZH = {
   },
   entryHint: '当天收盘价（清单是盘后生成的，次日能拿到的最近参考价）',
   stopHint: '近 20 个交易日最低价 × (1 − 2.5%)；跌破它说明形态走坏',
+  resistHint: '近 20 个交易日最高价；收盘站上去才算右侧确认，站不上去就是反弹的天花板',
   condHint: (names: string[]) => (names.length ? names.join('\n') : '（无）'),
   datesTitle: (n: number) => `有清单的交易日（${n}）`,
   countUnit: (n: number) => `${n} 只`,
@@ -222,6 +224,9 @@ export default function ForkPickPage() {
                     <th className="px-2 py-2 text-right" title={PICK_TEXTS_ZH.stopHint}>
                       {PICK_TEXTS_ZH.columns.stop}
                     </th>
+                    <th className="px-2 py-2 text-right" title={PICK_TEXTS_ZH.resistHint}>
+                      {PICK_TEXTS_ZH.columns.resist}
+                    </th>
                     <th className="px-2 py-2 text-right" title={PICK_TEXTS_ZH.scoreHint}>
                       {PICK_TEXTS_ZH.columns.score}
                     </th>
@@ -242,6 +247,11 @@ export default function ForkPickPage() {
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-rose-300">
                         {item.stop_price != null ? item.stop_price.toFixed(2) : '—'}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-mono text-emerald-200">
+                        {item.resist_price != null && item.resist_price > 0
+                          ? item.resist_price.toFixed(2)
+                          : '—'}
                       </td>
                       <td className="px-2 py-1.5 text-right font-mono text-cyan-200">
                         {num(item.analog_score)}
