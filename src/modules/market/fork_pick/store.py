@@ -51,6 +51,8 @@ CREATE TABLE IF NOT EXISTS {table} (
   analog_prob DECIMAL(6,1) DEFAULT NULL,
   analog_samples INT DEFAULT NULL,
   analog_rule JSON DEFAULT NULL,
+  entry_price DECIMAL(12,3) DEFAULT NULL,
+  stop_price DECIMAL(12,3) DEFAULT NULL,
   created_at DATETIME NOT NULL,
   PRIMARY KEY (pick_date, symbol),
   KEY idx_pick_score (pick_date, analog_score)
@@ -116,6 +118,10 @@ class PickStore:
             with conn.cursor() as cur:
                 cur.execute(DDL_DAILY.format(table=TABLE_DAILY))
                 cur.execute(DDL_RUN.format(table=TABLE_RUN))
+                _ensure_columns(cur, TABLE_DAILY, {
+                    "entry_price": "DECIMAL(12,3) DEFAULT NULL",
+                    "stop_price": "DECIMAL(12,3) DEFAULT NULL",
+                })
 
     # -- 运行记录 -----------------------------------------------------------
 
@@ -204,8 +210,8 @@ class PickStore:
                             f"INSERT INTO {TABLE_DAILY} "
                             "(pick_date, symbol, name, conditions, cond_count, pred_rank, "
                             " pred_percentile, analog_score, analog_prob, analog_samples, "
-                            " analog_rule, created_at) "
-                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            " analog_rule, entry_price, stop_price, created_at) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                             [
                                 (
                                     pick_date,
@@ -221,6 +227,8 @@ class PickStore:
                                     json.dumps(item.get("analog_rule"), ensure_ascii=False)
                                     if item.get("analog_rule")
                                     else None,
+                                    item.get("entry_price"),
+                                    item.get("stop_price"),
                                     now,
                                 )
                                 for item in items
@@ -237,7 +245,7 @@ class PickStore:
             with conn.cursor() as cur:
                 cur.execute(
                     f"SELECT symbol, name, conditions, cond_count, pred_rank, pred_percentile, "
-                    f"analog_score, analog_prob, analog_samples, analog_rule, created_at "
+                    f"analog_score, analog_prob, analog_samples, analog_rule, entry_price, stop_price, created_at "
                     f"FROM {TABLE_DAILY} WHERE pick_date=%s "
                     f"ORDER BY analog_score DESC, symbol ASC",
                     (pick_date,),
@@ -269,6 +277,28 @@ class PickStore:
         return value if isinstance(value, _dt.date) else _dt.date.fromisoformat(str(value))
 
 
+def _ensure_columns(cur: Any, table: str, columns: dict[str, str]) -> None:
+    """按 information_schema 对比，补上缺的列（老库升级用，幂等）。"""
+    cur.execute(
+        "select column_name from information_schema.columns"
+        " where table_schema = database() and table_name = %s",
+        (table,),
+    )
+    have = set()
+    for row in cur.fetchall():
+        if isinstance(row, dict):
+            name = next((value for key, value in row.items() if str(key).lower() == "column_name"), None)
+        else:
+            name = row[0]
+        if name:
+            have.add(str(name).lower())
+    for name, ddl in columns.items():
+        if name.lower() in have:
+            continue
+        cur.execute(f"alter table {table} add column {name} {ddl}")
+        logger.info("股票推荐：给 %s 补列 %s", table, name)
+
+
 def _decode(row: dict[str, Any]) -> dict[str, Any]:
     """把 JSON 列解出来，并把 Decimal 转成 float（前端不用管类型）。"""
     out = dict(row)
@@ -279,7 +309,7 @@ def _decode(row: dict[str, Any]) -> dict[str, Any]:
                 out[key] = json.loads(raw)
             except ValueError:
                 out[key] = None
-    for key in ("pred_percentile", "analog_score", "analog_prob"):
+    for key in ("pred_percentile", "analog_score", "analog_prob", "entry_price", "stop_price"):
         value = out.get(key)
         if value is not None:
             try:

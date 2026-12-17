@@ -38,6 +38,8 @@ const {
   ForkAnalogPage,
   // fork：股票推荐（每日盘后清单，新窗口）
   ForkPickPage,
+  // fork：回踩买点（每日盘后清单，新窗口）
+  ForkPullbackPage,
   // fork：大涨数据（全库 ≥100% 起涨点，新窗口）
   ForkRallyPage,
   GettingStartedPage,
@@ -200,6 +202,9 @@ function App() {
     // fork：股票推荐（每日盘后清单，新窗口独立页，无导航）
     location.pathname === '/pick' ||
     location.pathname === '/pick/' ||
+    // fork：回踩买点（每日盘后清单，新窗口独立页，无导航）
+    location.pathname === '/pullback' ||
+    location.pathname === '/pullback/' ||
     // fork：大涨数据（新窗口独立页，无导航）
     location.pathname === '/rally' ||
     location.pathname === '/rally/'
@@ -409,6 +414,8 @@ function App() {
               <Route path="/analog/:symbol" element={<ForkAnalogPage />} />
               {/* fork：股票推荐（分析页那颗按钮新窗口打开；无导航） */}
               <Route path="/pick" element={<ForkPickPage />} />
+              {/* fork：回踩买点（分析页那颗按钮新窗口打开；无导航） */}
+              <Route path="/pullback" element={<ForkPullbackPage />} />
               {/* fork：大涨数据（分析页那颗按钮新窗口打开；无导航） */}
               <Route path="/rally" element={<ForkRallyPage />} />
               <Route path="/agents" element={<AgentsPage />} />

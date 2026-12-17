@@ -76,6 +76,34 @@ def spawn_pick(pick_date: _dt.date, *, window: int = 30) -> int:
     return proc.pid
 
 
+def spawn_chain(pick_date: _dt.date, *, window: int = 30) -> int:
+    """起「推荐 → 回踩买点」串行链（用户 2026-12-17：同一个定时作业，先推荐后回踩）。
+
+    两件事都要载全市场面板，并跑会 OOM，所以用一条 shell/python 链接起来
+    （``scripts/pick_daily_chain.py`` 里串行 subprocess），不是两个并行进程。
+    """
+    script = _repo_root() / "scripts" / "pick_daily_chain.py"
+    if not script.exists():
+        # 老部署没有链脚本：退回只跑推荐，不让定时作业整个失效
+        return spawn_pick(pick_date, window=window)
+    log_dir = _log_dir()
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / f"pick-chain-{pick_date.isoformat()}.log"
+    env = dict(os.environ)
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    with log_path.open("ab") as log:
+        proc = subprocess.Popen(  # noqa: S603 - 固定脚本 + 整数/日期参数
+            [sys.executable, str(script), "--date", pick_date.isoformat(), "--window", str(int(window))],
+            cwd=str(_repo_root()),
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    logger.info("fork_pick 链（推荐→回踩买点）已启动 pid=%s date=%s", proc.pid, pick_date)
+    return proc.pid
+
+
 def run_daily() -> None:
     """定时作业入口：跑最近交易日的推荐。"""
     from . import service
@@ -96,7 +124,7 @@ def run_daily() -> None:
         logger.info("fork_pick_daily：%s 已经在跑，跳过", day)
         return
     try:
-        spawn_pick(day)
+        spawn_chain(day)
     except Exception as exc:  # noqa: BLE001
         logger.warning("fork_pick_daily 启动失败：%s", exc)
 
@@ -144,4 +172,4 @@ def list_jobs(scheduler: Any) -> list[dict[str, Any]]:
     ]
 
 
-__all__ = ["JOB_ID", "PICK_TIME", "list_jobs", "register_jobs", "run_daily", "spawn_pick"]
+__all__ = ["JOB_ID", "PICK_TIME", "list_jobs", "register_jobs", "run_daily", "spawn_chain", "spawn_pick"]

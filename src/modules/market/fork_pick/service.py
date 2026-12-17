@@ -193,6 +193,52 @@ def _load_panel(pick_date: _dt.date, markets: Sequence[str], include_st: bool):
     return dataset, usable[::step]
 
 
+def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float]]:
+    """买入点 / 止损点（股票推荐与回踩买点列表的「操作价位」两列）。
+
+    口径（写在这里，免得以后两处各算一套）：
+      * **买入点** = 当天收盘价（清单是盘后生成的，次日能拿到的最近参考价就是它）；
+      * **止损点** = 近 20 个交易日最低价 × (1 − 2.5%)。
+
+    股票推荐不是回踩买点（没有「启动阳线开盘价」可当止损基准），所以用近 20 日
+    低点当结构性止损位：跌破它说明这波形态已经走坏。回踩买点的止损点另有口径
+    （回踩低点下方 2.5%），见 ``fork_pullback.rules``。
+    """
+    from ..api import fork_market
+
+    conn = fork_market._connect()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT trade_date FROM stock_daily WHERE trade_date <= %s "
+                "ORDER BY trade_date DESC LIMIT 20",
+                (day,),
+            )
+            dates = [str(row["trade_date"]) for row in (cur.fetchall() or [])]
+            if not dates:
+                return {}
+            first = min(dates)
+            cur.execute(
+                "SELECT symbol, close FROM stock_daily WHERE trade_date = %s", (day,)
+            )
+            closes = {str(r["symbol"]): float(r["close"]) for r in (cur.fetchall() or []) if r.get("close") is not None}
+            cur.execute(
+                "SELECT symbol, MIN(low) AS low20 FROM stock_daily "
+                "WHERE trade_date >= %s AND trade_date <= %s GROUP BY symbol",
+                (first, day),
+            )
+            lows = {str(r["symbol"]): float(r["low20"]) for r in (cur.fetchall() or []) if r.get("low20") is not None}
+    finally:
+        conn.close()
+    out: dict[str, tuple[float, float]] = {}
+    for symbol, close in closes.items():
+        low20 = lows.get(symbol)
+        if low20 is None or close <= 0:
+            continue
+        out[symbol] = (round(close, 3), round(low20 * 0.975, 2))
+    return out
+
+
 def _score_one(symbol: str, dataset: Any, days: Sequence[int], window: int) -> Optional[dict[str, Any]]:
     """给一只票生成条件并回放打分。形态刻画失败返回 ``None``（不编一个分数）。"""
     from ..fork_analog import service as analog_service
@@ -356,6 +402,17 @@ def run(
             if scored:
                 merged.update(scored)
             items.append(merged)
+
+        # 买入点 / 止损点（用户 2026-12-17 第 4 条：列表新增两列）
+        try:
+            levels = entry_stop_map(day)
+        except Exception as exc:  # noqa: BLE001 - 取不到价位不该让整轮没清单
+            logger.warning("取买入点/止损点失败，本次留空：%s", exc)
+            levels = {}
+        for item in items:
+            pair = levels.get(item["symbol"])
+            if pair:
+                item["entry_price"], item["stop_price"] = pair
 
         # 有分的排前面（分高的在前），没分的按条件数、预测名次兜底
         items.sort(

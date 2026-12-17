@@ -1,13 +1,14 @@
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter, Sparkles, Activity } from 'lucide-react'
+import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter, Sparkles, Activity, TrendingDown } from 'lucide-react'
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window, getDsaBadges, isBeijingCode, isDsaBadgeExpired, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
 import { openPickWindow } from '@/lib/pick-api'
+import { openPullbackWindow } from '@/lib/pullback-api'
 import { openRallyWindow } from '@/lib/rally-api'
 // 条件探索入口的那颗按钮已移除（用户 2026-12-02 第 3 条），对应函数不再引入
 import {
@@ -335,6 +336,8 @@ const FORK_ANALYSIS_TEXTS_ZH = {
   review: '大盘复盘',
   /** 「大盘复盘」后面那颗按钮：新窗口打开股票推荐（每日盘后自动生成） */
   pick: '股票推荐',
+  /** 「股票推荐」后面那颗按钮：新窗口打开回踩买点（每日盘后清单） */
+  pullback: '回踩买点',
   /** 「股票推荐」后面那颗按钮：新窗口打开大涨数据（全库 ≥100% 起涨点） */
   rally: '大涨数据',
   // 「条件探索」那颗按钮已移除（用户 2026-12-02 第 3 条）：搜索设置在条件选股弹窗的
@@ -2440,6 +2443,20 @@ export default function StocksPage() {
       >
         <Sparkles className="h-3.5 w-3.5" />
         {FORK_ANALYSIS_TEXTS_ZH.pick}
+      </Button>
+      {/* fork：「回踩买点」（2026-12-17）。位置在「股票推荐」后面（用户指定）。
+          点它只开新窗口（/pullback，无返回导航），不发请求 —— 页面自己去读
+          /api/stocks/pullback/*。清单与股票推荐同一个每日定时链（先推荐后回踩）。 */}
+      <Button
+        data-tour="pullback"
+        size="sm"
+        variant="secondary"
+        className="h-7 px-2 text-[12px]"
+        onClick={() => openPullbackWindow()}
+        data-fork-pullback-button="1"
+      >
+        <TrendingDown className="h-3.5 w-3.5" />
+        {FORK_ANALYSIS_TEXTS_ZH.pullback}
       </Button>
       {/* fork：「大涨数据」（2026-12-07）。位置在「股票推荐」后面（用户指定）。
           点它只开新窗口（/rally，无返回导航），不发请求 —— 页面自己去读

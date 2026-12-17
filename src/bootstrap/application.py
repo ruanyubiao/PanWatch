@@ -39,6 +39,7 @@ from src.modules.market.api import (
     fork_market,
     fork_pick,
     fork_predict,
+    fork_pullback,
     fork_rally,
     fork_review,
     fork_screen,
@@ -166,6 +167,11 @@ app.include_router(
 # 路径 /api/stocks/pick/*，业务逻辑在 src/modules/market/fork_pick/。
 app.include_router(
     fork_pick.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork: 回踩买点（分析页「回踩买点」按钮 → /pullback 新窗口）。与股票推荐同一个
+# 每日定时链（先推荐、后回踩，串行），规则与价位见 src/modules/market/fork_pullback/。
+app.include_router(
+    fork_pullback.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork：大涨数据（分析页「大涨数据」按钮 → /rally 新窗口）。只读 panwatch.rally_event，
 # 写库由 scripts/rally_scan.py / rally_score.py 负责，服务进程不写这张表。

@@ -24,6 +24,8 @@ describe('route page loaders', () => {
       'forkAnalog',
       // fork: 股票推荐（/pick，新窗口的独立页）
       'forkPick',
+      // fork: 回踩买点（/pullback，新窗口的独立页）
+      'forkPullback',
       // fork: 大涨数据（/rally，新窗口的独立页）
       'forkRally',
       'dashboard',

@@ -275,7 +275,7 @@ describe('页面滚动（整页不滚，左右各自滚）', () => {
 })
 
 describe('右栏按 DSA 的排版分节', () => {
-  it('一~七 分节齐全且顺序固定', async () => {
+  it('一~六 分节齐全且顺序固定（消息催化已删）', async () => {
     renderPage()
     await waitForReady(() => expect(screen.getAllByTestId('review-day-item').length).toBeGreaterThan(0))
     const headings = Array.from(document.querySelectorAll('h2')).map(node => node.textContent || '')
@@ -284,9 +284,8 @@ describe('右栏按 DSA 的排版分节', () => {
       '二、指数结构',
       '三、板块主线',
       '四、资金与情绪',
-      '五、消息催化',
-      '六、策略框架',
-      '七、风险提示',
+      '五、策略框架',
+      '六、风险提示',
     ])
   })
 

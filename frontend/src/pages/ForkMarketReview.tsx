@@ -7,7 +7,7 @@
  *    自己的区域内滚（左列 `overflow-y-auto`，右栏 `overflow-y-auto`）；
  * 2. **右栏按 DSA 的排版分节**（用户给了 DSA 的一份复盘原文作为口径）：
  *    四张概览卡 → 结构化大盘数据 → 一、盘面总览 / 二、指数结构 / 三、板块主线 /
- *    四、资金与情绪 / 五、消息催化 / 六、策略框架 / 七、风险提示。
+ *    四、资金与情绪 / 五、策略框架 / 六、风险提示。（消息催化已删除：本页没有新闻源）
  *    其中「盘面信号 / 信号依据 / 指标表 / 指数结构 / 板块主线」全部由代码按库里的数
  *    算出来，AI 只填叙述段（综述、轮动、风险）与明日动作——这条和 Q8 一致。
  *
@@ -109,7 +109,6 @@ export const REVIEW_TEXTS_ZH = {
   indexFallbackHint: '库里当日指数还没入库（同步失败或还没跑），这张表取自腾讯行情快照',
   sectionSectors: '板块主线',
   sectionFunds: '资金与情绪',
-  sectionCatalysts: '消息催化',
   sectionStrategy: '策略框架',
   sectionRisk: '风险提示',
   signal: '盘面信号',
@@ -132,7 +131,6 @@ export const REVIEW_TEXTS_ZH = {
   ladderText: (max: number, buckets: Array<{ streak: number; count: number }>) =>
     `最高 ${max} 板；${buckets.map(b => `${b.streak}板 ${b.count} 只`).join('、')}`,
   ladderNone: '今日无涨停，无梯队',
-  noNews: '本页没有接入新闻源，这一节不写内容，也不编造催化。',
   topSector: (name: string, pct: number) => `领涨 ${name} ${pct}%`,
   brokenRate: (rate: number | null | undefined) => `炸板率 ${rate ?? '—'}%`,
   disclaimer: '数字来自本机行情库，AI 只做解释。不构成投资建议。',
@@ -679,13 +677,8 @@ export function ForkMarketReviewPage() {
                 <Section text={narrative?.rotation} dropped={dropped.rotation} missing={narrativeMissing} />
               </Block>
 
-              {/* 五、消息催化 */}
-              <Block no={CN_NUM[4]} title={REVIEW_TEXTS_ZH.sectionCatalysts}>
-                <p className="text-xs text-slate-500">{REVIEW_TEXTS_ZH.noNews}</p>
-              </Block>
-
-              {/* 六、策略框架 */}
-              <Block no={CN_NUM[5]} title={REVIEW_TEXTS_ZH.sectionStrategy}>
+              {/* 五、策略框架（消息催化已删除：本页没有新闻源，不留空节、也不编造催化） */}
+              <Block no={CN_NUM[4]} title={REVIEW_TEXTS_ZH.sectionStrategy}>
                 <div className="grid gap-3 md:grid-cols-2">
                   <div>
                     <div className="mb-1 flex items-center gap-1 text-[11px] text-cyan-300">
@@ -726,8 +719,8 @@ export function ForkMarketReviewPage() {
                 </div>
               </Block>
 
-              {/* 七、风险提示 */}
-              <Block no={CN_NUM[6]} title={REVIEW_TEXTS_ZH.sectionRisk}>
+              {/* 六、风险提示 */}
+              <Block no={CN_NUM[5]} title={REVIEW_TEXTS_ZH.sectionRisk}>
                 <Section text={narrative?.risk} dropped={dropped.risk} missing={narrativeMissing} />
                 <p className="mt-2 text-[11px] text-slate-600">{REVIEW_TEXTS_ZH.disclaimer}</p>
               </Block>
