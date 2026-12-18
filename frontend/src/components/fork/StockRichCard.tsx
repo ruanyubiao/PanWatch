@@ -1,3 +1,4 @@
+import { bareCode } from '@/lib/symbol-code'
 import type { HTMLAttributes, ReactNode } from 'react'
 import { BarChart3, Brain, BrainCircuit, ExternalLink, Loader2, Newspaper, Plus, X } from 'lucide-react'
 import { Badge } from '@panwatch/base-ui/components/ui/badge'
@@ -151,7 +152,7 @@ export function StockRichCard({
                 ;(onOpenSymbol || onOpenDetail)()
               }}
             >
-              {symbol}
+              {bareCode(symbol) || symbol}
             </button>
             <button
               className="text-[12px] text-muted-foreground truncate hover:text-primary"

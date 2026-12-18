@@ -39,6 +39,7 @@ import {
 } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { marketSignTextClass } from '@/lib/market-colors'
+import { bareCode } from '@/lib/symbol-code'
 import { Dsa2TechnicalPanel } from '@/components/fork/Dsa2TechnicalPanel'
 import { Dsa2PredictPanel } from '@/components/fork/Dsa2PredictPanel'
 import {
@@ -385,7 +386,7 @@ function QueuePanel({
                     <span className="min-w-0 truncate whitespace-nowrap text-xs text-slate-200">
                       <span className="truncate">{item.name || item.symbol}</span>
                       <span className="ml-2 font-mono text-[11px] text-slate-500">
-                        {item.symbol}
+                        {bareCode(item.symbol) || item.symbol}
                       </span>
                       <span className="ml-2 text-[11px] text-slate-500">
                         {running
@@ -764,7 +765,7 @@ export default function ForkDsa2Page() {
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-400">
               <span className="rounded-md border border-cyan-500/25 px-2 py-0.5 font-mono text-cyan-300">
-                {meta.stock_code || symbol}
+                {bareCode(meta.stock_code || symbol) || symbol}
               </span>
               {meta.market_phase_label ? (
                 <span className="rounded-md border border-slate-700 px-2 py-0.5">

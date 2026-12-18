@@ -15,6 +15,7 @@
  * 2. 分数只说明「这种形态历史上出现过几次、后来 20 天怎么走」，不是买入建议。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { bareCode } from '@/lib/symbol-code'
 import { AlertTriangle, Loader2, RefreshCw, Sparkles } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
@@ -240,7 +241,7 @@ export default function ForkPickPage() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.symbol} className="border-t border-white/5 hover:bg-white/5">
-                      <td className="px-2 py-1.5 font-mono text-cyan-300">{item.symbol}</td>
+                      <td className="px-2 py-1.5 font-mono text-cyan-300">{bareCode(item.symbol) || item.symbol}</td>
                       <td className="px-2 py-1.5 text-slate-200">{item.name || '—'}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-amber-200">
                         {item.entry_price != null ? item.entry_price.toFixed(2) : '—'}

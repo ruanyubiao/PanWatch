@@ -8,6 +8,7 @@
  */
 import { fetchAPI } from '@panwatch/api'
 import type { GroupNode } from './screen-rule'
+import { bareCode } from './symbol-code'
 
 /** 与后端 `store.STATUS_*` 一致 */
 export type AnalogStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped'
@@ -63,11 +64,15 @@ export interface AnalogSimilarItem {
   sim: number
   corr_p?: number
   corr_v?: number
-  corr_t?: number
-  /** 10 日曲线（画图用）：价格是相对首日的百分比，量是相对首日的倍数，换手是原值 */
+  /** 形态相关：实体 / 上影线 / 下影线三份相关的平均（用户 2026-12-18 第 3 条） */
+  corr_s?: number
+  /** 10 日曲线（画图用）：价格是相对首日的百分比，量是相对首日的倍数，
+   *  形态三份是占振幅的比例 0~1（和 = 1） */
   price: number[]
   volume: number[]
-  turnover: number[]
+  body: number[]
+  upper: number[]
+  lower: number[]
 }
 
 /** 目标票自己的 10 日曲线（列表上方画图用） */
@@ -76,7 +81,9 @@ export interface AnalogTargetCurve {
   start: string
   price: number[]
   volume: number[]
-  turnover: number[]
+  body: number[]
+  upper: number[]
+  lower: number[]
 }
 
 /** 生成条件并排一次回放。已有一条在跑时后端回 429。 */
@@ -144,9 +151,9 @@ export async function saveAnalog(runId: number): Promise<{ name: string }> {
   })
 }
 
-/** 独立页地址：只带代码（名称由页面自己取）。 */
+/** 独立页地址：只带代码（名称由页面自己取）。地址里用纯数字（用户 2026-12-18 第 1 条）。 */
 export function analogPath(symbol: string): string {
-  return `/analog/${encodeURIComponent(symbol)}`
+  return `/analog/${encodeURIComponent(bareCode(symbol) || symbol)}`
 }
 
 /** 新窗口打开（无导航、无返回按钮）。 */

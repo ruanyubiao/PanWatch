@@ -128,7 +128,9 @@ describe('ForkAnalogPage', () => {
       sim: 0.97,
       price: [0, 1, 2, 1.5, 3, 4, 5, 4.5, 6, 7],
       volume: [1, 1.2, 1.4, 1.3, 1.8, 2, 2.1, 2, 2.4, 2.6],
-      turnover: [2, 2.2, 2.4, 2.1, 2.8, 3, 3.1, 3, 3.4, 3.6],
+      body: [0.4, -0.3, 0.2, 0.05, 0.5, -0.2, 0.3, 0.1, -0.4, 0.25],
+      upper: [0.3, 0.4, 0.5, 0.7, 0.2, 0.3, 0.4, 0.5, 0.4, 0.3],
+      lower: [0.3, 0.3, 0.3, 0.25, 0.3, 0.5, 0.3, 0.4, 0.2, 0.45],
     }
     status.mockResolvedValue({
       run: {
@@ -150,7 +152,9 @@ describe('ForkAnalogPage', () => {
             start: '2026-11-21',
             price: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
             volume: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-            turnover: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+            body: [0.3, 0.2, -0.1, 0.05, 0.4, 0.2, 0.3, 0.1, -0.2, 0.25],
+            upper: [0.4, 0.3, 0.4, 0.6, 0.3, 0.4, 0.3, 0.5, 0.4, 0.35],
+            lower: [0.3, 0.5, 0.5, 0.35, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4],
           },
         },
       },
@@ -284,5 +288,85 @@ describe('ForkAnalogPage', () => {
     await user.click(saveButton)
     await waitForReady(() => expect(save).toHaveBeenCalledWith(9))
     await waitForReady(() => expect(screen.getByText(T.saved('000975_20261204'))).toBeTruthy())
+  })
+
+  it('代号只显示纯数字：sz301439 显示成 301439（用户 2026-12-18 第 1 条）', async () => {
+    status.mockResolvedValue({
+      run: {
+        id: 12,
+        symbol: 'sz301439',
+        code: '301439',
+        name: '泓淋电力',
+        window: 30,
+        asof: '2026-12-17',
+        status: 'done',
+        request: RULE,
+      },
+    })
+    renderPage()
+    await waitForReady(() => expect(document.querySelector('[data-fork-analog-code]')).toBeTruthy())
+    const pill = document.querySelector('[data-fork-analog-code]') as HTMLElement
+    expect(pill.textContent?.trim()).toBe('301439')
+    expect(pill.textContent).not.toMatch(/sz/i)
+  })
+
+  it('相似K线用 K 线形态（实体/上影/下影）代替换手，不是换手列（用户 2026-12-18 第 3 条）', async () => {
+    expect(T.similarHint).toContain('形态')
+    expect(T.similarHint).not.toContain('换手')
+    expect(T.similarShape).toBe('K线形态')
+
+    status.mockResolvedValue({
+      run: {
+        id: 13,
+        symbol: 'sz301439',
+        code: '301439',
+        name: '泓淋电力',
+        window: 30,
+        asof: '2026-12-17',
+        status: 'done',
+        request: RULE,
+        result: {
+          similar: [
+            {
+              symbol: 'sh600001',
+              code: '600001',
+              name: '某股',
+              date: '2025-04-18',
+              sim: 0.97,
+              price: [0, 1, 2, 1.5, 3, 4, 5, 4.5, 6, 7],
+              volume: [1, 1.2, 1.4, 1.3, 1.8, 2, 2.1, 2, 2.4, 2.6],
+              body: [0.4, -0.3, 0.2, 0.05, 0.5, -0.2, 0.3, 0.1, -0.4, 0.25],
+              upper: [0.3, 0.4, 0.5, 0.7, 0.2, 0.3, 0.4, 0.5, 0.4, 0.3],
+              lower: [0.3, 0.3, 0.3, 0.25, 0.3, 0.5, 0.3, 0.4, 0.2, 0.45],
+            },
+          ],
+          similar_curve: {
+            date: '2026-12-17',
+            start: '2026-12-04',
+            price: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+            volume: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            body: [0.3, 0.2, -0.1, 0.05, 0.4, 0.2, 0.3, 0.1, -0.2, 0.25],
+            upper: [0.4, 0.3, 0.4, 0.6, 0.3, 0.4, 0.3, 0.5, 0.4, 0.35],
+            lower: [0.3, 0.5, 0.5, 0.35, 0.3, 0.4, 0.4, 0.4, 0.4, 0.4],
+          },
+        },
+      },
+    })
+    renderPage()
+    await waitForReady(() => expect(document.querySelector('[data-fork-analog-similar]')).toBeTruthy())
+    // 表头写 K线形态，不再是换手
+    expect(document.querySelector('[data-fork-analog-similar]')?.textContent).toContain(T.similarShape)
+    // 蜡烛图（带 title 提示十字星数）存在
+    const glyph = document.querySelector('[data-fork-analog-candles]')
+    expect(glyph).toBeTruthy()
+    expect(glyph?.querySelector('title')?.textContent).toContain('十字星')
+    // 每行仍是三张小图：价格、量、形态（蜡烛）
+    const row = document.querySelector('[data-fork-analog-similar-row]') as HTMLElement
+    expect(row.querySelectorAll('svg').length).toBe(3)
+  })
+
+  it('「样本 N」的说明不再把它叫成「信号」（用户 2026-12-18 第 2 条）', async () => {
+    expect(T.scoreHint).toContain(T.signals)
+    expect(T.scoreHint).not.toContain('信号 =')
   })
 })

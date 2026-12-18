@@ -29,6 +29,7 @@ import {
   SelectValue,
 } from '@panwatch/base-ui/components/ui/select'
 import { formatRule } from '@/lib/screen-rule'
+import { bareCode } from '@/lib/symbol-code'
 import {
   getAnalogRuns,
   getAnalogStatus,
@@ -54,7 +55,8 @@ export const ANALOG_TEXTS_ZH = {
   ruleTitle: '生成的条件',
   ruleHint: '这条条件完全由最近 N 个交易日的量价特征写成，不含任何未来数据。',
   scoreTitle: '历史同类窗口的结果',
-  scoreHint: '信号 = 历史上命中这条条件的次数；分数 = 期望值 × 10（0 分 = 不赚不赔）。',
+  scoreHint:
+    '样本 N = 历史上命中这条条件的次数；胜率与期望只统计其中已有 20 日结果的。分数 = 期望值 × 10（0 分 = 不赚不赔）。',
   noSignals: '历史上没有窗口命中这条条件。放宽容差的方式是换一个更长的统计窗口，或者换一只形态更常见的票。',
   running: '正在回放历史（全市场 × 三年），通常 2–4 分钟…',
   queued: '已排队，等待回放进程启动…',
@@ -77,14 +79,15 @@ export const ANALOG_TEXTS_ZH = {
     `窗口 ${start} ~ ${end}（${days} 个交易日）`,
   similarTitle: '相似K线',
   similarHint:
-    '近 10 个交易日的价格、成交量、换手率三条曲线形状相似（允许上下平移）的历史窗口，按综合相似度排序。',
+    '近 10 个交易日的价格、成交量、K线形态（实体 / 上影线 / 下影线）三条曲线形状相似（允许上下平移）的历史窗口，按综合相似度排序。',
   similarEmpty: '没有找到相似度 ≥ 0.85 的历史窗口。',
   similarThisStock: '这只票（目标）',
   similarDate: '窗口末',
   similarSim: '相似度',
   similarPrice: '价格',
   similarVolume: '量',
-  similarTurnover: '换手',
+  similarShape: 'K线形态',
+  similarShapeTitle: (doji: number) => `10 根 K 线形态（红涨绿跌，含实体 / 上影 / 下影）· 十字星 ${doji} 根`,
   historyTitle: '已分析日期',
   historyEmpty: '这只票还没有跑过对照。',
   historyCurrent: '当前',
@@ -321,8 +324,8 @@ export default function ForkAnalogPage() {
             <span className="text-base font-medium text-slate-100" data-fork-analog-name="1">
               {run?.name || runs[0]?.name || ''}
             </span>
-            <span className="rounded-full border border-cyan-500/30 px-2 py-0.5 text-xs text-cyan-300">
-              {symbol}
+            <span className="rounded-full border border-cyan-500/30 px-2 py-0.5 font-mono text-xs text-cyan-300" data-fork-analog-code="1">
+              {bareCode(run?.symbol || symbol) || symbol}
             </span>
             <div className="ml-auto flex items-center gap-2">
               <span className="text-xs text-slate-400">{ANALOG_TEXTS_ZH.asofLabel}</span>
@@ -512,6 +515,76 @@ function Sparkline({ values, width = 76, height = 22 }: { values: number[]; widt
   )
 }
 
+/** 10 根 K 线的形态小图：实体 / 上影线 / 下影线（占振幅的比例，和 = 1），红涨绿跌。
+ *  十字星＝实体接近 0（画成一条细横线）；一字板（全 0）画灰横线，不参与形态相似度。 */
+function CandleGlyph({
+  body,
+  upper,
+  lower,
+  width = 76,
+  height = 22,
+}: {
+  body?: number[]
+  upper?: number[]
+  lower?: number[]
+  width?: number
+  height?: number
+}) {
+  if (!body || !upper || !lower || !body.length) {
+    return <span className="text-slate-600">—</span>
+  }
+  const n = body.length
+  const step = width / n
+  const doji = body.filter(b => Math.abs(b) <= 0.1).length
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      className="overflow-visible"
+      data-fork-analog-candles="1"
+    >
+      <title>{ANALOG_TEXTS_ZH.similarShapeTitle(doji)}</title>
+      {body.map((b, i) => {
+        const up = Math.max(0, upper[i] ?? 0)
+        const dn = Math.max(0, lower[i] ?? 0)
+        const h = Math.abs(b)
+        const total = up + h + dn
+        const x = i * step + step / 2
+        if (total <= 0) {
+          return (
+            <line
+              key={i}
+              x1={x - step * 0.3}
+              x2={x + step * 0.3}
+              y1={height / 2}
+              y2={height / 2}
+              stroke="#64748b"
+              strokeWidth={0.8}
+            />
+          )
+        }
+        const color = b >= 0 ? '#fb7185' : '#34d399'
+        const top = (up / total) * height
+        const bottom = ((up + h) / total) * height
+        return (
+          <g key={i}>
+            <line x1={x} x2={x} y1={0} y2={height} stroke={color} strokeWidth={0.7} />
+            <rect
+              x={x - step * 0.3}
+              y={top}
+              width={step * 0.6}
+              height={Math.max(1, bottom - top)}
+              fill={color}
+              rx={0.5}
+            />
+          </g>
+        )
+      })}
+    </svg>
+  )
+}
+
 /** 相似 K 线列表（用户 2026-12-16 第 2 条）：只在跑完之后有（worker 把结果写进 result.similar）。 */
 function SimilarSection({ run }: { run: AnalogRun }) {
   const result = (run.result || {}) as {
@@ -534,8 +607,8 @@ function SimilarSection({ run }: { run: AnalogRun }) {
           <Sparkline values={target.price} width={110} height={26} />
           <span>{ANALOG_TEXTS_ZH.similarVolume}</span>
           <Sparkline values={target.volume} width={80} height={26} />
-          <span>{ANALOG_TEXTS_ZH.similarTurnover}</span>
-          <Sparkline values={target.turnover} width={80} height={26} />
+          <span>{ANALOG_TEXTS_ZH.similarShape}</span>
+          <CandleGlyph body={target.body} upper={target.upper} lower={target.lower} width={96} height={26} />
         </div>
       ) : null}
 
@@ -552,7 +625,7 @@ function SimilarSection({ run }: { run: AnalogRun }) {
                 <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarSim}</th>
                 <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarPrice}</th>
                 <th className="py-1 pr-2 font-normal">{ANALOG_TEXTS_ZH.similarVolume}</th>
-                <th className="py-1 font-normal">{ANALOG_TEXTS_ZH.similarTurnover}</th>
+                <th className="py-1 font-normal">{ANALOG_TEXTS_ZH.similarShape}</th>
               </tr>
             </thead>
             <tbody>
@@ -566,7 +639,9 @@ function SimilarSection({ run }: { run: AnalogRun }) {
                   <td className="py-1 pr-2 text-cyan-300">{item.sim.toFixed(3)}</td>
                   <td className="py-1 pr-2"><Sparkline values={item.price} /></td>
                   <td className="py-1 pr-2"><Sparkline values={item.volume} /></td>
-                  <td className="py-1"><Sparkline values={item.turnover} /></td>
+                  <td className="py-1">
+                    <CandleGlyph body={item.body} upper={item.upper} lower={item.lower} />
+                  </td>
                 </tr>
               ))}
             </tbody>

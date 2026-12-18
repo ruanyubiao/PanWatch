@@ -19,6 +19,7 @@ import { AlertTriangle, Loader2, RefreshCw, TrendingDown } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
 import { AnalogButton } from '@/components/fork/AnalogButton'
+import { bareCode } from '@/lib/symbol-code'
 import {
   getPullbackDates,
   getPullbackDay,
@@ -73,11 +74,6 @@ function pct(value?: number | null) {
 
 function num(value?: number | null, digits = 2) {
   return value == null || !Number.isFinite(value) ? '—' : value.toFixed(digits)
-}
-
-/** 显示用代号：去掉 sh / sz / bj 前缀（接口里是 sh600519 这种）。 */
-function bareCode(symbol?: string | null) {
-  return symbol ? symbol.replace(/^(sh|sz|bj)/i, '') : '—'
 }
 
 export default function ForkPullbackPage() {
@@ -250,7 +246,7 @@ export default function ForkPullbackPage() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.symbol} className="border-t border-white/5 hover:bg-white/5">
-                      <td className="px-2 py-1.5 font-mono text-cyan-300">{bareCode(item.symbol)}</td>
+                      <td className="px-2 py-1.5 font-mono text-cyan-300">{bareCode(item.symbol) || '—'}</td>
                       <td className="px-2 py-1.5 text-slate-200">{item.name || '—'}</td>
                       <td className="px-2 py-1.5 text-right font-mono text-amber-200">
                         {num(item.entry_price)}
