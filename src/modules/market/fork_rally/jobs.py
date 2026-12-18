@@ -16,7 +16,6 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -46,48 +45,53 @@ def _log_dir() -> Path:
 
 
 def spawn_score(limit: int = NIGHTLY_LIMIT, batch: int = BATCH) -> int:
-    """起一个评分子进程，返回 pid。日志写 ``data/logs/rally-score-<date>.log``。"""
+    """起一个评分作业，返回 pid。日志写 ``data/logs/rally-score-<date>.log``。
+
+    独立 cgroup（见 ``fork_jobs``）：重启 panwatch 不会把跑了一半的这批评分杀掉。
+    """
     script = _repo_root() / "scripts" / "rally_score.py"
     if not script.exists():
         raise FileNotFoundError(f"评分脚本不存在：{script}")
-    log_dir = _log_dir()
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"rally-score-{_dt.date.today().isoformat()}.log"
-    env = dict(os.environ)
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    with log_path.open("ab") as log:
-        proc = subprocess.Popen(  # noqa: S603 - 固定脚本 + 整数参数
-            [sys.executable, str(script), "--limit", str(int(limit)), "--batch", str(int(batch))],
-            cwd=str(_repo_root()),
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    logger.info("fork_rally_score 已启动 pid=%s limit=%s", proc.pid, limit)
-    return proc.pid
+    log_path = _log_dir() / f"rally-score-{_dt.date.today().isoformat()}.log"
+    from .. import fork_jobs
+
+    res = fork_jobs.spawn(
+        "rally_score",
+        [sys.executable, str(script), "--limit", str(int(limit)), "--batch", str(int(batch))],
+        log_path=log_path,
+        app_root=_repo_root(),
+    )
+    pid = int(res.get("pid") or 0)
+    logger.info("fork_rally_score 已启动 pid=%s limit=%s（mode=%s）", pid or "?", limit, res.get("mode"))
+    return pid
 
 
 def spawn_for_ids(ids: list[int], batch: int = 1) -> int:
-    """页面上「立即评分」用：只评这几条。子进程与定时作业同一条路径。"""
+    """页面上「立即评分」用：只评这几条。与定时作业同一条启动路径（独立 cgroup）。
+
+    这里不按 unit 名去重 —— 是用户点出来的，每次都该起（与改动前一致）；
+    token 带时分秒，免得和当天 22:00 那轮的 unit 撞名。
+    """
     script = _repo_root() / "scripts" / "rally_score.py"
     if not script.exists():
         raise FileNotFoundError(f"评分脚本不存在：{script}")
-    log_dir = _log_dir()
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"rally-score-{_dt.date.today().isoformat()}.log"
+    log_path = _log_dir() / f"rally-score-{_dt.date.today().isoformat()}.log"
     args = [sys.executable, str(script), "--batch", str(int(batch))]
     for event_id in ids:
         args += ["--id", str(int(event_id))]
-    env = dict(os.environ)
-    env["PYTHONUNBUFFERED"] = "1"
-    with log_path.open("ab") as log:
-        proc = subprocess.Popen(  # noqa: S603
-            args, cwd=str(_repo_root()), env=env,
-            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-        )
-    logger.info("fork_rally 单条评分已启动 pid=%s ids=%s", proc.pid, ids)
-    return proc.pid
+    from .. import fork_jobs
+
+    res = fork_jobs.spawn(
+        "rally_score_manual",
+        args,
+        log_path=log_path,
+        app_root=_repo_root(),
+        token=_dt.datetime.now().strftime("%Y%m%d-%H%M%S"),
+        dedupe=False,
+    )
+    pid = int(res.get("pid") or 0)
+    logger.info("fork_rally 单条评分已启动 pid=%s ids=%s（mode=%s）", pid or "?", ids, res.get("mode"))
+    return pid
 
 
 def run_daily() -> None:

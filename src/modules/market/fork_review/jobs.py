@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -94,7 +93,12 @@ def _alive(pid: int) -> bool:
 
 
 def _spawn(job_id: str, cmd: list[str], log_name: str) -> None:
-    """起一个后台子进程，输出追加到 data 下的日志。"""
+    """起一个后台作业，输出追加到 data 下的日志。
+
+    作业起在**独立 cgroup**（``fork_jobs.spawn`` 走 systemd-run）：和 uvicorn 同一个
+    cgroup 时，``systemctl restart panwatch`` 会把它一起 SIGTERM —— 12-16/12-17 两晚
+    的条件维护就是这么被无声杀掉的。systemd 不可用时自动退回 Popen（与改前一致）。
+    """
     if os.environ.get("FORK_JOBS_DISABLED"):
         logger.info("fork 定时作业已禁用（FORK_JOBS_DISABLED），跳过 %s", job_id)
         return
@@ -105,30 +109,18 @@ def _spawn(job_id: str, cmd: list[str], log_name: str) -> None:
         return
 
     log_path = _data_dir() / log_name
-    env = dict(os.environ)
     # 不设 DATA_DIR 会落到 <app>/data，而真实数据在 <root>/data
-    env.setdefault("DATA_DIR", str(_data_dir()))
+    env = {"DATA_DIR": str(_data_dir())}
     try:
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(log_path, "ab", buffering=0)
-    except OSError as exc:  # 日志打不开不该让作业静默消失
-        logger.warning("fork 定时作业 %s 打不开日志 %s: %s", job_id, log_path, exc)
-        handle = subprocess.DEVNULL  # type: ignore[assignment]
+        from .. import fork_jobs
 
-    try:
-        proc = subprocess.Popen(  # noqa: S603 - 参数是常量，不接用户输入
-            cmd,
-            cwd=str(_app_root()),
-            env=env,
-            stdout=handle,
-            stderr=subprocess.STDOUT,
-            close_fds=True,
-        )
-    except OSError as exc:
+        res = fork_jobs.spawn(job_id, cmd, log_path=log_path, app_root=_app_root(), env_extra=env)
+    except Exception as exc:  # noqa: BLE001 - 起作业失败不该让调度器崩
         logger.error("fork 定时作业 %s 启动失败: %s", job_id, exc)
         return
-    _PIDS[job_id] = proc.pid
-    logger.info("fork 定时作业 %s 已启动 pid=%s cmd=%s", job_id, proc.pid, " ".join(cmd))
+    if res.get("pid"):
+        _PIDS[job_id] = int(res["pid"])
+        logger.info("fork 定时作业 %s 已启动 pid=%s cmd=%s", job_id, res["pid"], " ".join(cmd))
 
 
 def run_review_tick() -> None:

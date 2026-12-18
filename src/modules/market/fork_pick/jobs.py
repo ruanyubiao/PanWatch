@@ -18,7 +18,6 @@ from __future__ import annotations
 import datetime as _dt
 import logging
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Optional
@@ -50,31 +49,27 @@ def _log_dir() -> Path:
 
 
 def spawn_pick(pick_date: _dt.date, *, window: int = 30) -> int:
-    """起一个推荐子进程，返回 pid。日志写 ``data/logs/pick-<date>.log``。"""
+    """起一个推荐作业，返回 pid。日志写 ``data/logs/pick-<date>.log``。
+
+    独立 cgroup（见 ``fork_jobs``）：重启 panwatch 不会把跑了一半的推荐一起杀掉。
+    同一交易日同名 unit 还在跑时返回 0（跳过），不再重复起第二个全市场面板。
+    """
     script = _repo_root() / "scripts" / "pick_worker.py"
     if not script.exists():
         raise FileNotFoundError(f"推荐脚本不存在：{script}")
-    log_dir = _log_dir()
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"pick-{pick_date.isoformat()}.log"
-    env = dict(os.environ)
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    with log_path.open("ab") as log:
-        proc = subprocess.Popen(  # noqa: S603 - 固定脚本 + 整数/日期参数
-            [
-                sys.executable,
-                str(script),
-                "--date", pick_date.isoformat(),
-                "--window", str(int(window)),
-            ],
-            cwd=str(_repo_root()),
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    logger.info("fork_pick 已启动 pid=%s date=%s", proc.pid, pick_date)
-    return proc.pid
+    log_path = _log_dir() / f"pick-{pick_date.isoformat()}.log"
+    from .. import fork_jobs
+
+    res = fork_jobs.spawn(
+        "pick_worker",
+        [sys.executable, str(script), "--date", pick_date.isoformat(), "--window", str(int(window))],
+        log_path=log_path,
+        app_root=_repo_root(),
+        token=pick_date.strftime("%Y%m%d"),
+    )
+    pid = int(res.get("pid") or 0)
+    logger.info("fork_pick 已启动 pid=%s date=%s（mode=%s）", pid or "?", pick_date, res.get("mode"))
+    return pid
 
 
 def spawn_chain(pick_date: _dt.date, *, window: int = 30) -> int:
@@ -82,27 +77,25 @@ def spawn_chain(pick_date: _dt.date, *, window: int = 30) -> int:
 
     两件事都要载全市场面板，并跑会 OOM，所以用一条 shell/python 链接起来
     （``scripts/pick_daily_chain.py`` 里串行 subprocess），不是两个并行进程。
+    同样起在独立 cgroup 里（见 ``fork_jobs``）。
     """
     script = _repo_root() / "scripts" / "pick_daily_chain.py"
     if not script.exists():
         # 老部署没有链脚本：退回只跑推荐，不让定时作业整个失效
         return spawn_pick(pick_date, window=window)
-    log_dir = _log_dir()
-    log_dir.mkdir(parents=True, exist_ok=True)
-    log_path = log_dir / f"pick-chain-{pick_date.isoformat()}.log"
-    env = dict(os.environ)
-    env.setdefault("PYTHONUNBUFFERED", "1")
-    with log_path.open("ab") as log:
-        proc = subprocess.Popen(  # noqa: S603 - 固定脚本 + 整数/日期参数
-            [sys.executable, str(script), "--date", pick_date.isoformat(), "--window", str(int(window))],
-            cwd=str(_repo_root()),
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    logger.info("fork_pick 链（推荐→回踩买点）已启动 pid=%s date=%s", proc.pid, pick_date)
-    return proc.pid
+    log_path = _log_dir() / f"pick-chain-{pick_date.isoformat()}.log"
+    from .. import fork_jobs
+
+    res = fork_jobs.spawn(
+        "pick_chain",
+        [sys.executable, str(script), "--date", pick_date.isoformat(), "--window", str(int(window))],
+        log_path=log_path,
+        app_root=_repo_root(),
+        token=pick_date.strftime("%Y%m%d"),
+    )
+    pid = int(res.get("pid") or 0)
+    logger.info("fork_pick 链（推荐→回踩买点）已启动 pid=%s date=%s（mode=%s）", pid or "?", pick_date, res.get("mode"))
+    return pid
 
 
 def run_daily() -> None:

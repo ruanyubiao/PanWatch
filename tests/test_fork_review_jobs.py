@@ -68,19 +68,18 @@ def test_job_ids_are_stable_so_reload_does_not_duplicate():
 
 def test_review_job_runs_the_script_as_a_subprocess(monkeypatch, tmp_path):
     """重活必须起子进程：uvicorn 单事件循环里 await 会卡住所有 API。"""
+    from src.modules.market import fork_jobs
     from src.modules.market.fork_review import jobs
 
     captured = {}
 
-    class FakeProc:
-        pid = 4242
-
-    def fake_popen(cmd, **kwargs):
+    def fake_spawn(job_id, cmd, **kwargs):
+        captured["job_id"] = job_id
         captured["cmd"] = cmd
         captured["kwargs"] = kwargs
-        return FakeProc()
+        return {"mode": "systemd", "unit": "fork-market-review-x", "pid": 4242}
 
-    monkeypatch.setattr(jobs.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(fork_jobs, "spawn", fake_spawn)
     monkeypatch.setattr(jobs, "_data_dir", lambda: tmp_path)
     monkeypatch.delenv("FORK_JOBS_DISABLED", raising=False)
     monkeypatch.delenv("DATA_DIR", raising=False)
@@ -88,26 +87,29 @@ def test_review_job_runs_the_script_as_a_subprocess(monkeypatch, tmp_path):
     jobs.run_review_tick()
 
     cmd = captured["cmd"]
+    assert captured["job_id"] == "fork_market_review"
     assert cmd[1].endswith("scripts/market_review_tick.py")
     # app/scripts 优先（10-publish 只铺 app/，旧 scripts 里的同名文件是上一版）
     assert "/app/scripts/" in cmd[1] or "/scripts/" in cmd[1]
-    assert captured["kwargs"]["env"]["DATA_DIR"] == str(tmp_path)
+    assert captured["kwargs"]["env_extra"]["DATA_DIR"] == str(tmp_path)
+    assert captured["kwargs"]["log_path"].name == "market_review_cron.log"
     assert jobs._PIDS["fork_market_review"] == 4242
 
 
 def test_second_trigger_is_skipped_while_previous_still_runs(monkeypatch):
     """18:00 跑到 18:05 还没结束时，18:05 那次不该再起一个进程。"""
+    from src.modules.market import fork_jobs
     from src.modules.market.fork_review import jobs
 
-    popen = Mock(name="Popen")
-    monkeypatch.setattr(jobs.subprocess, "Popen", popen)
+    spawn = Mock(name="spawn")
+    monkeypatch.setattr(fork_jobs, "spawn", spawn)
     monkeypatch.setattr(jobs, "_data_dir", lambda: Path("/tmp"))
     monkeypatch.delenv("FORK_JOBS_DISABLED", raising=False)
     monkeypatch.setitem(jobs._PIDS, "fork_market_review", os.getpid())
 
     jobs.run_review_tick()
 
-    popen.assert_not_called()
+    spawn.assert_not_called()
 
 
 def test_disabled_switch_registers_nothing(monkeypatch):
