@@ -4,6 +4,8 @@ openai>=1.0.0
 efinance>=0.4.0
 akshare>=1.10.0
 apscheduler>=3.10.0
+# 因子归因（logistic IRLS）用，纯 numpy，不引 scipy
+numpy>=1.26.0
 httpx>=0.25.0
 pydantic>=2.0.0
 pydantic-settings>=2.0.0
@@ -44,6 +46,16 @@ tradingagents @ git+https://github.com/TauricResearch/TradingAgents.git@v0.7.1
 
 # Bounded multi-agent investment research; model/data/delivery adapters stay in the host.
 -e ./packages/pan-investment-research
+
+# A 股行情读库(仅当配置了 STOCK_DB_RO_* 才启用)。代码里是惰性 import,
+# 缺包时接口回 503 而不是崩栈。MySQL 8.4 默认 caching_sha2_password,
+# pymysql 走这套认证需要 cryptography 做 RSA 加解密(它不声明 extra)。
+pymysql>=1.1
+cryptography>=41
+
+# fork: 数据分析的 Excel 导出(明细.xlsx)。惰性 import,缺包时该接口报 404/500
+# 并提示安装,不影响其他功能。
+openpyxl>=3.1
 
 # OpenTelemetry 导出为「可选依赖组」,不在主依赖内(默认关闭,未装即 no-op)。
 # 需要把 trace 导出到 Jaeger/Tempo/Langfuse 时:pip install -r requirements-otel.txt
