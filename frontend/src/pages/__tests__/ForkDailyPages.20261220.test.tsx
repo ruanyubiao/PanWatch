@@ -213,7 +213,7 @@ describe('选股三页：统一点击口径 + 完整操作列', () => {
     expect(bar.querySelectorAll('button').length).toBeGreaterThanOrEqual(9)
   })
 
-  it('模型预测：点代码复制，点名称与点分位都弹同一个详情窗，表格有操作列', async () => {
+  it('模型预测：点代码复制，点名称弹统一详情窗，点分位弹预测详情窗，表格有操作列', async () => {
     renderPredict()
     await waitForReady(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
     expect(screen.getByText('操作')).toBeTruthy()
@@ -221,16 +221,15 @@ describe('选股三页：统一点击口径 + 完整操作列', () => {
     fireEvent.click(document.querySelector('[data-fork-copy-code="688630"]') as HTMLElement)
     await waitForReady(() => expect(writeText).toHaveBeenCalledWith('688630 芯碁微装'))
 
-    // 点名称弹详情
+    // 点名称弹统一详情窗（StockInsightModal），不是预测详情窗
     fireEvent.click(document.querySelector('[data-predict-open="688630"]') as HTMLElement)
-    await waitForReady(() => expect(document.querySelector('[data-predict-dialog="1"]')).toBeTruthy())
-    expect(predictStock).toHaveBeenCalledWith('688630')
+    await waitForReady(() => expect(document.querySelector('[data-fork-insight-stub="688630"]')).toBeTruthy())
+    expect(document.querySelector('[data-predict-dialog="1"]')).toBeNull()
 
-    // 关掉再点分位，弹的还是同一个详情窗
-    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' })
-    await waitForReady(() => expect(document.querySelector('[data-predict-dialog="1"]')).toBeNull())
+    // 点分位弹预测详情窗
     fireEvent.click(document.querySelector('[data-predict-pct-open="688630"]') as HTMLElement)
     await waitForReady(() => expect(document.querySelector('[data-predict-dialog="1"]')).toBeTruthy())
+    expect(predictStock).toHaveBeenCalledWith('688630')
 
     const bar = document.querySelector('[data-fork-stock-actions]') as HTMLElement
     expect(bar).toBeTruthy()

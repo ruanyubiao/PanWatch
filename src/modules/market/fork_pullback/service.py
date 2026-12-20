@@ -161,6 +161,7 @@ def run(
         scored = pick_service._score_many(
             symbols, dataset, days, window,
             on_step=(lambda msg: progress("score", msg)) if progress else None,
+            asof=target,
         )
         items: list[dict[str, Any]] = []
         for hit in hits:

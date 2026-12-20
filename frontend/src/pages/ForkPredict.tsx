@@ -7,7 +7,8 @@
  * 界面口径（用户 2026-12-20）
  * --------------------------
  * - 与 /pick、/pullback 同一个全屏布局：顶部切换条 + 左栏「有清单的交易日」+ 右侧表格；
- * - 点代码/名称是**弹窗**（``PredictStockDialog``），不再开新窗口；
+ * - 点代码复制「代码 名称」；点名称弹**统一详情窗**（与股票推荐 / 回踩买点同款），
+ *   点分位列弹**模型预测详情**（``PredictStockDialog``）；不再开新窗口；
  * - 「立即生成」手动触发一次推理（后端跑 /opt/stock/bin/predict_daily.py），轮询到新结果；
  * - 列表只放「名次 / 代码 / 名称 / 分位 / 20 日中位成交额」。
  *
@@ -26,6 +27,7 @@ import {
   ForkStockActions,
   ForkStockActionsProvider,
   copyStockLabel,
+  useForkStockActions,
 } from '@/components/fork/ForkStockActions'
 import { PredictStockDialog } from '@/components/fork/PredictStockDialog'
 import { bareCode } from '@/lib/symbol-code'
@@ -72,11 +74,11 @@ export const PREDICT_TEXTS_ZH = {
     '这个模型只在最头部的几十只有一点信息，整体排序不成立。当参考之一，不是买入建议，也不代表涨跌概率。',
   modelLine: (version: string, features: number | null | undefined) =>
     `模型 ${version}${features ? ` · ${features} 个特征` : ''}`,
-  openHint: '点代码复制「代码 名称」；点名称或分位看详情（弹窗）',
+  openHint: '点代码复制「代码 名称」；点名称看详情（弹窗）；点分位看预测详情（弹窗）',
   actions: '操作',
   copyHint: '点代码复制「代码 名称」',
   detailHint: '点名称看详情（弹窗）',
-  pctHint: '点分位看详情（弹窗）',
+  pctHint: '点分位看预测详情（弹窗）',
   copyBlocked: COPY_CODE_TEXTS_ZH.blocked,
   copyFailed: COPY_CODE_TEXTS_ZH.failed,
   copied: COPY_CODE_TEXTS_ZH.done,
@@ -102,6 +104,7 @@ export default function ForkPredictPage() {
 
 function ForkPredictContent() {
   const { toast } = useToast()
+  const actions = useForkStockActions()
   const [dates, setDates] = useState<PredictDateItem[]>([])
   const [modelInfo, setModelInfo] = useState<PredictDatesResponse['model']>(null)
   const [date, setDate] = useState<string | null>(null)
@@ -191,6 +194,18 @@ function ForkPredictContent() {
       })
     },
     [toast],
+  )
+
+  /** 点名称 → 详情弹窗（与股票推荐 / 回踩买点同一套 StockInsightModal） */
+  const onOpenDetail = useCallback(
+    (row: PredictRow) => {
+      actions?.open('insight', {
+        symbol: bareCode(row.code) || row.code,
+        name: row.name || '',
+        market: 'CN',
+      })
+    },
+    [actions],
   )
 
   const onGenerate = async () => {
@@ -338,7 +353,7 @@ function ForkPredictContent() {
                             type="button"
                             title={PREDICT_TEXTS_ZH.detailHint}
                             data-predict-open={row.code}
-                            onClick={() => setDetailCode(row.code)}
+                            onClick={() => onOpenDetail(row)}
                             className="hover:text-cyan-300 hover:underline"
                           >
                             {row.name || '—'}

@@ -33,6 +33,12 @@ vi.mock('@/lib/predict-api', async () => {
   }
 })
 
+// 点名称打开的是统一详情窗（StockInsightModal），内容块会拉一堆接口，换成带标记的桩
+vi.mock('@panwatch/biz-ui/components/stock-insight-modal', () => ({
+  default: (props: { open: boolean; symbol: string }) =>
+    props.open ? <div data-fork-insight-stub={props.symbol} /> : null,
+}))
+
 const dailyRows = {
   available: true,
   trade_date: '2026-11-24',
@@ -136,7 +142,7 @@ describe('模型预测列表页', () => {
     await waitForReady(() => expect(run).toHaveBeenCalledWith('2026-11-24'))
   })
 
-  it('按名次渲染；点代码是弹窗（不是 target=_blank 的新窗口链接）', async () => {
+  it('按名次渲染；点名称开统一详情窗，点分位开预测详情窗（都不是新窗口链接）', async () => {
     renderList()
     await waitForReady(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
     // 不再有指向 /predict/688630 的链接
@@ -145,10 +151,15 @@ describe('模型预测列表页', () => {
     expect(screen.getByText('99.98')).toBeTruthy()
     expect(screen.getByText('16.90 亿')).toBeTruthy()
 
+    // 点名称 → 统一详情窗（StockInsightModal），不弹预测详情窗
     await userEvent.click(document.querySelector('[data-predict-open="688630"]') as HTMLElement)
+    await waitForReady(() => expect(document.querySelector('[data-fork-insight-stub="688630"]')).toBeTruthy())
+    expect(document.querySelector('[data-predict-dialog="1"]')).toBeNull()
+
+    // 点分位 → 预测详情窗（共用内容块：分位曲线 + 逐日表）
+    await userEvent.click(document.querySelector('[data-predict-pct-open="688630"]') as HTMLElement)
     await waitForReady(() => expect(getStock).toHaveBeenCalledWith('688630'))
     await waitForReady(() => expect(document.querySelector('[data-predict-dialog="1"]')).toBeTruthy())
-    // 弹窗里是共用的详情内容块（分位曲线 + 逐日表）
     await waitForReady(() => expect(document.querySelector('[data-predict-curve="1"]')).toBeTruthy())
   })
 

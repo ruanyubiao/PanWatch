@@ -349,6 +349,38 @@ def test_score_many_falls_back_to_single(monkeypatch):
     assert out["600519"]["analog_score"] == 3.0
 
 
+def test_score_many_passes_asof_to_target_series(monkeypatch):
+    """补跑历史日期时形态必须截至当天（不传 asof 会用最新一天的形态 → 未来数据泄漏）。"""
+    from src.modules.market.fork_analog import service as analog_service
+    from src.modules.market.fork_screen import scoring
+
+    class _Gen:
+        request = {"conditions": []}
+
+    class _Req:
+        @staticmethod
+        def model_validate(value):
+            return object()
+
+    calls = []
+    monkeypatch.setattr(
+        analog_service,
+        "load_target_series",
+        lambda s, *a: (calls.append((s, a)) or (object(), "m", "n")),
+    )
+    monkeypatch.setattr(service.features, "build_request", lambda series, window: _Gen())
+    monkeypatch.setattr(service, "ScreenRequest", _Req)
+    monkeypatch.setattr(
+        scoring, "score_batch",
+        lambda reqs, dataset, days: [{"score": 1.0, "win_rate": 0.5, "signals": 1}],
+    )
+    out = service._score_many(
+        ["600519"], dataset=None, days=[], window=30, asof=_dt.date(2026, 11, 3)
+    )
+    assert calls == [("600519", (_dt.date(2026, 11, 3),))]
+    assert out["600519"]["analog_score"] == 1.0
+
+
 def test_bare_symbol_strips_exchange_prefix():
     """推荐清单 symbol 是裸代码、行情库是带前缀的 —— 价位映射要按裸代码对得上。
 

@@ -259,12 +259,21 @@ def entry_stop_map(day: _dt.date) -> dict[str, tuple[float, float, float]]:
     return out
 
 
-def _score_one(symbol: str, dataset: Any, days: Sequence[int], window: int) -> Optional[dict[str, Any]]:
-    """给一只票生成条件并回放打分。形态刻画失败返回 ``None``（不编一个分数）。"""
+def _score_one(
+    symbol: str, dataset: Any, days: Sequence[int], window: int, asof: Any = None
+) -> Optional[dict[str, Any]]:
+    """给一只票生成条件并回放打分。形态刻画失败返回 ``None``（不编一个分数）。
+
+    ``asof`` 是「形态看到哪一天」：补跑历史日期时必须传当天，否则会拿最新
+    一天的形态去生成条件（未来数据泄漏），历史清单的评分就不可信。
+    """
     from ..fork_analog import service as analog_service
 
     try:
-        series, _market, _error = analog_service.load_target_series(symbol)
+        if asof is None:
+            series, _market, _error = analog_service.load_target_series(symbol)
+        else:
+            series, _market, _error = analog_service.load_target_series(symbol, asof)
     except Exception as exc:  # noqa: BLE001
         logger.info("%s 读取日线失败，跳过打分：%s", symbol, exc)
         return None
@@ -293,19 +302,25 @@ def _score_one(symbol: str, dataset: Any, days: Sequence[int], window: int) -> O
 
 
 def _score_many(symbols: Sequence[str], dataset: Any, days: Sequence[int], window: int,
-                on_step: Optional[Callable[[str], None]] = None) -> dict[str, dict[str, Any]]:
+                on_step: Optional[Callable[[str], None]] = None,
+                asof: Any = None) -> dict[str, dict[str, Any]]:
     """批量打分：多条条件共用一次序列构建（``scoring.score_batch``）。
 
     逐条 ``score_request`` 每条都要重建一遍全市场序列 —— 12-14 那轮 81 只跑了
     2 小时 20 分。批量共用之后同样的 81 只只要几分钟，而且结果逐位相同（这是
-    score_batch 的约定，有 A/B 与单测钉着）。批量失败自动退回逐条，不丢整轮。
+    ``score_batch`` 的约定，有 A/B 与单测钉着）。批量失败自动退回逐条，不丢整轮。
+
+    ``asof`` 传当天：补跑历史日期时形态必须截至那天（见 ``_score_one``）。
     """
     from ..fork_analog import service as analog_service
 
     prepared: list[tuple[str, Any, Any]] = []
     for index, symbol in enumerate(symbols, start=1):
         try:
-            series, _market, _error = analog_service.load_target_series(symbol)
+            if asof is None:
+                series, _market, _error = analog_service.load_target_series(symbol)
+            else:
+                series, _market, _error = analog_service.load_target_series(symbol, asof)
         except Exception as exc:  # noqa: BLE001
             logger.info("%s 读取日线失败，跳过打分：%s", symbol, exc)
             continue
@@ -407,6 +422,7 @@ def run(
         scored_map = _score_many(
             symbols, dataset, days, window,
             on_step=(lambda msg: progress("score", msg)) if progress else None,
+            asof=day,
         )
         items: list[dict[str, Any]] = []
         for symbol in symbols:
