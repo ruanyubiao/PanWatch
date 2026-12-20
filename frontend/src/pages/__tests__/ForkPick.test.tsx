@@ -57,11 +57,13 @@ describe('ForkPickPage', () => {
     await waitForReady(() =>
       expect(document.querySelector('[data-fork-pick-date="2026-12-04"]')).toBeTruthy(),
     )
-    // 顶部切换条：股票推荐 / 回踩买点，两个地址都能点过去，当前页带 aria-current
+    // 顶部切换条：股票推荐 / 回踩买点 / 模型预测，三个地址都能点过去，当前页带 aria-current
     expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('href')).toBe('/pick')
     expect(document.querySelector('a[data-fork-daily-tab="pullback"]')?.getAttribute('href')).toBe('/pullback')
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('href')).toBe('/predict')
     expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('aria-current')).toBe('page')
     expect(document.querySelector('a[data-fork-daily-tab="pullback"]')?.getAttribute('aria-current')).toBeNull()
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('aria-current')).toBeNull()
     await waitForReady(() => expect(screen.getByText('贵州茅台')).toBeTruthy())
 
     // 分数、胜率、样本都要显示

@@ -42,18 +42,20 @@ describe('fork: 分析页工具条按钮顺序', () => {
     expect(leading).toContain('StockSearchBox')
   })
 
-  it('「模型预测」紧跟在「添加股票」后面，且只开新窗口', async () => {
+  it('「股票推荐」是模型预测 / 回踩买点 / 股票推荐 三页的唯一入口，且只开新窗口（2026-12-20）', async () => {
     const source = await readSource()
     const actionsStart = source.indexOf('const tableToolbarActions')
     const actionsEnd = source.indexOf('const tableToolbarMeta')
     const toolbar = source.slice(actionsStart, actionsEnd)
 
-    const addIndex = toolbar.indexOf('data-tour="add-stock"')
-    const predictIndex = toolbar.indexOf('data-tour="predict"')
-    expect(addIndex).toBeGreaterThan(-1)
-    expect(predictIndex).toBeGreaterThan(addIndex)
+    // 三颗按钮已合并成一颗：只剩 /pick 的入口，另两个直接开 /predict、/pullback 的按钮已删
+    expect(toolbar).toContain('data-fork-pick-button')
+    expect(toolbar).toContain('openPickWindow()')
+    expect(toolbar).not.toContain('data-fork-predict-button')
+    expect(toolbar).not.toContain('data-fork-pullback-button')
+    expect(toolbar).not.toContain('openPredictWindow')
+    expect(toolbar).not.toContain('openPullbackWindow')
     // 只开新窗口，页面自己不请求预测接口（列表页/详情页自己读）
-    expect(toolbar).toContain('openPredictWindow()')
     expect(toolbar).not.toContain('getPredictDaily')
   })
 

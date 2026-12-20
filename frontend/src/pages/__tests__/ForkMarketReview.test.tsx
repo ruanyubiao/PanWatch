@@ -247,13 +247,21 @@ describe('分析页工具条顺序', () => {
     expect(screenStocks).toBeGreaterThan(addStock)
   })
 
-  it('「大盘复盘」在「模型预测」之后', () => {
-    const addStock = analysisSource.indexOf('data-tour="add-stock"')
-    const predict = analysisSource.indexOf('data-fork-predict-button')
+  it('「大盘复盘」在「条件选股」之后、「股票推荐」之前', () => {
+    const screenStocks = analysisSource.indexOf('data-tour="screen-stocks"')
     const review = analysisSource.indexOf('data-fork-review-button')
-    expect(addStock).toBeGreaterThan(-1)
-    expect(predict).toBeGreaterThan(addStock)
-    expect(review).toBeGreaterThan(predict)
+    const pick = analysisSource.indexOf('data-fork-pick-button')
+    expect(screenStocks).toBeGreaterThan(-1)
+    expect(review).toBeGreaterThan(screenStocks)
+    expect(pick).toBeGreaterThan(review)
+  })
+
+  it('分析页只有一颗「股票推荐」入口（模型预测 / 回踩买点已并入该页顶部切换条）', () => {
+    expect(analysisSource).toContain('data-fork-pick-button')
+    expect(analysisSource).not.toContain('data-fork-predict-button')
+    expect(analysisSource).not.toContain('data-fork-pullback-button')
+    expect(analysisSource).not.toContain('openPredictWindow')
+    expect(analysisSource).not.toContain('openPullbackWindow')
   })
 
   it('按钮只开新窗口，地址固定 /review', () => {

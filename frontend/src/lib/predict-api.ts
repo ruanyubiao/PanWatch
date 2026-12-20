@@ -83,6 +83,17 @@ export function getPredictDates(limit = 60) {
   return fetchAPI<PredictDatesResponse>(`/stocks/predict/dates?limit=${limit}`)
 }
 
+/**
+ * 手动触发一次预测（后端起子进程跑 /opt/stock/bin/predict_daily.py）。
+ * 立刻返回；同一天已经在跑时 ``started=false``（单飞，不开第二个进程）。
+ */
+export function runPredict(date?: string | null) {
+  return fetchAPI<{ date: string; started: boolean; reason?: string }>('/stocks/predict/run', {
+    method: 'POST',
+    body: JSON.stringify({ date: date ?? null }),
+  })
+}
+
 export function getPredictDaily(date?: string | null, limit = 200, offset = 0) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) })
   if (date) params.set('date', date)

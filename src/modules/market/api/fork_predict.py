@@ -19,11 +19,13 @@ predict_market_data_unavailable 503   行情库未配置 / 连不上
 
 from __future__ import annotations
 
+import datetime as _dt
 import logging
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..fork_predict import data
 
@@ -91,4 +93,49 @@ def predict_stock(symbol: str, days: int = Query(data.DEFAULT_HISTORY_DAYS, ge=1
     payload = _guard(data.load_stock, code, days)
     if not payload:
         raise _bad(404, "predict_not_found", f"{code} 在预测表里没有记录（可能未进入股票池）")
+    return payload
+
+
+class RunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: Optional[str] = Field(default=None, max_length=10)
+
+
+@router.post("/predict/run")
+def predict_run(body: RunBody) -> dict[str, Any]:
+    """手动跑一次预测（子进程，立刻返回）。
+
+    同一天已经在跑时 ``started=False``（``reason=already_running``），不开第二个进程。
+    推理本体是 A 股管道的 ``/opt/stock/bin/predict_daily.py``，这里只排队。
+    """
+    raw = (body.date or "").strip()
+    if raw:
+        try:
+            date = _dt.date.fromisoformat(raw).isoformat()
+        except ValueError:
+            raise _bad(400, "predict_bad_date", f"日期格式不对：{raw}（要 YYYY-MM-DD）")
+    else:
+        date = None
+
+    try:
+        from ..fork_predict import jobs
+
+        res = jobs.spawn_predict(date)
+    except FileNotFoundError as exc:
+        raise _bad(503, "predict_runner_unavailable", str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("predict run spawn failed: %s", exc)
+        raise _bad(503, "predict_runner_unavailable", f"启动预测失败：{exc}") from exc
+
+    mode = res.get("mode")
+    started = mode not in ("skipped", "error")
+    payload: dict[str, Any] = {
+        "date": date,
+        "started": started,
+        "mode": mode,
+        "pid": res.get("pid"),
+    }
+    if not started:
+        payload["reason"] = "already_running" if mode == "skipped" else "spawn_failed"
     return payload

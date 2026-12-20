@@ -184,3 +184,105 @@ def test_endpoints_map_db_failure_to_503(monkeypatch):
         fork_predict.predict_dates()
     assert ctx.value.status_code == 503
     assert ctx.value.detail["code"] == "predict_market_data_unavailable"
+
+
+# ── 手动触发（POST /predict/run）──────────────────────────────────────────
+
+
+def test_run_rejects_bad_date_before_spawning(monkeypatch):
+    """日期格式不对直接 400，连进程都不该起。"""
+    from src.modules.market.fork_predict import jobs
+
+    called: list[str] = []
+    monkeypatch.setattr(jobs, "spawn_predict", lambda date=None: called.append(str(date)) or {})
+
+    with pytest.raises(HTTPException) as ctx:
+        fork_predict.predict_run(fork_predict.RunBody(date="2026/12/20"))
+    assert ctx.value.status_code == 400
+    assert ctx.value.detail["code"] == "predict_bad_date"
+    assert called == []
+
+
+def test_run_starts_process_and_reports_started(monkeypatch):
+    from src.modules.market.fork_predict import jobs
+
+    seen: list[str | None] = []
+
+    def _fake(date=None):
+        seen.append(date)
+        return {"mode": "systemd", "unit": "fork-predict-daily-20261220", "pid": 4321}
+
+    monkeypatch.setattr(jobs, "spawn_predict", _fake)
+    res = fork_predict.predict_run(fork_predict.RunBody(date="2026-12-20"))
+    assert seen == ["2026-12-20"]
+    assert res["started"] is True
+    assert res["pid"] == 4321
+    assert "reason" not in res
+
+
+def test_run_without_date_passes_none(monkeypatch):
+    """不传日期 = 让脚本自己取最新交易日。"""
+    from src.modules.market.fork_predict import jobs
+
+    seen: list[str | None] = []
+    monkeypatch.setattr(
+        jobs, "spawn_predict", lambda date=None: seen.append(date) or {"mode": "popen", "pid": 1}
+    )
+    res = fork_predict.predict_run(fork_predict.RunBody(date=None))
+    assert seen == [None]
+    assert res["date"] is None
+    assert res["started"] is True
+
+
+def test_run_when_already_running_is_not_started(monkeypatch):
+    """同一天的 unit 还在跑 → started=False + already_running（不开第二个进程）。"""
+    from src.modules.market.fork_predict import jobs
+
+    monkeypatch.setattr(jobs, "spawn_predict", lambda date=None: {"mode": "skipped", "pid": None})
+    res = fork_predict.predict_run(fork_predict.RunBody(date="2026-12-20"))
+    assert res["started"] is False
+    assert res["reason"] == "already_running"
+
+
+def test_run_without_runner_env_is_503(monkeypatch):
+    """推理环境不在（本地开发机没有 /opt/stock）→ 503，不是 500。"""
+    from src.modules.market.fork_predict import jobs
+
+    def _missing(date=None):
+        raise FileNotFoundError("缺少推理环境：/opt/stock/venv-ml/bin/python")
+
+    monkeypatch.setattr(jobs, "spawn_predict", _missing)
+    with pytest.raises(HTTPException) as ctx:
+        fork_predict.predict_run(fork_predict.RunBody(date=None))
+    assert ctx.value.status_code == 503
+    assert ctx.value.detail["code"] == "predict_runner_unavailable"
+
+
+def test_spawn_predict_builds_cmd_and_token(tmp_path, monkeypatch):
+    """spawn_predict 用 venv-ml 的 python 调 predict_daily.py，unit 的 token 是日期。"""
+    from src.modules.market import fork_jobs
+    from src.modules.market.fork_predict import jobs
+
+    root = tmp_path / "stock"
+    (root / "venv-ml" / "bin").mkdir(parents=True)
+    (root / "bin").mkdir(parents=True)
+    (root / "venv-ml" / "bin" / "python").write_text("", encoding="utf-8")
+    (root / "bin" / "predict_daily.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("STOCK_PIPELINE_ROOT", str(root))
+
+    captured: dict = {}
+
+    def _fake_spawn(job_id, cmd, **kwargs):
+        captured["job_id"] = job_id
+        captured["cmd"] = cmd
+        captured.update(kwargs)
+        return {"mode": "systemd", "unit": "u", "pid": 1}
+
+    monkeypatch.setattr(fork_jobs, "spawn", _fake_spawn)
+    jobs.spawn_predict("2026-12-20")
+
+    assert captured["job_id"] == "predict_daily"
+    assert captured["cmd"][:2] == [str(root / "venv-ml" / "bin" / "python"), str(root / "bin" / "predict_daily.py")]
+    assert captured["cmd"][2:] == ["--date", "2026-12-20"]
+    assert captured["token"] == "20261220"
+    assert captured["app_root"] == root

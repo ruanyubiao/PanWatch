@@ -65,11 +65,13 @@ describe('ForkPullbackPage', () => {
   it('左栏列日期，右栏列清单，并带买入点 / 止损点 / 止跌形态 / 回踩天数', async () => {
     render(<ForkPullbackPage />)
     await waitForReady(() => expect(screen.getByText(T.title)).toBeTruthy())
-    // 顶部切换条：当前是回踩买点，股票推荐那一项链到 /pick
+    // 顶部切换条：当前是回踩买点，股票推荐 / 模型预测那两项也都在
     expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('href')).toBe('/pick')
     expect(document.querySelector('a[data-fork-daily-tab="pullback"]')?.getAttribute('href')).toBe('/pullback')
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('href')).toBe('/predict')
     expect(document.querySelector('a[data-fork-daily-tab="pullback"]')?.getAttribute('aria-current')).toBe('page')
     expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('aria-current')).toBeNull()
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('aria-current')).toBeNull()
     await waitForReady(() => expect(document.querySelector('[data-fork-pullback-date="2026-12-17"]')).toBeTruthy())
     await waitForReady(() => expect(screen.getByText('贵州茅台')).toBeTruthy())
     expect(screen.getByText(T.columns.entry)).toBeTruthy()

@@ -1,22 +1,26 @@
 /**
- * 「模型预测」两个页面（/predict 列表、/predict/:code 详情）+ 地址口径。
+ * 「模型预测」两个入口（/predict 列表页 + /predict/:code 详情页）。
  *
  * 接口全部 mock —— 真实取数在服务端测过（``tests/test_fork_predict.py``，
  * 包括表不存在、北交所、名次顺序、曲线正序）。这里钉的是页面会坏的地方：
- * - 列表按名次渲染、代码是**新窗口**链接到详情；
+ * - 列表按名次渲染；顶部切换条与「股票推荐」「回踩买点」同一个（三 tab，当前页 aria-current）；
+ * - 左栏「有清单的交易日」，点一条切右边；
+ * - 点代码/名称是**弹窗**（不再是 target=_blank 的新窗口链接）；
  * - 没有预测时是「尚未生成」而不是一个红色报错；
- * - 详情页把「名次 / 全市场只数 / 分位」写清楚，逐日表**最新在上**（曲线是最旧在左）；
+ * - 详情把「名次 / 全市场只数 / 分位」写清楚，逐日表**最新在上**（曲线是最旧在左）；
  * - 诚实提示必须出现（这是「参考之一」不是建议）。
  */
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import ForkPredictPage, { formatAmount } from '../ForkPredict'
+import ForkPredictPage, { PREDICT_TEXTS_ZH as T, formatAmount } from '../ForkPredict'
 import ForkPredictDetailPage from '../ForkPredictDetail'
 
 const getDates = vi.fn()
 const getDaily = vi.fn()
 const getStock = vi.fn()
+const run = vi.fn()
 
 vi.mock('@/lib/predict-api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/predict-api')>('@/lib/predict-api')
@@ -25,6 +29,7 @@ vi.mock('@/lib/predict-api', async () => {
     getPredictDates: (...args: unknown[]) => getDates(...args),
     getPredictDaily: (...args: unknown[]) => getDaily(...args),
     getPredictStock: (...args: unknown[]) => getStock(...args),
+    runPredict: (...args: unknown[]) => run(...args),
   }
 })
 
@@ -38,6 +43,23 @@ const dailyRows = {
     { rank_no: 1, code: '688630', name: '芯碁微装', pct: 100, amt_med20: 1.689508170e9 },
     { rank_no: 2, code: '688519', name: '南亚新材', pct: 99.98, amt_med20: 1.5e9 },
   ],
+}
+
+const detail = {
+  code: '688630',
+  name: '芯碁微装',
+  trade_date: '2026-11-24',
+  rank_no: 1,
+  universe: 4991,
+  pct: 100,
+  amt_med20: 1.68950817e9,
+  model_version: 'pred_head_20261124-1458',
+  scored_at: '2026-11-24 15:42:32',
+  history: [
+    { trade_date: '2026-11-21', rank_no: 1200, pct: 75 },
+    { trade_date: '2026-11-24', rank_no: 1, pct: 100 },
+  ],
+  model: { version: 'v', n_features: 73 },
 }
 
 function renderList() {
@@ -60,6 +82,8 @@ function renderDetail(code = '688630') {
   )
 }
 
+const waitForReady = (callback: () => unknown) => waitFor(callback, { timeout: 15000 })
+
 describe('模型预测列表页', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -70,23 +94,68 @@ describe('模型预测列表页', () => {
       model: { version: 'pred_head_20261124-1458', n_features: 73 },
     })
     getDaily.mockResolvedValue(dailyRows)
+    getStock.mockResolvedValue(detail)
+    run.mockResolvedValue({ date: '2026-11-24', started: true, pid: 123 })
   })
 
-  it('按名次渲染，代码是指向详情的新窗口链接', async () => {
+  it('顶部切换条与「股票推荐」「回踩买点」同一个：三个 tab，当前页 aria-current', async () => {
     renderList()
-    await waitFor(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
-    const link = screen.getByRole('link', { name: /688630/ }) as HTMLAnchorElement
-    expect(link.getAttribute('href')).toBe('/predict/688630')
-    expect(link.getAttribute('target')).toBe('_blank')
+    await waitForReady(() => expect(document.querySelector('[data-predict-row]')).toBeTruthy())
+    expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('href')).toBe('/pick')
+    expect(document.querySelector('a[data-fork-daily-tab="pullback"]')?.getAttribute('href')).toBe('/pullback')
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('href')).toBe('/predict')
+    expect(document.querySelector('a[data-fork-daily-tab="predict"]')?.getAttribute('aria-current')).toBe('page')
+    expect(document.querySelector('a[data-fork-daily-tab="pick"]')?.getAttribute('aria-current')).toBeNull()
+  })
+
+  it('左栏列有清单的交易日，点一条切右边那天的表', async () => {
+    getDates.mockResolvedValue({
+      available: true,
+      dates: [
+        { trade_date: '2026-11-24', count: 4991 },
+        { trade_date: '2026-11-21', count: 4900 },
+      ],
+      latest: '2026-11-24',
+      model: { version: 'v', n_features: 73 },
+    })
+    renderList()
+    await waitForReady(() => expect(screen.getByText(T.datesTitle(2))).toBeTruthy())
+    expect(document.querySelector('[data-predict-date="2026-11-24"]')).toBeTruthy()
+    expect(document.querySelector('[data-predict-date="2026-11-21"]')).toBeTruthy()
+
+    await userEvent.click(document.querySelector('[data-predict-date="2026-11-21"]') as HTMLElement)
+    await waitForReady(() => expect(getDaily).toHaveBeenCalledWith('2026-11-21', 500, 0))
+  })
+
+  it('「立即生成」触发一次推理（调用 runPredict），按钮文案不是「刷新」', async () => {
+    renderList()
+    await waitForReady(() => expect(document.querySelector('[data-predict-row]')).toBeTruthy())
+    const button = document.querySelector('[data-predict-generate-button]') as HTMLElement
+    expect(button.textContent).toContain(T.generate)
+    await userEvent.click(button)
+    await waitForReady(() => expect(run).toHaveBeenCalledWith('2026-11-24'))
+  })
+
+  it('按名次渲染；点代码是弹窗（不是 target=_blank 的新窗口链接）', async () => {
+    renderList()
+    await waitForReady(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
+    // 不再有指向 /predict/688630 的链接
+    expect(document.querySelector('a[href="/predict/688630"]')).toBeNull()
     // 名次在第一行、分位照原值
     expect(screen.getByText('99.98')).toBeTruthy()
     expect(screen.getByText('16.90 亿')).toBeTruthy()
+
+    await userEvent.click(document.querySelector('[data-predict-open="688630"]') as HTMLElement)
+    await waitForReady(() => expect(getStock).toHaveBeenCalledWith('688630'))
+    await waitForReady(() => expect(document.querySelector('[data-predict-dialog="1"]')).toBeTruthy())
+    // 弹窗里是共用的详情内容块（分位曲线 + 逐日表）
+    await waitForReady(() => expect(document.querySelector('[data-predict-curve="1"]')).toBeTruthy())
   })
 
   it('诚实提示与总数一定在页面上', async () => {
     renderList()
-    await waitFor(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
-    // 总数可能出现在两处（页头统计 + 「只列前 N 名」提示），只要都在就通过
+    await waitForReady(() => expect(screen.getByText('芯碁微装')).toBeTruthy())
+    // 总数可能出现在两处（统计行 + 「只列前 N 名」提示），只要都在就通过
     expect(screen.getAllByText(/共 4991 只/).length).toBeGreaterThan(0)
     expect(screen.getByText(/整体排序不成立/)).toBeTruthy()
   })
@@ -95,7 +164,7 @@ describe('模型预测列表页', () => {
     getDates.mockResolvedValue({ available: false, dates: [], latest: null, model: null })
     getDaily.mockResolvedValue({ available: false, trade_date: null, total: 0, items: [] })
     renderList()
-    await waitFor(() => expect(screen.getByText(/预测尚未生成/)).toBeTruthy())
+    await waitForReady(() => expect(screen.getAllByText(/预测尚未生成/).length).toBeGreaterThan(0))
     expect(screen.queryByText(/读取预测失败/)).toBeNull()
   })
 
@@ -107,23 +176,6 @@ describe('模型预测列表页', () => {
 })
 
 describe('模型预测详情页', () => {
-  const detail = {
-    code: '688630',
-    name: '芯碁微装',
-    trade_date: '2026-11-24',
-    rank_no: 1,
-    universe: 4991,
-    pct: 100,
-    amt_med20: 1.68950817e9,
-    model_version: 'pred_head_20261124-1458',
-    scored_at: '2026-11-24 15:42:32',
-    history: [
-      { trade_date: '2026-11-21', rank_no: 1200, pct: 75 },
-      { trade_date: '2026-11-24', rank_no: 1, pct: 100 },
-    ],
-    model: { version: 'v', n_features: 73 },
-  }
-
   beforeEach(() => {
     vi.clearAllMocks()
     getStock.mockResolvedValue(detail)

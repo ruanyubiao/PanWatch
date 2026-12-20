@@ -1,19 +1,17 @@
 import { useConfirm } from '@panwatch/base-ui/components/ui/confirm-dialog'
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter, Sparkles, Activity, TrendingDown } from 'lucide-react'
+import { Plus, Trash2, Pencil, Search, X, TrendingUp, Bot, Play, RefreshCw, Wallet, PiggyBank, ArrowUpRight, ArrowDownRight, Building2, ChevronDown, ChevronLeft, ChevronRight, Cpu, Bell, Clock, Newspaper, ExternalLink, BarChart3, Brain, Loader2, Filter, Sparkles, Activity } from 'lucide-react'
 import { fetchAPI, stocksApi, type AIService, type NotifyChannel } from '@panwatch/api'
 import { klinesApi } from '@panwatch/api/klines'
 import { formatDateTime } from '@/lib/utils'
 import { openDsa2Window, getDsaBadges, isBeijingCode, isDsaBadgeExpired, type DsaBadge } from '@/lib/dsa-api'
 import { openReviewWindow } from '@/lib/review-api'
 import { openPickWindow } from '@/lib/pick-api'
-import { openPullbackWindow } from '@/lib/pullback-api'
 import { openRallyWindow } from '@/lib/rally-api'
 // 条件探索入口的那颗按钮已移除（用户 2026-12-02 第 3 条），对应函数不再引入
 import {
   getPredictScores,
-  openPredictWindow,
   predictStockPath,
   type PredictScoresResponse,
 } from '@/lib/predict-api'
@@ -330,14 +328,11 @@ const TRADE_STATUS_TEXTS_ZH = {
 /** fork：条件选股入口与列表页里直接写死的文案（变量名以 _ZH 结尾，check:i18n 放行）。 */
 const FORK_ANALYSIS_TEXTS_ZH = {
   addStock: '添加股票',
-  /** 「添加股票」后面那颗按钮：新窗口打开每日模型预测列表（无返回导航） */
-  predict: '模型预测',
-  /** 「模型预测」后面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
+  /** 「模型预测」「回踩买点」两颗按钮已并入「股票推荐」（2026-12-20），文案键一并删除 */
+  /** 「股票推荐」前面那颗按钮：新窗口打开大盘复盘（左列每日列表 + 右侧详情） */
   review: '大盘复盘',
-  /** 「大盘复盘」后面那颗按钮：新窗口打开股票推荐（每日盘后自动生成） */
+  /** 「大盘复盘」后面那颗按钮：新窗口打开 /pick —— 股票推荐 / 回踩买点 / 模型预测 三页的入口 */
   pick: '股票推荐',
-  /** 「股票推荐」后面那颗按钮：新窗口打开回踩买点（每日盘后清单） */
-  pullback: '回踩买点',
   /** 「股票推荐」后面那颗按钮：新窗口打开大涨数据（全库 ≥100% 起涨点） */
   rally: '大涨数据',
   // 「条件探索」那颗按钮已移除（用户 2026-12-02 第 3 条）：搜索设置在条件选股弹窗的
@@ -2402,21 +2397,10 @@ export default function StocksPage() {
           按钮 —— 那颗按钮和条件选股在同一条工具条上，语义却是它的下一步，容易误点。 */}
       {/* 已保存条件的下拉已搬进条件选股弹窗（用户 2026-11-04 第 1 条），
           旁边的「编辑」按钮一并去掉 —— 选中即编辑。 */}
-      {/* fork：「模型预测」（2026-11-24）。位置在「条件选股」后面（用户指定）。
-          点它只开新窗口（/predict，无返回导航），不发请求 —— 列表页自己去读
-          /api/stocks/predict/*。 */}
-      <Button
-        data-tour="predict"
-        size="sm"
-        variant="secondary"
-        className="h-7 px-2 text-[12px]"
-        onClick={() => openPredictWindow()}
-        data-fork-predict-button="1"
-      >
-        <TrendingUp className="h-3.5 w-3.5" />
-        {FORK_ANALYSIS_TEXTS_ZH.predict}
-      </Button>
-      {/* fork：「大盘复盘」（2026-11-28）。位置在「模型预测」后面（用户指定）。
+      {/* fork：「模型预测」「股票推荐」「回踩买点」（2026-12-20 用户口径）：原来是三颗
+          各自开新窗口的按钮，现在合并成一颗「股票推荐」——点它新窗口打开 /pick（默认页），
+          顶部切换条里切到「回踩买点」「模型预测」。不发请求，页面自己去读数据。 */}
+      {/* fork：「大盘复盘」（2026-11-28）。位置在「模型预测」那一组后面（用户指定）。
           点它只开新窗口（/review，无返回导航），不发请求 —— 页面自己去读
           /api/stocks/review/*。 */}
       <Button
@@ -2430,7 +2414,8 @@ export default function StocksPage() {
         <BarChart3 className="h-3.5 w-3.5" />
         {FORK_ANALYSIS_TEXTS_ZH.review}
       </Button>
-      {/* fork：「股票推荐」（2026-12-05）。位置在「大盘复盘」后面（用户指定）。
+      {/* fork：「股票推荐」（2026-12-05，2026-12-20 起是「模型预测 / 股票推荐 / 回踩买点」
+          三个页面的唯一入口）。位置在「大盘复盘」后面（用户指定）。
           点它只开新窗口（/pick，无返回导航），不发请求 —— 页面自己去读
           /api/stocks/pick/*。清单由每天盘后的定时作业生成。 */}
       <Button
@@ -2444,20 +2429,8 @@ export default function StocksPage() {
         <Sparkles className="h-3.5 w-3.5" />
         {FORK_ANALYSIS_TEXTS_ZH.pick}
       </Button>
-      {/* fork：「回踩买点」（2026-12-17）。位置在「股票推荐」后面（用户指定）。
-          点它只开新窗口（/pullback，无返回导航），不发请求 —— 页面自己去读
-          /api/stocks/pullback/*。清单与股票推荐同一个每日定时链（先推荐后回踩）。 */}
-      <Button
-        data-tour="pullback"
-        size="sm"
-        variant="secondary"
-        className="h-7 px-2 text-[12px]"
-        onClick={() => openPullbackWindow()}
-        data-fork-pullback-button="1"
-      >
-        <TrendingDown className="h-3.5 w-3.5" />
-        {FORK_ANALYSIS_TEXTS_ZH.pullback}
-      </Button>
+      {/* fork：「回踩买点」那颗独立按钮已并入「股票推荐」（2026-12-20）：/pick 顶部
+          切换条里可以点到 /pullback，分析页不再单开一颗。 */}
       {/* fork：「大涨数据」（2026-12-07）。位置在「股票推荐」后面（用户指定）。
           点它只开新窗口（/rally，无返回导航），不发请求 —— 页面自己去读
           /api/stocks/rally/*。数据由 scripts/rally_scan.py 扫库写入。 */}

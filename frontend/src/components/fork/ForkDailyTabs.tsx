@@ -1,19 +1,23 @@
 /**
- * 「股票推荐」(/pick) 与「回踩买点」(/pullback) 两个每日清单页顶部的切换条。
+ * 「股票推荐」(/pick)、「回踩买点」(/pullback)、「模型预测」(/predict) 三个选股页
+ * 顶部的共用切换条。
  *
- * 两个页面共用这一条，点哪个就整页跳到哪个地址 —— 不另写路由，也不用 Router 上下文
- * （两个页面的单测是裸 render，没有 Router）。当前页用 aria-current="page" 标出来。
+ * 三个页面共用这一条，点哪个就整页跳到哪个地址 —— 不另写路由，也不用 Router 上下文
+ * （页面的单测是裸 render，没有 Router）。当前页用 aria-current="page" 标出来。
+ * 默认页是「股票推荐」(/pick)，另外两页都在这一条里。
  */
 export const FORK_DAILY_TABS_ZH = {
   pick: '股票推荐',
   pullback: '回踩买点',
+  predict: '模型预测',
 }
 
-export type ForkDailyTabKey = 'pick' | 'pullback'
+export type ForkDailyTabKey = 'pick' | 'pullback' | 'predict'
 
 const TABS: ReadonlyArray<{ key: ForkDailyTabKey; href: string; label: string }> = [
   { key: 'pick', href: '/pick', label: FORK_DAILY_TABS_ZH.pick },
   { key: 'pullback', href: '/pullback', label: FORK_DAILY_TABS_ZH.pullback },
+  { key: 'predict', href: '/predict', label: FORK_DAILY_TABS_ZH.predict },
 ]
 
 export function ForkDailyTabs({ active }: { active: ForkDailyTabKey }) {
