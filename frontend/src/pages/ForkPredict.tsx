@@ -21,7 +21,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { ForkDailyTabs } from '@/components/fork/ForkDailyTabs'
+import {
+  COPY_CODE_TEXTS_ZH,
+  ForkStockActions,
+  ForkStockActionsProvider,
+  copyStockLabel,
+} from '@/components/fork/ForkStockActions'
 import { PredictStockDialog } from '@/components/fork/PredictStockDialog'
+import { bareCode } from '@/lib/symbol-code'
+import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import { formatAmount } from '@/lib/predict-format'
 import {
   getPredictDaily,
@@ -64,7 +72,14 @@ export const PREDICT_TEXTS_ZH = {
     '这个模型只在最头部的几十只有一点信息，整体排序不成立。当参考之一，不是买入建议，也不代表涨跌概率。',
   modelLine: (version: string, features: number | null | undefined) =>
     `模型 ${version}${features ? ` · ${features} 个特征` : ''}`,
-  openHint: '点代码或名称看详情（弹窗）',
+  openHint: '点代码复制「代码 名称」；点名称或分位看详情（弹窗）',
+  actions: '操作',
+  copyHint: '点代码复制「代码 名称」',
+  detailHint: '点名称看详情（弹窗）',
+  pctHint: '点分位看详情（弹窗）',
+  copyBlocked: COPY_CODE_TEXTS_ZH.blocked,
+  copyFailed: COPY_CODE_TEXTS_ZH.failed,
+  copied: COPY_CODE_TEXTS_ZH.done,
 }
 
 const CARD = 'rounded-xl border border-cyan-500/20 bg-[#0b1220]/80'
@@ -78,6 +93,15 @@ function pctClass(pct?: number | null) {
 }
 
 export default function ForkPredictPage() {
+  return (
+    <ForkStockActionsProvider>
+      <ForkPredictContent />
+    </ForkStockActionsProvider>
+  )
+}
+
+function ForkPredictContent() {
+  const { toast } = useToast()
   const [dates, setDates] = useState<PredictDateItem[]>([])
   const [modelInfo, setModelInfo] = useState<PredictDatesResponse['model']>(null)
   const [date, setDate] = useState<string | null>(null)
@@ -156,6 +180,19 @@ export default function ForkPredictPage() {
     return PREDICT_TEXTS_ZH.modelLine(modelInfo.version, modelInfo.n_features)
   }, [modelInfo])
 
+  /** 点代码 → 复制「代码 名称」（与分析页、另两页同一口径） */
+  const onCopyCode = useCallback(
+    (row: PredictRow) => {
+      const code = bareCode(row.code) || row.code
+      const text = [code, row.name || ''].filter(Boolean).join(' ')
+      void copyStockLabel(row.code, row.name).then(outcome => {
+        if (outcome === 'copied') toast(PREDICT_TEXTS_ZH.copied(text), 'success')
+        else toast(outcome === 'blocked' ? PREDICT_TEXTS_ZH.copyBlocked : PREDICT_TEXTS_ZH.copyFailed, 'error')
+      })
+    },
+    [toast],
+  )
+
   const onGenerate = async () => {
     if (busy || generating) return
     setBusy(true)
@@ -176,31 +213,35 @@ export default function ForkPredictPage() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200" data-predict-page="list">
-      <header className={`${CARD} m-4 mb-0 flex shrink-0 flex-wrap items-center gap-3 p-3`}>
-        {/* 顶部切换条：与「股票推荐」「回踩买点」共用，应用内切换（不整页刷新） */}
-        <ForkDailyTabs active="predict" />
-        <span className="hidden text-xs text-slate-400 md:inline">{PREDICT_TEXTS_ZH.subtitle}</span>
-        <div className="ml-auto flex items-center gap-2">
-          {generating && (
-            <span className="flex items-center gap-1 text-xs text-amber-300" data-predict-generating="1">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              {PREDICT_TEXTS_ZH.generating}
-            </span>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => void onGenerate()}
-            disabled={busy || generating}
-            data-predict-generate-button="1"
-          >
-            <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy || generating ? 'animate-spin' : ''}`} />
-            {busy ? PREDICT_TEXTS_ZH.starting : PREDICT_TEXTS_ZH.generate}
-          </Button>
-        </div>
-      </header>
+      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4">
+        <header className="flex shrink-0 flex-col gap-2.5">
+          {/* 顶部切换条：居中、单独一行；与「股票推荐」「回踩买点」共用（应用内切换） */}
+          <ForkDailyTabs active="predict" />
+          {/* 第二行：说明文字在左、立即生成在右，左右边界与下面的内容列对齐 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-400">{PREDICT_TEXTS_ZH.subtitle}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              {generating && (
+                <span className="flex items-center gap-1 text-xs text-amber-300" data-predict-generating="1">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  {PREDICT_TEXTS_ZH.generating}
+                </span>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => void onGenerate()}
+                disabled={busy || generating}
+                data-predict-generate-button="1"
+              >
+                <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy || generating ? 'animate-spin' : ''}`} />
+                {busy ? PREDICT_TEXTS_ZH.starting : PREDICT_TEXTS_ZH.generate}
+              </Button>
+            </div>
+          </div>
+        </header>
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 gap-4 p-4">
+        <div className="flex min-h-0 flex-1 gap-4 pt-3">
         <aside className="flex min-h-0 w-[236px] shrink-0 flex-col">
           <div className="pb-2 text-xs text-slate-400">
             {PREDICT_TEXTS_ZH.datesTitle(dates.length)}
@@ -262,7 +303,7 @@ export default function ForkPredictPage() {
                 <span>{PREDICT_TEXTS_ZH.openHint}</span>
               </div>
               <div className={`${CARD} overflow-x-auto scrollbar`}>
-                <table className="w-full min-w-[720px] text-xs">
+                <table className="w-full min-w-[820px] text-xs">
                   <thead className="bg-white/5 text-[11px] text-slate-400">
                     <tr>
                       <th className="px-2 py-2 text-left">{PREDICT_TEXTS_ZH.rank}</th>
@@ -270,6 +311,7 @@ export default function ForkPredictPage() {
                       <th className="px-2 py-2 text-left">{PREDICT_TEXTS_ZH.name}</th>
                       <th className="px-2 py-2 text-right">{PREDICT_TEXTS_ZH.pct}</th>
                       <th className="px-2 py-2 text-right">{PREDICT_TEXTS_ZH.amount}</th>
+                      <th className="px-2 py-2 text-right">{PREDICT_TEXTS_ZH.actions}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -280,19 +322,22 @@ export default function ForkPredictPage() {
                         data-predict-row={row.code}
                       >
                         <td className="px-2 py-1.5 font-mono text-slate-400">{row.rank_no}</td>
-                        <td className="px-2 py-1.5">
+                        <td className="px-2 py-1.5" data-predict-cell="code">
                           <button
                             type="button"
-                            onClick={() => setDetailCode(row.code)}
-                            data-predict-open={row.code}
+                            title={PREDICT_TEXTS_ZH.copyHint}
+                            data-fork-copy-code={bareCode(row.code) || row.code}
+                            onClick={() => onCopyCode(row)}
                             className="font-mono text-cyan-300 hover:underline"
                           >
-                            {row.code}
+                            {bareCode(row.code) || row.code}
                           </button>
                         </td>
-                        <td className="truncate px-2 py-1.5 text-slate-200">
+                        <td className="truncate px-2 py-1.5 text-slate-200" data-predict-cell="name">
                           <button
                             type="button"
+                            title={PREDICT_TEXTS_ZH.detailHint}
+                            data-predict-open={row.code}
                             onClick={() => setDetailCode(row.code)}
                             className="hover:text-cyan-300 hover:underline"
                           >
@@ -300,10 +345,21 @@ export default function ForkPredictPage() {
                           </button>
                         </td>
                         <td className={`px-2 py-1.5 text-right font-mono ${pctClass(row.pct)}`}>
-                          {row.pct == null ? '—' : row.pct.toFixed(2)}
+                          <button
+                            type="button"
+                            title={PREDICT_TEXTS_ZH.pctHint}
+                            data-predict-pct-open={row.code}
+                            onClick={() => setDetailCode(row.code)}
+                            className="hover:underline"
+                          >
+                            {row.pct == null ? '—' : row.pct.toFixed(2)}
+                          </button>
                         </td>
                         <td className="px-2 py-1.5 text-right font-mono text-slate-400">
                           {formatAmount(row.amt_med20)}
+                        </td>
+                        <td className="px-2 py-1.5">
+                          <ForkStockActions symbol={row.code} name={row.name} />
                         </td>
                       </tr>
                     ))}
@@ -315,7 +371,8 @@ export default function ForkPredictPage() {
               </p>
             </>
           )}
-        </main>
+          </main>
+        </div>
       </div>
 
       <PredictStockDialog

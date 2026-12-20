@@ -18,9 +18,15 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { bareCode } from '@/lib/symbol-code'
 import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
-import { Dsa2Button } from '@/components/fork/Dsa2Button'
-import { AnalogButton } from '@/components/fork/AnalogButton'
 import { ForkDailyTabs } from '@/components/fork/ForkDailyTabs'
+import {
+  COPY_CODE_TEXTS_ZH,
+  ForkStockActions,
+  ForkStockActionsProvider,
+  copyStockLabel,
+  useForkStockActions,
+} from '@/components/fork/ForkStockActions'
+import { useToast } from '@panwatch/base-ui/components/ui/toast'
 import {
   getPickDates,
   getPickDay,
@@ -65,6 +71,11 @@ export const PICK_TEXTS_ZH = {
   scoreHint: '期望值 × 10（0 分 = 不赚不赔）。只说明这种形态历史上怎么走，不是买入建议。',
   caveat:
     '分数是样本内的历史结果：条件是从这只票自己的形态写出来的，命中里有一部分是「形态常见」而不是「形态有效」。当多条参考之一。',
+  copyHint: '点代码复制「代码 名称」',
+  detailHint: '点名称看详情（弹窗）',
+  copyBlocked: COPY_CODE_TEXTS_ZH.blocked,
+  copyFailed: COPY_CODE_TEXTS_ZH.failed,
+  copied: COPY_CODE_TEXTS_ZH.done,
 }
 
 const CARD = 'rounded-xl border border-cyan-500/20 bg-[#0b1220]/80'
@@ -78,6 +89,16 @@ function num(value?: number | null, digits = 1) {
 }
 
 export default function ForkPickPage() {
+  return (
+    <ForkStockActionsProvider>
+      <ForkPickContent />
+    </ForkStockActionsProvider>
+  )
+}
+
+function ForkPickContent() {
+  const { toast } = useToast()
+  const actions = useForkStockActions()
   const [dates, setDates] = useState<PickDateItem[]>([])
   const [active, setActive] = useState<string | null>(null)
   const [day, setDay] = useState<PickDay | null>(null)
@@ -126,6 +147,26 @@ export default function ForkPickPage() {
   const running = day?.run?.status === 'running'
   const items = useMemo<PickItem[]>(() => day?.items ?? [], [day])
 
+  /** 点代码 → 复制「代码 名称」（与分析页同一口径） */
+  const onCopyCode = useCallback(
+    (item: PickItem) => {
+      const text = [bareCode(item.symbol) || item.symbol, item.name || ''].filter(Boolean).join(' ')
+      void copyStockLabel(item.symbol, item.name).then(outcome => {
+        if (outcome === 'copied') toast(PICK_TEXTS_ZH.copied(text), 'success')
+        else toast(outcome === 'blocked' ? PICK_TEXTS_ZH.copyBlocked : PICK_TEXTS_ZH.copyFailed, 'error')
+      })
+    },
+    [toast],
+  )
+
+  /** 点名称 → 详情弹窗（分析页「详情」那颗的 StockInsightModal） */
+  const onOpenDetail = useCallback(
+    (item: PickItem) => {
+      actions?.open('insight', { symbol: bareCode(item.symbol) || item.symbol, name: item.name || '', market: 'CN' })
+    },
+    [actions],
+  )
+
   // 生成中每 15 秒刷新一次左栏（跑完新一天就自己出现）
   useEffect(() => {
     if (!running) return
@@ -155,25 +196,29 @@ export default function ForkPickPage() {
 
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200">
-      <header className={`${CARD} m-4 mb-0 flex shrink-0 flex-wrap items-center gap-3 p-3`}>
-        {/* 顶部切换条：与「回踩买点」「模型预测」页共用，应用内切换（不整页刷新） */}
-        <ForkDailyTabs active="pick" />
-        <span className="hidden text-xs text-slate-400 md:inline">{PICK_TEXTS_ZH.subtitle}</span>
-        <div className="ml-auto flex items-center gap-2">
-          {running && (
-            <span className="flex items-center gap-1 text-xs text-amber-300">
-              <Loader2 className="h-3 w-3 animate-spin" />
-              {PICK_TEXTS_ZH.running}
-            </span>
-          )}
-          <Button size="sm" variant="outline" onClick={() => void onGenerate()} disabled={busy}>
-            <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
-            {busy ? PICK_TEXTS_ZH.generating : PICK_TEXTS_ZH.generate}
-          </Button>
-        </div>
-      </header>
+      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 flex-col px-4 pt-4">
+        <header className="flex shrink-0 flex-col gap-2.5">
+          {/* 顶部切换条：居中、单独一行；与「回踩买点」「模型预测」页共用（应用内切换） */}
+          <ForkDailyTabs active="pick" />
+          {/* 第二行：说明文字在左、立即生成在右，左右边界与下面的内容列对齐 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-400">{PICK_TEXTS_ZH.subtitle}</span>
+            <div className="flex shrink-0 items-center gap-2">
+              {running && (
+                <span className="flex items-center gap-1 text-xs text-amber-300">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  {PICK_TEXTS_ZH.running}
+                </span>
+              )}
+              <Button size="sm" variant="outline" onClick={() => void onGenerate()} disabled={busy}>
+                <RefreshCw className={`mr-1 h-3.5 w-3.5 ${busy ? 'animate-spin' : ''}`} />
+                {busy ? PICK_TEXTS_ZH.generating : PICK_TEXTS_ZH.generate}
+              </Button>
+            </div>
+          </div>
+        </header>
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1500px] flex-1 gap-4 p-4">
+        <div className="flex min-h-0 flex-1 gap-4 pt-3">
         <aside className="flex min-h-0 w-[236px] shrink-0 flex-col">
           <div className="pb-2 text-xs text-slate-400">{PICK_TEXTS_ZH.datesTitle(dates.length)}</div>
           <div className="min-h-0 flex-1 space-y-1 overflow-y-auto scrollbar pr-1" data-fork-pick-dates="1">
@@ -214,7 +259,7 @@ export default function ForkPickPage() {
             <p className="p-3 text-sm text-slate-500">{PICK_TEXTS_ZH.emptyDay}</p>
           )}
           {items.length > 0 && (
-            <div className={`${CARD} overflow-hidden`}>
+            <div className={`${CARD} overflow-x-auto scrollbar`}>
               <table className="w-full min-w-[1000px] text-xs">
                 <thead className="bg-white/5 text-[11px] text-slate-400">
                   <tr>
@@ -242,8 +287,28 @@ export default function ForkPickPage() {
                 <tbody>
                   {items.map(item => (
                     <tr key={item.symbol} className="border-t border-white/5 hover:bg-white/5">
-                      <td className="px-2 py-1.5 font-mono text-cyan-300">{bareCode(item.symbol) || item.symbol}</td>
-                      <td className="px-2 py-1.5 text-slate-200">{item.name || '—'}</td>
+                      <td className="px-2 py-1.5" data-fork-pick-cell="code">
+                        <button
+                          type="button"
+                          title={PICK_TEXTS_ZH.copyHint}
+                          data-fork-copy-code={bareCode(item.symbol) || item.symbol}
+                          onClick={() => onCopyCode(item)}
+                          className="font-mono text-cyan-300 hover:underline"
+                        >
+                          {bareCode(item.symbol) || item.symbol}
+                        </button>
+                      </td>
+                      <td className="px-2 py-1.5 text-slate-200" data-fork-pick-cell="name">
+                        <button
+                          type="button"
+                          title={PICK_TEXTS_ZH.detailHint}
+                          data-fork-open-detail={bareCode(item.symbol) || item.symbol}
+                          onClick={() => onOpenDetail(item)}
+                          className="hover:text-cyan-300 hover:underline"
+                        >
+                          {item.name || '—'}
+                        </button>
+                      </td>
                       <td className="px-2 py-1.5 text-right font-mono text-amber-200">
                         {item.entry_price != null ? item.entry_price.toFixed(2) : '—'}
                       </td>
@@ -281,10 +346,7 @@ export default function ForkPickPage() {
                         )}
                       </td>
                       <td className="px-2 py-1.5">
-                        <div className="flex items-center justify-end gap-1">
-                          <Dsa2Button symbol={item.symbol} />
-                          <AnalogButton symbol={item.symbol} />
-                        </div>
+                        <ForkStockActions symbol={item.symbol} name={item.name} />
                       </td>
                     </tr>
                   ))}
@@ -295,7 +357,8 @@ export default function ForkPickPage() {
           {items.length > 0 && (
             <p className="mt-2 text-[11px] leading-relaxed text-slate-500">{PICK_TEXTS_ZH.caveat}</p>
           )}
-        </main>
+          </main>
+        </div>
       </div>
     </div>
   )
