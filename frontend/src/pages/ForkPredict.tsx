@@ -18,7 +18,7 @@
  * 之一」，不给仓位、不给目标价。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Loader2, RefreshCw, TrendingUp } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { ForkDailyTabs } from '@/components/fork/ForkDailyTabs'
 import { PredictStockDialog } from '@/components/fork/PredictStockDialog'
@@ -177,8 +177,7 @@ export default function ForkPredictPage() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200" data-predict-page="list">
       <header className={`${CARD} m-4 mb-0 flex shrink-0 flex-wrap items-center gap-3 p-3`}>
-        <TrendingUp className="h-4 w-4 text-cyan-300" />
-        {/* 顶部切换条：与「股票推荐」「回踩买点」共用，点一下整页跳到对应地址 */}
+        {/* 顶部切换条：与「股票推荐」「回踩买点」共用，应用内切换（不整页刷新） */}
         <ForkDailyTabs active="predict" />
         <span className="hidden text-xs text-slate-400 md:inline">{PREDICT_TEXTS_ZH.subtitle}</span>
         <div className="ml-auto flex items-center gap-2">
@@ -263,21 +262,14 @@ export default function ForkPredictPage() {
                 <span>{PREDICT_TEXTS_ZH.openHint}</span>
               </div>
               <div className={`${CARD} overflow-x-auto scrollbar`}>
-                <table className="w-full min-w-[720px] table-fixed text-[12px]">
-                  <colgroup>
-                    <col style={{ width: 64 }} />
-                    <col style={{ width: 96 }} />
-                    <col style={{ width: 160 }} />
-                    <col style={{ width: 96 }} />
-                    <col style={{ width: 160 }} />
-                  </colgroup>
+                <table className="w-full min-w-[720px] text-xs">
                   <thead className="bg-white/5 text-[11px] text-slate-400">
                     <tr>
-                      <th className="px-3 py-2 text-left font-normal">{PREDICT_TEXTS_ZH.rank}</th>
-                      <th className="px-3 py-2 text-left font-normal">{PREDICT_TEXTS_ZH.code}</th>
-                      <th className="px-3 py-2 text-left font-normal">{PREDICT_TEXTS_ZH.name}</th>
-                      <th className="px-3 py-2 text-right font-normal">{PREDICT_TEXTS_ZH.pct}</th>
-                      <th className="px-3 py-2 text-right font-normal">{PREDICT_TEXTS_ZH.amount}</th>
+                      <th className="px-2 py-2 text-left">{PREDICT_TEXTS_ZH.rank}</th>
+                      <th className="px-2 py-2 text-left">{PREDICT_TEXTS_ZH.code}</th>
+                      <th className="px-2 py-2 text-left">{PREDICT_TEXTS_ZH.name}</th>
+                      <th className="px-2 py-2 text-right">{PREDICT_TEXTS_ZH.pct}</th>
+                      <th className="px-2 py-2 text-right">{PREDICT_TEXTS_ZH.amount}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -287,8 +279,8 @@ export default function ForkPredictPage() {
                         className="border-t border-white/5 hover:bg-white/5"
                         data-predict-row={row.code}
                       >
-                        <td className="px-3 py-1.5 font-mono text-slate-400">{row.rank_no}</td>
-                        <td className="px-3 py-1.5">
+                        <td className="px-2 py-1.5 font-mono text-slate-400">{row.rank_no}</td>
+                        <td className="px-2 py-1.5">
                           <button
                             type="button"
                             onClick={() => setDetailCode(row.code)}
@@ -298,7 +290,7 @@ export default function ForkPredictPage() {
                             {row.code}
                           </button>
                         </td>
-                        <td className="truncate px-3 py-1.5 text-slate-200">
+                        <td className="truncate px-2 py-1.5 text-slate-200">
                           <button
                             type="button"
                             onClick={() => setDetailCode(row.code)}
@@ -307,10 +299,10 @@ export default function ForkPredictPage() {
                             {row.name || '—'}
                           </button>
                         </td>
-                        <td className={`px-3 py-1.5 text-right font-mono ${pctClass(row.pct)}`}>
+                        <td className={`px-2 py-1.5 text-right font-mono ${pctClass(row.pct)}`}>
                           {row.pct == null ? '—' : row.pct.toFixed(2)}
                         </td>
-                        <td className="px-3 py-1.5 text-right font-mono text-slate-400">
+                        <td className="px-2 py-1.5 text-right font-mono text-slate-400">
                           {formatAmount(row.amt_med20)}
                         </td>
                       </tr>
@@ -318,10 +310,9 @@ export default function ForkPredictPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/5 px-3 py-2 text-[11px] leading-relaxed text-amber-200/80">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span data-predict-caveat="1">{PREDICT_TEXTS_ZH.caveat}</span>
-              </div>
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-500" data-predict-caveat="1">
+                {PREDICT_TEXTS_ZH.caveat}
+              </p>
             </>
           )}
         </main>

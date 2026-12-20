@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { bareCode } from '@/lib/symbol-code'
-import { AlertTriangle, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertTriangle, Loader2, RefreshCw } from 'lucide-react'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Dsa2Button } from '@/components/fork/Dsa2Button'
 import { AnalogButton } from '@/components/fork/AnalogButton'
@@ -156,8 +156,7 @@ export default function ForkPickPage() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-[#080c16] text-slate-200">
       <header className={`${CARD} m-4 mb-0 flex shrink-0 flex-wrap items-center gap-3 p-3`}>
-        <Sparkles className="h-4 w-4 text-cyan-300" />
-        {/* 顶部切换条：与「回踩买点」页共用，点一下整页跳到对应地址 */}
+        {/* 顶部切换条：与「回踩买点」「模型预测」页共用，应用内切换（不整页刷新） */}
         <ForkDailyTabs active="pick" />
         <span className="hidden text-xs text-slate-400 md:inline">{PICK_TEXTS_ZH.subtitle}</span>
         <div className="ml-auto flex items-center gap-2">
