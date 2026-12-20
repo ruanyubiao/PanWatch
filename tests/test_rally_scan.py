@@ -6,7 +6,13 @@ import datetime as _dt
 
 import pytest
 
-from scripts.rally_scan import find_rallies, is_beijing, tier_of
+from scripts.rally_scan import (
+    DEFAULT_START,
+    before_start,
+    find_rallies,
+    is_beijing,
+    tier_of,
+)
 
 
 def _rows(prices: list[float], *, mcap: float = 60e8) -> list[tuple]:
@@ -249,3 +255,19 @@ def test_new_listing_events_are_skipped():
     gap = _since_listing(seq, rows[0][0], events[0]["start_date"])
     assert gap == events[0]["start_index"]
     assert gap < 250
+
+
+def test_before_start_filters_events_before_floor():
+    """扫描起点：早于 floor 的起涨日不记录；floor 为空表示不限。"""
+    assert before_start(_dt.date(2015, 12, 31), "2016-01-04") is True
+    assert before_start(_dt.date(2016, 1, 4), "2016-01-04") is False
+    assert before_start("2016-01-05 00:00:00", "2016-01-04") is False
+    assert before_start(_dt.date(1992, 5, 20), None) is False
+    assert before_start(_dt.date(1992, 5, 20), "") is False
+
+
+def test_default_start_is_analysis_floor():
+    """默认起点必须与条件评分同源（analysis_floor），不能各写一个日期。"""
+    from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO
+
+    assert DEFAULT_START == ANALYSIS_FLOOR_ISO == "2016-01-04"

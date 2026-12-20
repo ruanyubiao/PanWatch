@@ -17,6 +17,11 @@
   起涨条件要回看 30~60 个交易日、胜率统计要有稳定样本。口径用「该票在
   stock_daily 里首个 ``traded=1`` 的交易日」当上市日（不用 stock_info.list_date：
   实测有 800 多条退市/更名股的 list_date 被刷成 2026-11-11，拿它算会得到负数）。
+* **扫描起点 ``--start``（默认 2016-01-04 = ``analysis_floor``）**：起涨日早于它的
+  事件不记录。2026-12-19 定：市值的历史股本只可靠到 2016 起、涨停制度跨板分支也
+  从 2016 起才统一，早于此的事件生成的条件在评分窗口里多半命中 0（「样本为空」）。
+  空串表示不限（旧行为）。``--prune`` 也只清理起点及之后的行，早于起点的旧行
+  原样保留，删不删由人另行决定。
 * ``--prune``：扫描完成后，把库里「这次没扫出来」的旧事件删掉（symbol+start_date
   不匹配的行），保留的行原样不动 —— 它们已经生成过条件、算过分数，不需要重评。
 * 一波只记一条：记完跳到峰值日之后再继续找下一个谷底，所以同一波不会因为
@@ -65,6 +70,10 @@ DEFAULT_K = 10
 DEFAULT_PRE_WINDOW = 60
 #: 上市不足这么多个交易日（≈1 年）不算 —— 新股阶段，2026-12-15 用户要求
 DEFAULT_MIN_LISTED_DAYS = 250
+#: 扫描起点（起涨日早于此的事件不记录）。与条件评分的统一起点同源：
+#: 2026-12-19 用户定 —— 市值历史股本只可靠到 2016 起、涨停制度跨板分支也从
+#: 2016 起才统一，早于此的事件生成的条件在评分窗口里多半命中 0（样本为空）。
+from src.modules.market.fork_screen.floor import ANALYSIS_FLOOR_ISO as DEFAULT_START
 
 TABLE = "rally_event"
 
@@ -138,6 +147,16 @@ def is_beijing(symbol: str, code: str) -> bool:
     if symbol.lower().startswith("bj"):
         return True
     return code[:2] in {"43", "83", "87", "88"} or code.startswith("92")
+
+
+def before_start(start_date: Any, floor: str | None) -> bool:
+    """起涨日是否早于扫描起点 ``floor``（ISO 日期）。``floor`` 为空/None 表示不限。
+
+    只比 ``YYYY-MM-DD`` 前 10 个字符，所以传 date / datetime / 字符串都成立。
+    """
+    if not floor:
+        return False
+    return str(start_date)[:10] < str(floor)[:10]
 
 
 # ---------------------------------------------------------------- 数据读取
@@ -483,6 +502,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="上市不足这么多个交易日的事件跳过（0 = 不过滤）")
     parser.add_argument("--prune", action="store_true",
                         help="扫完后删掉库里这次没扫出来的旧事件（保留的行不动，不重评）")
+    parser.add_argument("--start", default=DEFAULT_START,
+                        help=f"起涨日早于此日期的事件不记录（默认 {DEFAULT_START}，空串=不限）")
     parser.add_argument("--limit", type=int, default=None, help="只扫前 N 只（自测用）")
     parser.add_argument("--dry-run", action="store_true", help="只打印，不写库")
     parser.add_argument("--no-write", action="store_true", help="同 --dry-run，兼容旧写法")
@@ -504,6 +525,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     total_events = 0
     total_stocks = 0
     skipped_new_listing = 0
+    skipped_pre_floor = 0
     seen: set[tuple[str, str]] = set()
     started = _dt.datetime.now()
     try:
@@ -529,6 +551,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     if gap is not None and gap < args.min_listed_days:
                         skipped_new_listing += 1
                         continue
+                if before_start(event["start_date"], args.start):
+                    skipped_pre_floor += 1
+                    continue
                 event["symbol"] = symbol
                 event["code"] = code
                 event["tier"] = tier_of(event["cap_yi"])
@@ -542,7 +567,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 elapsed = (_dt.datetime.now() - started).total_seconds()
                 print(
                     f"[{elapsed:6.0f}s] 股票 {total_stocks}，事件 {total_events + len(batch)}"
-                    f"（新股阶段跳过 {skipped_new_listing}）",
+                    f"（新股阶段跳过 {skipped_new_listing}，早于起点跳过 {skipped_pre_floor}）",
                     flush=True,
                 )
         total_events += _flush(out, batch, batch_symbols, write)
@@ -554,8 +579,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "UPDATE `rally_event` SET cond_status = 'pending' WHERE cond_status IS NULL"
                 )
         if write and args.prune:
-            removed, kept = _prune_missing(out, seen)
-            print(f"清理：删掉这次没扫出来的旧事件 {removed} 条，保留 {kept} 条", flush=True)
+            removed, kept = _prune_missing(out, seen, since=args.start)
+            print(
+                f"清理：删掉这次没扫出来的旧事件 {removed} 条，保留 {kept} 条"
+                f"（早于起点 {args.start or '不限'} 的行不参与清理）",
+                flush=True,
+            )
     finally:
         conn.close()
         if out is not None:
@@ -563,14 +592,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     elapsed = (_dt.datetime.now() - started).total_seconds()
     print(
-        f"完成：股票 {total_stocks} 只，事件 {total_events} 条（新股阶段跳过 {skipped_new_listing}），"
+        f"完成：股票 {total_stocks} 只，事件 {total_events} 条"
+        f"（新股阶段跳过 {skipped_new_listing}，早于起点跳过 {skipped_pre_floor}），"
         f"耗时 {elapsed:.0f}s",
         flush=True,
     )
     return 0
 
 
-def _prune_missing(out: Any, keep: set[tuple[str, str]]) -> tuple[int, int]:
+def _prune_missing(
+    out: Any, keep: set[tuple[str, str]], since: str | None = None
+) -> tuple[int, int]:
     """删掉 ``keep`` 之外的旧事件（symbol+start_date 不匹配）。
 
     保留的行一个字都不动 —— 它们已经生成过条件、算过分数，不需要重评。
@@ -586,6 +618,8 @@ def _prune_missing(out: Any, keep: set[tuple[str, str]]) -> tuple[int, int]:
             rid, symbol, start_date = row.get("id"), row.get("symbol"), row.get("start_date")
         else:
             rid, symbol, start_date = row[0], row[1], row[2]
+        if before_start(start_date, since):
+            continue          # 早于扫描起点的行不参与清理（保留旧的，由人决定删不删）
         if (str(symbol), str(start_date)[:10]) not in keep:
             doomed.append(int(rid))
     for start in range(0, len(doomed), 400):
