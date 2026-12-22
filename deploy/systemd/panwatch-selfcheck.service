@@ -1,0 +1,21 @@
+[Unit]
+Description=PanWatch 自巡检（服务/条件推理调度/磁盘，本机执行）
+Documentation=file:/opt/PanWatch/ops/panwatch-selfcheck.sh
+After=network-online.target panwatch.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/PanWatch
+Environment=TZ=Asia/Shanghai
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/PanWatch/ops/panwatch-selfcheck.sh
+TimeoutStartSec=600
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+[Install]
+WantedBy=multi-user.target

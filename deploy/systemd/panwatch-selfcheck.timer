@@ -1,0 +1,11 @@
+[Unit]
+Description=每 15 分钟跑一次 PanWatch 自巡检
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=15min
+AccuracySec=1min
+Unit=panwatch-selfcheck.service
+
+[Install]
+WantedBy=timers.target
