@@ -194,8 +194,9 @@ bash deploy/10-publish.sh                    # PUBLISH_OK 才算过
 # 云端
 ssh <host> "bash /opt/PanWatch/app/deploy/15-restart.sh"
 ssh <host> "bash /opt/PanWatch/app/deploy/17-guard-auth.sh --check"   # 必须 AUTH_OK
-# 云端：脚本目录同步（publish 只铺 app/，cron 跑的是 /opt/PanWatch/scripts/）
-ssh <host> "cp /opt/PanWatch/app/scripts/*.py /opt/PanWatch/scripts/"
+# 脚本只有一份：/opt/PanWatch/app/scripts（publish 铺过来）。
+# 2026-12-22 起旧的 /opt/PanWatch/scripts 已归档删除，单元/调度全部指向 app/scripts，
+# 不再需要手工 cp。
 ```
 
 发布脚本会**自动停推理单元、发完续跑**（`16-infer-hold.sh` hold/release），失败会
@@ -271,7 +272,7 @@ ls -lt /opt/PanWatch/data/backups/ | head
 | 推完 GitHub 有、Gitea 没有 | 裸 `git push` 只走一个远端 | 显式 `git push origin HEAD` |
 | 钩子里 `pydantic_core` 导入失败 | shell 的 `PYTHONPATH` 污染了钩子 venv | `env -u PYTHONPATH git push` |
 | 发布后登录 400 `auth_not_configured` | `app_settings` auth 三行丢了 | `deploy/17-guard-auth.sh` 自动回补 |
-| 改了 `scripts/*.py` 但线上行为没变 | publish 只铺 `app/`，cron 跑 `/opt/PanWatch/scripts/` | 手动 `cp app/scripts/*.py /opt/PanWatch/scripts/` |
+| 改了 `scripts/*.py` 但线上行为没变 | 线上曾存在手工副本 `/opt/PanWatch/scripts/`，与 app/scripts 分叉 | 已删副本，统一走 `/opt/PanWatch/app/scripts`；确认单元 ExecStart 指 app/scripts |
 | 页面「共 0 条」 | 冷启动一次拉 20000 行要 10 秒 | 等页面自己刷，别急着重启 |
 | 巡检报备份异常 | 备份脚本换了文件名格式，断言没跟着改 | 同步改 `health_check.py` 的正则 |
 
