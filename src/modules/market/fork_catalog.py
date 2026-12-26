@@ -9,9 +9,10 @@
 为什么改在这里、怎么改
 --------------------
 上游 ``src/platform/marketdata/stock_list.py`` 是原作者的共享组件，本 fork 不动它：
-这里只新增一个文件，在应用启动时给 ``_fetch_from_eastmoney`` 套一层过滤器
-（``install()``），让清单在「进缓存之前」就已经干净。这样缓存、API、搜索、自选
-四处的口径必然一致，不需要在每个消费点各写一遍。
+这里只新增一个文件，在应用启动时给 ``_public_rows`` 套一层过滤器（``install()``），
+让清单在对外给出之前就已经干净（上游 ``refresh_stock_list`` / ``get_stock_list``
+都经这一个出口）。这样缓存、API、搜索、自选四处的口径必然一致，不需要在每个消费
+点各写一遍。
 
 判据用东财自己的标记（名称含「已切换」），不自造规则：标记消失时（说明源端彻底
 下线了这批代码）过滤器自动失效，不会留下需要维护的名单。真要有旧代码恢复交易，
@@ -52,19 +53,22 @@ def _filter(items: list[dict]) -> list[dict]:
 
 
 def install() -> bool:
-    """给东财清单抓取套上过滤器。重复调用无副作用。返回是否本次生效。"""
+    """给清单出口 ``_public_rows`` 套上过滤器。重复调用无副作用。返回是否本次生效。"""
     from src.platform.marketdata import stock_list
 
-    real = stock_list._fetch_from_eastmoney
+    real = getattr(stock_list, "_public_rows", None)
+    if real is None:
+        logger.warning("[fork] 上游 stock_list 无 _public_rows，股票清单过滤器未装载")
+        return False
     if getattr(real, "_fork_retired_filter", False):
         return False
 
     @wraps(real)
-    def _fetch(*args, **kwargs):
-        return _filter(real(*args, **kwargs))
+    def _public(rows, *args, **kwargs):
+        return _filter(real(rows, *args, **kwargs))
 
-    setattr(_fetch, "_fork_retired_filter", True)
-    stock_list._fetch_from_eastmoney = _fetch
+    setattr(_public, "_fork_retired_filter", True)
+    stock_list._public_rows = _public
     logger.info("[fork] 股票清单过滤器已装载（剔除名称含「%s」的旧代码）", RETIRED_MARK)
     return True
 
