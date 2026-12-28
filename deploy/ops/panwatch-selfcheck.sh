@@ -12,7 +12,9 @@ set -uo pipefail
 
 ROOT=/opt/PanWatch
 PY="$ROOT/venv/bin/python"
-SCHED="$ROOT/scripts/infer_scheduler.py"
+# 2026-12-23 起脚本只有一份：仓库 scripts/ → 发布到 app/scripts/（旧的 $ROOT/scripts 手工副本已删）。
+SCHED="$ROOT/app/scripts/infer_scheduler.py"
+[ -f "$SCHED" ] || SCHED="$ROOT/scripts/infer_scheduler.py"
 LOG="$ROOT/logs/infer-selfcheck.log"
 NOTIFY_LOG="$ROOT/logs/infer-selfcheck-notify.log"
 STATE="$ROOT/data/.selfcheck-notify.tsv"
