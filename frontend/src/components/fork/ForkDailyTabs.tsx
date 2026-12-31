@@ -1,8 +1,8 @@
 /**
- * 「股票推荐」(/pick)、「回踩买点」(/pullback)、「模型预测」(/predict) 三个选股页
- * 顶部的共用切换条。
+ * 「股票推荐」(/pick)、「回踩买点」(/pullback)、「模型预测」(/predict)、「回避股票」(/avoid)
+ * 四个选股页顶部的共用切换条。
  *
- * 布局（用户 2026-12-20 第 1 条）：三个按钮**居中、单独一行**（`w-full justify-center`），
+ * 布局（用户 2026-12-20 第 1 条）：按钮**居中、单独一行**（`w-full justify-center`），
  * 说明文字与「立即生成」另起一行。
  *
  * 样式照首页导航栏（App.tsx 的 desktop nav）那套结构：外层 `relative` 负责定位，
@@ -16,16 +16,17 @@
  * 默认页是「股票推荐」(/pick)。当前页用 aria-current="page" 标出来。
  */
 import { Link, useInRouterContext } from 'react-router-dom'
-import { Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
+import { ShieldAlert, Sparkles, TrendingDown, TrendingUp } from 'lucide-react'
 import { preloadRoute } from '@/router/page-loaders'
 
 export const FORK_DAILY_TABS_ZH = {
   pick: '股票推荐',
   pullback: '回踩买点',
   predict: '模型预测',
+  avoid: '回避股票',
 }
 
-export type ForkDailyTabKey = 'pick' | 'pullback' | 'predict'
+export type ForkDailyTabKey = 'pick' | 'pullback' | 'predict' | 'avoid'
 
 const TABS: ReadonlyArray<{
   key: ForkDailyTabKey
@@ -36,6 +37,7 @@ const TABS: ReadonlyArray<{
   { key: 'pick', href: '/pick', label: FORK_DAILY_TABS_ZH.pick, icon: Sparkles },
   { key: 'pullback', href: '/pullback', label: FORK_DAILY_TABS_ZH.pullback, icon: TrendingDown },
   { key: 'predict', href: '/predict', label: FORK_DAILY_TABS_ZH.predict, icon: TrendingUp },
+  { key: 'avoid', href: '/avoid', label: FORK_DAILY_TABS_ZH.avoid, icon: ShieldAlert },
 ]
 
 export function ForkDailyTabs({ active }: { active: ForkDailyTabKey }) {

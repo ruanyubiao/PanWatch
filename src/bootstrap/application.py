@@ -34,6 +34,7 @@ from src.modules.market.api import (
     discovery,
     fork_analysis,
     fork_analog,
+    fork_avoid,
     fork_dsa,
     fork_explore,
     fork_infer,
@@ -193,6 +194,12 @@ app.include_router(
 # 每日定时链（先推荐、后回踩，串行），规则与价位见 src/modules/market/fork_pullback/。
 app.include_router(
     fork_pullback.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
+)
+# fork: 回避股票（选股三页之后的第四个 tab → /avoid）。按历史回放里失败概率高的
+# 条件取并集，每天盘后跟在「股票推荐 → 回踩买点」之后跑（同一条链）。
+# 路径 /api/stocks/avoid/*，业务逻辑在 src/modules/market/fork_avoid/。
+app.include_router(
+    fork_avoid.router, prefix="/api/stocks", tags=["fork"], dependencies=protected
 )
 # fork：大涨数据（分析页「大涨数据」按钮 → /rally 新窗口）。只读 panwatch.rally_event，
 # 写库由 scripts/rally_scan.py / rally_score.py 负责，服务进程不写这张表。

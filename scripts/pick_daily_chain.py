@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""每日盘后链：先跑「股票推荐」，跑完再跑「回踩买点」（串行，不并发）。
+"""每日盘后链：按「股票推荐 → 回踩买点 → 回避股票」顺序串行执行。
 
 为什么串行
 ----------
-两者都要把全市场行情面板载进内存（几百 MB）。4C4G 上并跑会把 mysqld 挤到 swap
-甚至 OOM（2026-12-03 发生过）。用户 2026-12-17 要求放在同一个定时作业里，
-先推荐、后回踩买点，避免同时执行。
+推荐与回踩买点都要把全市场行情面板载进内存（几百 MB）。4C4G 上并跑会把 mysqld
+挤到 swap 甚至 OOM（2026-12-03 发生过）。用户 2026-12-17 要求放在同一个定时作业里，
+先推荐、后回踩买点，避免同时执行。2026-12-31 又加了「回避股票」，同样放在这条链里、
+排在最后（它只要跑条件选股，不载面板，但顺序固定下来更省心）。
 
 行为
 ----
-* 推荐子进程非 0 退出也**继续**跑回踩买点 —— 两者互不依赖，一个失败不该让另一个
-  今天没结果（失败原因各自写在自己的 run 表里）。
-* 退出码：两个都成功才 0，否则 1（cron / 日志里一眼能看出来）。
+* 任一步子进程非 0 退出也**继续**跑后面的步骤 —— 三者互不依赖，一个失败不该让
+  另外两个今天没结果（失败原因各自写在自己的 run 表里）。
+* 退出码：三个都成功才 0，否则 1（cron / 日志里一眼能看出来）。
 """
 
 from __future__ import annotations
@@ -53,7 +54,8 @@ def main() -> int:
 
     rc_pick = _run("pick_worker.py", args.date, args.window)
     rc_pb = _run("pullback_worker.py", args.date, args.window)
-    return 0 if (rc_pick == 0 and rc_pb == 0) else 1
+    rc_avoid = _run("avoid_worker.py", args.date, args.window)
+    return 0 if (rc_pick == 0 and rc_pb == 0 and rc_avoid == 0) else 1
 
 
 if __name__ == "__main__":

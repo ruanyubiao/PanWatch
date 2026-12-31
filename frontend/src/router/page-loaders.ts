@@ -23,6 +23,8 @@ export const pageLoaders = {
   forkPick: () => import('@/pages/ForkPick'),
   // fork：回踩买点（/pullback，左列日期 + 右侧清单，新窗口打开）
   forkPullback: () => import('@/pages/ForkPullback'),
+  // fork：回避股票（/avoid，左列日期 + 右侧回避清单，多一颗「失败条件列表」）
+  forkAvoid: () => import('@/pages/ForkAvoid'),
   forkRally: () => import('@/pages/ForkRally'),
   dashboard: () => import('@/pages/Dashboard'),
   gettingStarted: () => import('@/pages/GettingStarted'),
@@ -62,6 +64,7 @@ export const routePages = {
   // fork：股票推荐
   ForkPickPage: lazy(pageLoaders.forkPick),
   ForkPullbackPage: lazy(pageLoaders.forkPullback),
+  ForkAvoidPage: lazy(pageLoaders.forkAvoid),
   ForkRallyPage: lazy(pageLoaders.forkRally),
   DashboardPage: lazy(pageLoaders.dashboard),
   GettingStartedPage: lazy(pageLoaders.gettingStarted),
