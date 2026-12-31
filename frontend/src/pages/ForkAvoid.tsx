@@ -433,7 +433,7 @@ function ForkAvoidContent() {
           data-fork-avoid-conditions-dialog="1"
         >
           <DialogHeader>
-            <DialogTitle className="text-sm">{AVOID_TEXTS_ZH.conditionsTitle}</DialogTitle>
+            <DialogTitle className="text-sm text-slate-100">{AVOID_TEXTS_ZH.conditionsTitle}</DialogTitle>
             <DialogDescription className="text-[11px] leading-relaxed text-slate-400">
               {AVOID_TEXTS_ZH.conditionsDesc}
             </DialogDescription>
