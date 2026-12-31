@@ -661,4 +661,34 @@ describe('条件选股弹窗', () => {
       document.removeEventListener('wheel', blocker)
     }
   })
+
+  it('L7 窗口截止日说明：说明前有提示图标，天数跟着统计窗口输入值走（不再写死 30）', async () => {
+    renderDialog()
+    await gotoBuild()
+
+    const hint = document.querySelector('[data-fork-screen-asof-hint]') as HTMLElement
+    expect(hint).not.toBeNull()
+    const icon = hint.querySelector('svg') as SVGElement
+    const text = document.querySelector('[data-fork-screen-asof-hint-text]') as HTMLElement
+    expect(icon).not.toBeNull()
+    // 图标在说明文字前面
+    expect(icon.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    // 默认窗口 30 → 说明里的天数也是 30
+    expect(text.textContent).toContain('30 个交易日')
+
+    // 改窗口 → 说明跟着变（改前这里写死 30）
+    await fillDays('45')
+    expect(text.textContent).toContain('45 个交易日')
+    expect(text.textContent).not.toContain('30 个交易日')
+
+    // 窗口留空 → 不显示假天数，改为指向「统计窗口」的输入值
+    await userEvent.clear(daysInput())
+    expect(text.textContent).toContain('统计窗口')
+    expect(text.textContent).not.toMatch(/\d+ 个交易日/)
+
+    // 提示图标悬停展开口径说明
+    fireEvent.mouseEnter(icon)
+    await screen.findByText('统计窗口的结束日：窗口里的「倒数第 1 日」就是这一天，往前数 N 个交易日到窗口最早一天。')
+  })
 })

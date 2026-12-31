@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Filter, HelpCircle, Loader2, Save, Trash2, X, ArrowUpDown, ArrowDown, ArrowUp } from 'lucide-react'
-import { HoverPopover } from '@panwatch/base-ui/components/ui/hover-popover'
+import { ForkHoverPopover } from '@/components/fork/ForkHoverPopover'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import {
@@ -816,6 +816,14 @@ export function ScreenStocksDialog({
   const effectiveDays = Number.isFinite(request.trading_days)
     ? Math.min(Math.max(MIN_TRADING_DAYS, Math.trunc(request.trading_days)), MAX_TRADING_DAYS)
     : MAX_TRADING_DAYS
+  /**
+   * 「窗口截止日」说明里的天数：取统计窗口输入框的当前值（留空/非数字时为 null，
+   * 文案退回「统计窗口填的交易日数」）。之前这里写死 30，改了窗口还显示 30。
+   */
+  const daysForAsofHint =
+    form.daysText.trim() !== '' && Number.isFinite(request.trading_days)
+      ? Math.max(1, Math.trunc(request.trading_days))
+      : null
 
   const setRule = useCallback((rule: GroupNode) => setForm(current => ({ ...current, rule })), [])
 
@@ -1152,8 +1160,35 @@ export function ScreenStocksDialog({
                     {T.asofEnable}
                   </label>
                   {/* 说明与前面的控件之间留出更大间距（用户 2026-12-01 第 3 条）：
-                      勾选框和说明挤在一起时，读起来像是勾选框的注脚而不是这一行的解释。 */}
-                  <span className="ml-3 text-[11px] text-muted-foreground">{T.asofHint}</span>
+                      勾选框和说明挤在一起时，读起来像是勾选框的注脚而不是这一行的解释。
+                      2026-12-31：说明前加提示图标（同统计窗口那行），天数跟着统计窗口输入值走。 */}
+                  <span
+                    className="ml-3 inline-flex items-center gap-1"
+                    data-fork-screen-asof-hint
+                  >
+                    <ForkHoverPopover
+                      side="bottom"
+                      align="start"
+                      openOnFocus
+                      trigger={
+                        <HelpCircle
+                          className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/60 hover:text-foreground"
+                          aria-label={T.asofHelpTitle}
+                        />
+                      }
+                      title={T.asofHelpTitle}
+                      content={
+                        <ul className="space-y-1">
+                          {T.asofHelp.map(line => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                      }
+                    />
+                    <span className="text-[11px] text-muted-foreground" data-fork-screen-asof-hint-text>
+                      {T.asofHint(daysForAsofHint)}
+                    </span>
+                  </span>
                 </div>
 
                 {presetPicker}
@@ -1183,7 +1218,7 @@ export function ScreenStocksDialog({
                   {/* 统计窗口说明（用户 2026-12-31）：紧跟「个交易日」之后 → 先留间隔 → 提示图标
                       （悬停/聚焦展开详细口径）→ 一行小字说明。 */}
                   <span className="ml-3 inline-flex items-center gap-1" data-fork-screen-window-hint>
-                    <HoverPopover
+                    <ForkHoverPopover
                       side="bottom"
                       align="start"
                       openOnFocus
