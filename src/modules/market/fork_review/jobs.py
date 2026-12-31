@@ -201,6 +201,15 @@ def register_fork_jobs(sched: Any) -> int:
         registered += 1
     except Exception as exc:  # noqa: BLE001
         logger.warning("fork 大涨数据评分作业注册失败：%s", exc)
+    # 条件搜索自动补位（2026-12-31）：会话停了/判 failed 之后就没人再开新的，
+    # 每 30 分钟看一次、没有 running 会话就补一条（让位占位文件仍生效）。
+    try:
+        from ..fork_screen import explore_jobs
+
+        explore_jobs.register_jobs(aps)
+        registered += 1
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fork 条件搜索自动补位作业注册失败：%s", exc)
     return registered
 
 

@@ -50,6 +50,12 @@ LOG_TABLE = "screen_explore_log"
 #: 三条门槛（用户 2026-11-30）：胜率 ≥ 60%、样本 ≥ 300、期望 > 0，缺一不可。
 KEEP_P = 0.60
 KEEP_N = 300
+#: 「失败概率高」的镜像门槛（用户 2026-12-31）：搜索要同时产出失败概率高的条件。
+#: 胜率 ≤ 40%（失败概率 ≥ 60%）、样本 ≥ 300、期望 < 0 —— 与回避股票的失败条件目录
+#: 同一把尺子（``fork_avoid.conditions.MIN_FAIL_RATE / MIN_SIGNALS / MAX_EXPECTANCY``）。
+#: 这类条件不进条件列表（不可能推荐），写进 ``stock_avoid_condition``（回避页的
+#: 「失败条件列表」读它）。
+KEEP_FAIL_P = 0.40
 
 #: 搜索时固定使用的执行口径（统计窗口 / 市场 / 是否含 ST）。
 #:
@@ -191,6 +197,17 @@ def keepable(prob: Optional[float], n_signals: Optional[int],
     return prob >= KEEP_P and n_signals >= KEEP_N and expectancy > 0
 
 
+def avoidable(prob: Optional[float], n_signals: Optional[int],
+              expectancy: Optional[float]) -> bool:
+    """失败侧的镜像门槛：胜率 ≤ 40%（失败概率 ≥ 60%）、样本 ≥ 300、期望 < 0。
+
+    和 :func:`keepable` 是同一组三条门槛，只是方向相反；``None``（没算出来）一律不合格。
+    """
+    if prob is None or n_signals is None or expectancy is None:
+        return False
+    return prob <= KEEP_FAIL_P and n_signals >= KEEP_N and expectancy < 0
+
+
 # ------------------------------------------------------------------ 会话
 
 
@@ -208,11 +225,13 @@ def running_session() -> Optional[dict[str, Any]]:
 
 
 def start(*, base_name: Optional[str], start_date: str, end_date: str,
-          tier: Optional[str] = None) -> dict[str, Any]:
+          tier: Optional[str] = None, spawn: bool = True) -> dict[str, Any]:
     """开一条搜索会话。已经在跑就报错（总共只有一条任务）。
 
     ``tier`` 给了就表示「只在这一个市值档里搜」：worker 会把这条约束压到基础条件上，
     所有后代候选都继承它（用户 2026-12-06）。
+
+    ``spawn=False`` 时只写会话行、不起 worker（定时作业用，见 :func:`ensure_running`）。
     """
     if tier:
         from . import tiers as _tiers
@@ -233,8 +252,33 @@ def start(*, base_name: Optional[str], start_date: str, end_date: str,
             (base_name, tier, start_date, end_date, started, started),
         )
         session_id = int(cur.lastrowid)
-    _spawn_worker(session_id)
+    if spawn:
+        _spawn_worker(session_id)
     return {"id": session_id, "status": "running", "started_at": started.isoformat(" ")}
+
+
+def ensure_running(*, base_name: Optional[str] = None, start_date: str,
+                   end_date: str, tier: Optional[str] = None) -> dict[str, Any]:
+    """定时作业入口（用户 2026-12-31）：没有在跑的会话就补一条。
+
+    现状：会话只有在页面上点「开始搜索」才会建；被停止、或续跑次数用尽判 failed
+    之后就永久停着（2026-12-06 那次一直停到今天）。这个入口给定时作业用 ——
+    每次先看有没有 running 会话：有就什么都不做；有别的重作业占着机器
+    （``.explore_hold``）就让位；否则开一条新的（起点 / 市场 / ST 与 worker 同一套常量）。
+
+    **不在这里起 worker**：定时作业跑在 uvicorn 进程里，巡检线程（``supervise``）
+    每 60 秒会把「标着 running 但没有 worker」的会话拉起来，起法与页面点开始完全一样
+    （同一 cgroup，发版重启后按断点续跑）。这里再 spawn 一次只会和巡检抢。
+    """
+    ensure_schema()
+    current = running_session()
+    if current:
+        return {"id": int(current["id"]), "created": False, "hold": None, "status": "running"}
+    if hold_active():
+        return {"id": None, "created": False, "hold": _read_hold(), "status": "hold"}
+    created = start(base_name=base_name, start_date=start_date, end_date=end_date,
+                    tier=tier, spawn=False)
+    return {"id": int(created["id"]), "created": True, "hold": None, "status": "running"}
 
 
 def stop() -> dict[str, Any]:
@@ -601,17 +645,23 @@ def resume_progress(session_id: int) -> dict[str, Any]:
     """从 ``screen_explore_log`` 重建 worker 的进度：已搜过哪些、搜了多少条。
 
     返回 ``seen``（规范形集合）、``tag``（名字里最大的版本号）、``searched``、
-    ``kept``、``kept_rules``（(分数, 名字, 规则)）。
+    ``kept``、``kept_rules``（成功侧：(分数, 名字, 规则)）、
+    ``avoid_rules``（失败侧：(胜率, 名字, 规则)，胜率越低越"好"）。
+
+    两侧靠日志里的 ``prob`` 分：胜率 ≤ ``KEEP_FAIL_P`` 的是失败侧（用户 2026-12-31
+    起两侧都保留）。老数据没有 prob 列值（NULL）→ 算成功侧，和旧口径一致。
     """
     ensure_schema()
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(
-            f"select name, rule, kept, score from {LOG_TABLE} where session_id = %s order by id",
+            f"select name, rule, kept, score, prob from {LOG_TABLE}"
+            " where session_id = %s order by id",
             (session_id,),
         )
         rows = [dict(row) for row in (cur.fetchall() or [])]
     seen: set[str] = set()
     kept_rules: list[tuple[float, str, dict]] = []
+    avoid_rules: list[tuple[float, str, dict]] = []
     tag = 0
     kept = 0
     for row in rows:
@@ -624,13 +674,19 @@ def resume_progress(session_id: int) -> dict[str, Any]:
         if row.get("kept"):
             kept += 1
             if isinstance(rule, dict):
-                kept_rules.append((float(row.get("score") or 0), str(row.get("name") or ""), rule))
+                name = str(row.get("name") or "")
+                prob = _num(row.get("prob"))
+                if prob is not None and prob <= 100.0 * KEEP_FAIL_P:
+                    avoid_rules.append((prob, name, rule))
+                else:
+                    kept_rules.append((float(row.get("score") or 0), name, rule))
     return {
         "seen": seen,
         "tag": tag,
         "searched": len(rows),
         "kept": kept,
         "kept_rules": kept_rules,
+        "avoid_rules": avoid_rules,
     }
 
 

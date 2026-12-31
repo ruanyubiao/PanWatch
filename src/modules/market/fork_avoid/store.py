@@ -35,6 +35,13 @@ TABLE_DAILY = "stock_avoid_daily"
 TABLE_RUN = "stock_avoid_run"
 TABLE_CONDITION = "stock_avoid_condition"
 
+#: 搜索产出的失败条件 cond_id 前缀（用户 2026-12-31：失败概率高的条件也要搜）。
+#: 每日 ``score_avoid_conditions.py`` 的整表替换只删「非 search: 前缀」的固定候选行，
+#: 搜索写进来的行留在表里，回避清单每天照跑。搜索侧最多保留
+#: ``SEARCH_CONDITION_LIMIT`` 条（失败概率最高的那些），避免越堆越多。
+SEARCH_PREFIX = "search:"
+SEARCH_CONDITION_LIMIT = 30
+
 DDL_DAILY = """
 CREATE TABLE IF NOT EXISTS {table} (
   avoid_date DATE NOT NULL,
@@ -266,13 +273,20 @@ class AvoidStore:
     # -- 失败条件目录 -------------------------------------------------------
 
     def replace_conditions(self, rows: Sequence[dict[str, Any]]) -> int:
-        """整表替换失败条件目录（打分脚本跑完写回；先删后插，同一事务）。"""
+        """整表替换失败条件目录（打分脚本跑完写回；先删后插，同一事务）。
+
+        只替换固定候选（cond_id 不带 ``search:`` 前缀的行）；条件搜索产出的行保留
+        （用户 2026-12-31：失败概率高的条件也要搜，两侧共用一个目录）。
+        """
         now = _dt.datetime.now()
         with self._connect() as conn:
             try:
                 conn.begin()
                 with conn.cursor() as cur:
-                    cur.execute(f"DELETE FROM {TABLE_CONDITION}")
+                    cur.execute(
+                        f"DELETE FROM {TABLE_CONDITION} WHERE cond_id NOT LIKE %s",
+                        (SEARCH_PREFIX + "%",),
+                    )
                     if rows:
                         cur.executemany(
                             f"INSERT INTO {TABLE_CONDITION} "
@@ -298,6 +312,68 @@ class AvoidStore:
                 conn.rollback()
                 raise AvoidStoreError(f"写入失败条件目录失败：{exc}") from exc
         return len(rows)
+
+    def upsert_condition(self, row: dict[str, Any]) -> None:
+        """按 cond_id 写一条搜索产出的失败条件（存在则更新分数，不新增行）。
+
+        ``row`` 与 :meth:`replace_conditions` 吃的行同形：``key/label/description/
+        request/prob/expectancy/score/signals``；``key`` 必须以 ``search:`` 开头
+        （否则会被每天的整表替换当成固定候选删掉）。
+        """
+        now = _dt.datetime.now()
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"INSERT INTO {TABLE_CONDITION} "
+                        "(cond_id, label, description, request, prob, expectancy, score, "
+                        " signals, computed_at) "
+                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                        "ON DUPLICATE KEY UPDATE label=VALUES(label), "
+                        "description=VALUES(description), request=VALUES(request), "
+                        "prob=VALUES(prob), expectancy=VALUES(expectancy), "
+                        "score=VALUES(score), signals=VALUES(signals), "
+                        "computed_at=VALUES(computed_at)",
+                        (
+                            row["key"],
+                            row["label"],
+                            row.get("description"),
+                            json.dumps(row.get("request") or {}, ensure_ascii=False),
+                            row.get("prob"),
+                            row.get("expectancy"),
+                            row.get("score"),
+                            row.get("signals"),
+                            now,
+                        ),
+                    )
+        except Exception as exc:  # noqa: BLE001
+            raise AvoidStoreError(f"写入失败条件失败：{exc}") from exc
+
+    def trim_search_conditions(self, limit: int = SEARCH_CONDITION_LIMIT) -> int:
+        """搜索产出的失败条件超过 ``limit`` 条时，只留失败概率最高（胜率最低）的那些。
+
+        返回删掉几条。固定候选（非 ``search:`` 前缀）一条都不动。
+        """
+        if limit <= 0:
+            return 0
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT cond_id FROM {TABLE_CONDITION} WHERE cond_id LIKE %s "
+                    "ORDER BY prob ASC, cond_id ASC",
+                    (SEARCH_PREFIX + "%",),
+                )
+                keys = [row["cond_id"] if isinstance(row, dict) else row[0]
+                        for row in (cur.fetchall() or [])]
+                extra = keys[int(limit):]
+                if not extra:
+                    return 0
+                marks = ",".join(["%s"] * len(extra))
+                cur.execute(
+                    f"DELETE FROM {TABLE_CONDITION} WHERE cond_id IN ({marks})",
+                    tuple(extra),
+                )
+        return len(extra)
 
     def list_conditions(self) -> list[dict[str, Any]]:
         with self._connect() as conn:

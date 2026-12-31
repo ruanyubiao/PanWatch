@@ -63,6 +63,11 @@ from src.modules.market.fork_screen import (  # noqa: E402
 )
 from src.modules.market.fork_screen.evaluator import validate_rule  # noqa: E402
 from src.modules.market.fork_screen.models import ScreenRequest  # noqa: E402
+from src.modules.market.fork_avoid.store import (  # noqa: E402
+    AvoidStore,
+    SEARCH_CONDITION_LIMIT,
+    SEARCH_PREFIX,
+)
 
 #: 空条件：涨跌幅 -9.9%~9.9%，几乎等于不筛，给变异算子一个出发点。
 EMPTY_RULE = {
@@ -138,6 +143,32 @@ def _canon(rule: dict) -> str:
     # 唯一实现放在 explore.canon：续跑时要靠它把「已经搜过哪些」从库里重建出来，
     # 两边各写一份迟早会分叉，分叉的后果是重复烧 6~8 分钟一条的算力。
     return explore.canon(rule)
+
+
+def _save_avoid_condition(sid: int, name: str, request: ScreenRequest, op_text: str,
+                          result: dict) -> None:
+    """把失败概率高的条件写进回避股票的失败条件目录（``stock_avoid_condition``）。
+
+    用户 2026-12-31：搜索要同时产出成功概率高与失败概率高的条件 —— 成功侧照旧进
+    条件列表（``screen_preset``），失败侧进这张表（回避页的「失败条件列表」读它）。
+    ``cond_id`` 带 ``search:`` 前缀，每日打分的整表替换只删固定候选，不会抹掉这些行。
+    """
+    prob = result.get("win_rate")
+    expectancy = result.get("expectancy")
+    score = result.get("score")
+    store = AvoidStore()
+    store.ensure_schema()
+    store.upsert_condition({
+        "key": (SEARCH_PREFIX + name)[:48],
+        "label": name[:64],
+        "description": f"条件搜索会话 {sid}：{op_text}"[:255],
+        "request": request.model_dump(mode="json"),
+        "prob": None if prob is None else round(float(prob) * 100, 1),
+        "expectancy": None if expectancy is None else round(float(expectancy) * 100, 3),
+        "score": None if score is None else round(float(score), 1),
+        "signals": result.get("signals"),
+    })
+    store.trim_search_conditions(SEARCH_CONDITION_LIMIT)
 
 
 def main() -> int:
@@ -250,6 +281,7 @@ def main() -> int:
     seen: set[str] = progress["seen"]
     tag = progress["tag"]
     kept_rules: list[tuple[float, str, dict]] = progress["kept_rules"]
+    avoid_rules: list[tuple[float, str, dict]] = list(progress.get("avoid_rules") or [])
     searched = progress["searched"]
     kept = progress["kept"]
     best = parent_score
@@ -262,12 +294,24 @@ def main() -> int:
             _log("收到停止信号，退出")
             break
 
-        # 父条件：优先用已保留的条件里分最高的那条，没有就用基础条件
+        # 父条件：成功侧（分数最高前 5 条）与失败侧（胜率最低前 5 条）各占一半机会，
+        # 两侧都没有就用基础条件（用户 2026-12-31：两种方向都要搜）。
+        parent_score_now, parent_prob_now = parent_score, None
+        parent_name_now, parent_rule = parent_name, rule
+        pools: list[tuple[str, list[tuple]]] = []
         if kept_rules:
-            pool = sorted(kept_rules, key=lambda item: item[0], reverse=True)[:5]
-            parent_score_now, parent_name_now, parent_rule = rng.choice(pool)
-        else:
-            parent_score_now, parent_name_now, parent_rule = parent_score, parent_name, rule
+            pools.append(("success", sorted(kept_rules, key=lambda item: item[0], reverse=True)[:5]))
+        if avoid_rules:
+            pools.append(("avoid", sorted(avoid_rules, key=lambda item: item[0])[:5]))
+        if pools:
+            kind, pool = rng.choice(pools)
+            picked = rng.choice(pool)
+            if kind == "success":
+                parent_score_now, parent_name_now, parent_rule = picked
+                parent_prob_now = None
+            else:
+                parent_prob_now, parent_name_now, parent_rule = picked
+                parent_score_now = None
 
         candidate = copy.deepcopy(parent_rule)
         operator = rng.choice(mutate.OPERATORS)
@@ -277,7 +321,7 @@ def main() -> int:
             _log(f"变异失败（{op_text or operator.__name__}），换父条件")
             searched += 1
             explore.update_session(sid, searched=searched)
-            if not kept_rules:
+            if not kept_rules and not avoid_rules:
                 explore.finish(sid, "基础条件已无可变异空间，停止")
                 break
             continue
@@ -324,9 +368,14 @@ def main() -> int:
         prob = result.get("win_rate")
         expectancy = result.get("expectancy")
         passed = explore.keepable(prob, result.get("signals"), expectancy)
+        avoid_ok = explore.avoidable(prob, result.get("signals"), expectancy)
         better = score is not None and (parent_score_now is None or score > parent_score_now)
-        keep = bool(passed and better)
-        if keep:
+        # 失败侧的「优于父条件」= 胜率更低（失败概率更高），与成功侧的「分数更高」对称
+        worse = prob is not None and (parent_prob_now is None or prob < parent_prob_now)
+        keep_success = bool(passed and better)
+        keep_avoid = bool(avoid_ok and worse)
+        keep = keep_success or keep_avoid
+        if keep_success:
             kept += 1
             kept_rules.append((float(score), name, copy.deepcopy(mutated)))
             try:
@@ -348,10 +397,20 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001 - 存不进去只影响「留在库里」，历史里仍有记录
                 _log(f"{name} 入库失败：{exc}")
             reason = f"保留：{op_text}"
-        elif not passed:
-            reason = "不合格（三条门槛未全过）"
-        else:
+        elif keep_avoid:
+            kept += 1
+            avoid_rules.append((float(prob), name, copy.deepcopy(mutated)))
+            try:
+                _save_avoid_condition(sid, name, request, op_text, result)
+            except Exception as exc:  # noqa: BLE001 - 写不进回避目录只影响页面，历史里仍有记录
+                _log(f"{name} 写入回避条件失败：{exc}")
+            reason = f"保留（失败概率高）：{op_text}"
+        elif passed and not better:
             reason = "分数不高于父条件"
+        elif avoid_ok and not worse:
+            reason = "失败概率不高于父条件"
+        else:
+            reason = "不合格（成功侧 / 失败侧门槛都未过）"
 
         explore.log_result(session_id=sid, name=name, parent=parent_name_now, op=op_text,
                            rule=mutated, result=result, kept=keep, reason=reason)

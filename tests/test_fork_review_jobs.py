@@ -24,13 +24,14 @@ def test_registers_three_review_ticks_preset_pick_and_rally_jobs():
     from src.modules.market.fork_review import jobs
 
     sched = _fake_scheduler()
-    # 4 条（复盘 3 + 条件维护 1）+ 1 条股票推荐（2026-12-05）= 5
-    assert jobs.register_fork_jobs(sched) == 6
+    # 4 条（复盘 3 + 条件维护 1）+ 股票推荐 + 大涨评分 + 条件搜索补位 = 7
+    assert jobs.register_fork_jobs(sched) == 7
 
     calls = sched.scheduler.add_job.call_args_list
     review = [c for c in calls if str(c.kwargs["id"]).startswith("fork_market_review")]
     preset = [c for c in calls if c.kwargs["id"] == "fork_preset_daily"]
     pick = [c for c in calls if c.kwargs["id"] == "fork_pick_daily"]
+    explore = [c for c in calls if c.kwargs["id"] == "fork_explore_autostart"]
 
     # 原 crontab: 10,20,30 18 * * 1-5
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in review] == [(18, 0), (18, 5), (18, 10)]
@@ -38,8 +39,13 @@ def test_registers_three_review_ticks_preset_pick_and_rally_jobs():
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in preset] == [(20, 0)]
     # 股票推荐：17:00 日终同步 + 17:30 指数补同步之后，复盘重试窗口之外
     assert [(c.kwargs["hour"], c.kwargs["minute"]) for c in pick] == [(18, 30)]
+    # 条件搜索补位（2026-12-31）：interval 每 30 分钟，不是 cron
+    assert len(explore) == 1
+    assert explore[0].args[1] == "interval" and explore[0].kwargs["minutes"] == 30
 
     for call in calls:
+        if call.kwargs["id"] == "fork_explore_autostart":
+            continue
         assert call.args[1] == "cron"
         assert call.kwargs["day_of_week"] == "mon-fri", "只在工作日跑，和原 cron 的 1-5 一致"
         assert call.kwargs["replace_existing"] is True, "重载时覆盖而不是叠加"
@@ -63,6 +69,7 @@ def test_job_ids_are_stable_so_reload_does_not_duplicate():
         "fork_preset_daily",
         "fork_pick_daily",
         "fork_rally_score",
+        "fork_explore_autostart",
     }
 
 
