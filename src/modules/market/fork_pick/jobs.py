@@ -73,10 +73,12 @@ def spawn_pick(pick_date: _dt.date, *, window: int = 30) -> int:
 
 
 def spawn_chain(pick_date: _dt.date, *, window: int = 30) -> int:
-    """起「推荐 → 回踩买点」串行链（用户 2026-12-17：同一个定时作业，先推荐后回踩）。
+    """起「推荐 → 回踩买点 → 失败条件打分 → 回避股票」串行链。
 
-    两件事都要载全市场面板，并跑会 OOM，所以用一条 shell/python 链接起来
-    （``scripts/pick_daily_chain.py`` 里串行 subprocess），不是两个并行进程。
+    用户 2026-12-17 要求同一个定时作业，先推荐后回踩；2026-12-31 加回避股票、并把
+    失败条件打分也并进来（每天重打、排在回避股票前面）。这些活都要载全市场面板，
+    并跑会 OOM，所以用一条 python 链接起来
+    （``scripts/pick_daily_chain.py`` 里串行 subprocess），不是几个并行进程。
     同样起在独立 cgroup 里（见 ``fork_jobs``）。
     """
     script = _repo_root() / "scripts" / "pick_daily_chain.py"

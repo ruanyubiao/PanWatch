@@ -45,7 +45,9 @@ def _say(message: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--date", default="", help="面板截止日（默认最近交易日）")
+    parser.add_argument("--window", type=int, default=30, help="链脚本统一传的窗口参数（本脚本不用）")
     parser.add_argument("--write", action="store_true", help="过门槛的条件写进 stock_avoid_condition")
+    parser.add_argument("--allow-empty", action="store_true", help="过门槛 0 条时也写库（会清空目录，慎用）")
     parser.add_argument("--out", default="", help="把逐条结果同时写一份 JSON（绝对路径）")
     args = parser.parse_args()
 
@@ -133,6 +135,11 @@ def main() -> int:
         _say(f"逐条结果写入 {args.out}")
 
     if args.write:
+        if not passing and not args.allow_empty:
+            # 过门槛 0 条时拒绝写库：replace_conditions 是整表替换，写进去就是把目录清空，
+            # 当天的回避股票会直接报「失败条件目录为空」。宁可留着上一次的目录。
+            _say("过门槛 0 条，拒绝写库（目录保持上一次结果；确要清空加 --allow-empty）")
+            return 1
         store = AvoidStore()
         store.ensure_schema()
         written = store.replace_conditions(passing)

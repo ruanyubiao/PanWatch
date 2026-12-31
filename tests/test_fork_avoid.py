@@ -315,12 +315,25 @@ def test_routes_do_not_repeat_the_stocks_prefix():
 
 # ---------------------------------------------------------------- 每日链顺序
 
-def test_daily_chain_runs_pick_then_pullback_then_avoid():
+def test_daily_chain_runs_pick_then_pullback_then_score_then_avoid():
     from pathlib import Path
 
     source = Path("scripts/pick_daily_chain.py").read_text(encoding="utf-8")
-    i_pick = source.index("pick_worker.py")
-    i_pullback = source.index("pullback_worker.py")
-    i_avoid = source.index("avoid_worker.py")
-    assert i_pick < i_pullback < i_avoid, "顺序：股票推荐 → 回踩买点 → 回避股票"
-    assert "rc_pick == 0 and rc_pb == 0 and rc_avoid == 0" in source, "三者都成功才返回 0"
+    # 只认 _run(...) 调用点，别被文件头注释里提到的脚本名带偏
+    i_pick = source.index('_run("pick_worker.py"')
+    i_pullback = source.index('_run("pullback_worker.py"')
+    i_score = source.index('_run("score_avoid_conditions.py"')
+    i_avoid = source.index('_run("avoid_worker.py"')
+    assert i_pick < i_pullback < i_score < i_avoid, "顺序：推荐 → 回踩买点 → 失败条件打分 → 回避股票"
+    assert '"--write"' in source, "失败条件打分必须带 --write 才会重写 stock_avoid_condition"
+    assert "rc_pick == 0 and rc_pb == 0 and rc_score == 0 and rc_avoid == 0" in source, "四者都成功才返回 0"
+
+
+def test_score_script_accepts_chain_args_and_refuses_empty_write():
+    from pathlib import Path
+
+    source = Path("scripts/score_avoid_conditions.py").read_text(encoding="utf-8")
+    assert '"--window"' in source, "链脚本统一传 --window，打分脚本得收下（哪怕不用）"
+    assert '"--allow-empty"' in source and "if not passing and not args.allow_empty" in source, (
+        "过门槛 0 条时必须拒绝整表替换，否则目录被清空、当天回避清单直接报错"
+    )
