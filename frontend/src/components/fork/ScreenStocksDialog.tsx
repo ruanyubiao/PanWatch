@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Filter, Loader2, Save, Trash2, X, ArrowUpDown, ArrowDown, ArrowUp } from 'lucide-react'
+import { Filter, HelpCircle, Loader2, Save, Trash2, X, ArrowUpDown, ArrowDown, ArrowUp } from 'lucide-react'
+import { HoverPopover } from '@panwatch/base-ui/components/ui/hover-popover'
 import { Button } from '@panwatch/base-ui/components/ui/button'
 import { Switch } from '@panwatch/base-ui/components/ui/switch'
 import {
@@ -1179,6 +1180,30 @@ export function ScreenStocksDialog({
                       onText={next => setForm(current => ({ ...current, daysText: next }))}
                     />
                   <span className="text-[11px] text-muted-foreground">{T.tradingDaysSuffix}</span>
+                  {/* 统计窗口说明（用户 2026-12-31）：紧跟「个交易日」之后 → 先留间隔 → 提示图标
+                      （悬停/聚焦展开详细口径）→ 一行小字说明。 */}
+                  <span className="ml-3 inline-flex items-center gap-1" data-fork-screen-window-hint>
+                    <HoverPopover
+                      side="bottom"
+                      align="start"
+                      openOnFocus
+                      trigger={
+                        <HelpCircle
+                          className="h-3.5 w-3.5 shrink-0 cursor-help text-muted-foreground/60 hover:text-foreground"
+                          aria-label={T.tradingDaysHelpTitle}
+                        />
+                      }
+                      title={T.tradingDaysHelpTitle}
+                      content={
+                        <ul className="space-y-1">
+                          {T.tradingDaysHelp.map(line => (
+                            <li key={line}>{line}</li>
+                          ))}
+                        </ul>
+                      }
+                    />
+                    <span className="text-[11px] text-muted-foreground">{T.tradingDaysHint}</span>
+                  </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 py-1" data-fork-screen-market-row>

@@ -315,7 +315,15 @@ export const SCREEN_TEXTS_ZH = {
   tradingDays: '统计窗口',
   tradingDaysSuffix: '个交易日',
   tradingDaysPlaceholder: '1–250',
-  tradingDaysHint: '1–250；均线等指标所需的更早历史自动补足，不计入窗口',
+  /** 统计窗口的一行说明（2026-12-31）：跟在「个交易日」后面，前置一个提示图标 */
+  tradingDaysHint: '1–250 个交易日：从截止日往前数，条件里的「倒数第 N 日」都落在这个窗口内',
+  tradingDaysHelpTitle: '统计窗口（交易日）',
+  tradingDaysHelp: [
+    '判定范围：从「窗口截止日」（默认最新交易日）往前数 N 个交易日。倒数第 1 日 = 截止日当天，倒数第 N 日 = 窗口最早一天。',
+    '条件里的「倒数第几日」、区间的天数上限都按这个窗口算；30 个交易日 ≈ 6 周。',
+    '均线等指标要用到的更早历史会自动往前补足，不算进窗口。',
+    '取值范围 1–250。',
+  ],
   asofLabel: '窗口截止日',
   asofEnable: '启用',
   asofHint: '不勾 = 最新交易日；勾上则从该日往前数 30 个交易日（非交易日自动回退）',
