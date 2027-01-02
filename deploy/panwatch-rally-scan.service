@@ -1,0 +1,25 @@
+[Unit]
+Description=PanWatch 大涨评分流水线（长期队列，掉线自动拉起）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/PanWatch/app
+Environment=RALLY_LIMIT=200
+Environment=RALLY_IDLE=1800
+ExecStart=/bin/bash /opt/PanWatch/app/scripts/rally_pipeline.sh
+Restart=always
+RestartSec=60
+# 让位给 Web 服务与 mysqld：CPU 低于普通进程，内存封顶 2G（实测两进程峰值约 500M）
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+MemoryMax=2600M
+StandardOutput=append:/opt/PanWatch/logs/rally_pipeline.out
+StandardError=append:/opt/PanWatch/logs/rally_pipeline.err
+
+[Install]
+WantedBy=multi-user.target
